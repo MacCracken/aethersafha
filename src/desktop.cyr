@@ -98,6 +98,7 @@ fn desktop_sync_accessibility(d): i64 {
         var win = vec_get(v, j);
         if (a11y_tree_get_node(tree, win_id(win)) == 0) {
             a11y_tree_window_open(tree, win_id(win), win_title(win), win_x(win), win_y(win), win_w(win), win_h(win));
+            if (win_gone(win) > 0) { a11y_tree_window_gone(tree, win_id(win)); }
             changed = changed + 1;
         }
         j = j + 1;

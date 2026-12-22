@@ -714,6 +714,16 @@ fn a11y_tree_window_close(t, id, title): i64 {
     return r;
 }
 
+# The window `id` has lost its client: its node says so. -> 1, or 0 when it has no node.
+# ⭐ IN THE DESCRIPTION, NOT THE NAME. The name is the title, as in Rust: a reader finds the window by it, and the
+# "Window closed: ..." announcement reads it out. window_open resets the state, so a reused node says nothing.
+fn a11y_tree_window_gone(t, id): i64 {
+    var node = a11y_tree_get_node(t, id);
+    if (node == 0) { return 0; }
+    a11y_state_set_description(load64(node + AX_N_STATE), "its client has gone");
+    return 1;
+}
+
 # Make tree focus follow the compositor's focused window id (0 = none). Parity: focus_window's
 # `let _ = tree.set_focus(&id)` (compositor.rs:813-820) — an id with no node leaves focus where it was.
 # Port-only: 0 clears it (see a11y_tree_clear_focus).

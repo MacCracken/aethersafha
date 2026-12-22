@@ -493,6 +493,20 @@ fn comp_client_count(c): i64 {
     return count;
 }
 
+# The client of `win`, a window on the desktop, has gone: from now on its title bar says so (render.cyr,
+# `render_title`), and so does its accessibility node. The window stays. -> 1, or 0 when it was marked already.
+# ⛔ THE REPAINT IS OWED HERE, WHATEVER THE WINDOW HELD. Its rect has not moved and it names no buffer any more, so the
+# damage model finds nothing changed, and a frame that copies only the band would leave the live caption standing. A
+# retired rect buys the two frames a close gets, one for each flip buffer. A minimized window is painted when it is
+# restored (`comp_focus`).
+fn comp_client_gone(c, win): i64 {
+    if (win_mark_gone(win) == 0) { return 0; }
+    comp_retire_add(win_x(win), win_y(win), win_w(win), win_h(win));
+    var ax = load64(c + C_A11Y);
+    if (ax != 0) { a11y_tree_window_gone(ax, win_id(win)); }
+    return 1;
+}
+
 # The window on the desktop whose client went first, or 0 when none has gone.
 fn comp_oldest_gone(c): i64 {
     var v = load64(c + C_WINDOWS);

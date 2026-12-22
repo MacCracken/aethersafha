@@ -82,6 +82,8 @@ fix.
   - `desktop_sync_accessibility` is a port-only reconcile; with the hooks in place it changes nothing.
   - The announcement queue keeps the newest 256 (0.18.2). Rust's `Vec` was unbounded, and nothing here
     drains it yet.
+  - The node of a window whose client has gone says so in its state's description (0.18.3). Its name stays the title, as
+    in Rust, because search and the close announcement use it.
 - **SIGINT** (0.17.2, Linux). Rust's `ctrl_c` ended the run loop; the port blocks SIGINT and reads it from
   a signalfd once per frame, then takes the Ctrl+Q teardown. Only SIGINT is handled, as in Rust.
   - A `--clients` probe that is interrupted exits 130, not 93/94, which would claim the whole budget was
@@ -127,6 +129,10 @@ fix.
   - The cut is Rust's own: `max_chars − 1` scalars, then `…` in one cell (0.17.2, kashi 1.1.0). Rust's 5×7
     font had no `…` glyph and drew a blank cell there; the port draws the glyph. The 64-cell cap cuts the
     same way. (0.17.1 measured captions in bytes and cut with ASCII `...` until kashi had the glyph.)
+  - A window whose client has gone ends its caption in ` (gone)` (0.18.3, `rend_gone_caption`). Rust drew the title alone.
+    The window is kept and its client can say nothing more, so the desktop says it. The title is cut to make room, never
+    the mark; too narrow a window shows `(gone)`, or `gone`, and below 108 px the buttons cover some of that, as they do a
+    title. The box also ends at the screen's right edge. A live window's caption is unchanged.
 - **Text is UTF-8, one cell per scalar** (0.17.2, `src/utf8.cyr`, kashi 1.1.0's Unicode→CP437 map). As in
   Rust, every char takes one cell and a char with no glyph is a blank cell that still advances. Differences:
   - The glyph set is kashi's, not Rust's 5×7 subset: printable ASCII, the CP437 high half (`é`, `ß`, box
@@ -162,6 +168,8 @@ fix.
     byte as serde_json wrote it.
   - **The audit log is opened `O_NOFOLLOW | O_NONBLOCK`, regular files only** (0.18.2). Rust followed links
     and blocked on a FIFO. A log path that is a symlink, a FIFO or a device warns and writes nothing.
+  - **The audit log is created 0644** (0.18.3). Rust asked for 0666 and left the rest to the umask. agnos has no
+    umask and stores the mode as given.
   - **The emergency kill's daimon DELETE** starts at once and is finished by the frame loop, at most
     four in flight. Rust spawned one per kill on its tokio runtime.
 - **The agent-list poll** (0.17.3, `src/daimon_client.cyr`) speaks to daimon 2.4.3, which Rust's poll
@@ -176,11 +184,12 @@ fix.
   - The body is parsed with bayan. Unlike serde_json it refuses a document with a duplicate key, at any
     depth, where serde_json keeps the last (bayan 1.11, 0.18.1): there is no opt-out, so a refused body
     takes the failed-poll path and the HUD stays as it was. daimon writes its keys as fixed literals, so
-    its own answers cannot carry one. Also unlike serde_json, bayan accepts ill-formed UTF-8 or raw
-    control bytes inside a string.
+    its own answers cannot carry one.
   - A body past 32,000 `{`, `[`, `,` and `:` outside strings is refused unparsed as `DMN_R_TOO_LARGE`
     and the HUD stays (0.18.2); Rust parsed anything that arrived. daimon holds at most 1000 agents, and
     a full answer is about 17,000 of these.
+  - A `memory_mb` of 2⁶³ and up keeps its u64 bits in an i64 (0.18.3), and a `cpu_percent` saturates at 2⁶²
+    permille.
   - A failed poll is not logged.
   - **On agnos the poll and the DELETE are no-ops.** Its `connect` blocks for up to 8 s, and a SYN to a
     closed port gets no RST, so the frame loop cannot dial out safely. The agnos agent gauge shows only
@@ -266,6 +275,9 @@ fix.
   up keeps its window, with its last pixels and no connection, so without a cap a loop of connect, present and
   hang up slowed every frame without limit. The 17th evicts the window whose client went first, silently; a
   surface is refused with -9 only when all 16 are live. A window with no client stops re-reading its buffer.
+- **A placed client that has presented is retired at its first end of file** (0.18.3, agnos). Until then every error of a
+  placed client was retried 200 times, since it may still be starting. One that has presented has started, and its
+  channel answers the same on every later read. Other errors, and a client that has not presented, keep the 200.
 - **A window appears at its first COMMIT** (0.17.6, both targets). The window minted at CREATE_SURFACE has
   an id but is not drawn, hit-tested or focused until its first committed ATTACH, and then appears at its
   final place with its buffer. That removes the empty frame at (0, 0) and a focus theft, and focus goes

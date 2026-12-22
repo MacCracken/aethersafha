@@ -3,8 +3,8 @@
 
 usage: qemu-input.py <bindir> <outdir> <scenario>
   <bindir> holds static `aethersafha`, `init` (programs/qemu_init.cyr), `focus_client`, and
-  `hostile_client`, `silent_client` and `stall_client` (programs/focus_client.cyr built with -D AE_HOSTILE,
-  -D AE_SILENT and -D AE_STALL). scripts/qemu-linux-input.sh builds them.
+  `hostile_client`, `silent_client`, `stall_client` and `leave_client` (programs/focus_client.cyr built with
+  -D AE_HOSTILE, -D AE_SILENT, -D AE_STALL and -D AE_LEAVE). scripts/qemu-linux-input.sh builds them.
   scenario `focus`   — two focus_clients; screendumps after: start, Ctrl+Tab, Ctrl+F6, Ctrl+Tab, Ctrl+Tab
   scenario `hostile` — a hostile_client (stride 4) and one focus_client; one screendump
   scenario `sigint`  — two focus_clients, then SIGINT from PID 1 instead of Ctrl+Q: the teardown must run
@@ -18,6 +18,9 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
     exits 0. Through 0.17.5 the compositor waited on such a client forever (roadmap D12): 0.17.5's binary,
     with setu 0.8.11 or with only the pin moved to 0.8.12, stops at the second accept and fails five of the
     seven checks the scenario had then.
+  scenario `gone`    — a `leave_client` (-D AE_LEAVE: presents, runs 6 s, presents a last frame, exits) and a
+    focus_client. The window stays with that last frame, its title bar says "(gone)", and the live client's
+    title bar does not change. Through 0.18.2 both title bars read the same after it had gone.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
 
 ⭐ THE ORACLES ARE OUTSIDE THE COMPOSITOR. QEMU's `screendump` reads the emulated VGA device, and each
@@ -36,6 +39,7 @@ import gzip, json, os, re, socket, subprocess, sys, tempfile, time
 KERNEL = os.environ.get("AE_QEMU_KERNEL", "/boot/vmlinuz-linux")
 OVMF = os.environ.get("AE_QEMU_OVMF", "/usr/share/edk2/x64/OVMF.4m.fd")
 BRIGHT, DIM = b"\x00\xff\x00", b"\x00\x30\x00"
+ORANGE = b"\xff\x80\x00"  # the border of leave_client's last frame
 PANEL_ROWS = 40          # the shell panel's gauges change on their own; never judge pixels up there
 DRAG_DX, DRAG_DY = 120, 70   # the `drag` scenario's titlebar drag: small enough that no clamp is reached
 LEFT_DX = -60            # ...and its drag of the window's left edge, outwards
@@ -63,7 +67,8 @@ def cpio_newc(entries):
 
 def build_initramfs(bindir, path):
     ents = [("proc", 0o40755, None), ("sys", 0o40755, None), ("dev", 0o40755, None)]
-    for name in ("init", "aethersafha", "focus_client", "hostile_client", "silent_client", "stall_client"):
+    for name in ("init", "aethersafha", "focus_client", "hostile_client", "silent_client", "stall_client",
+                 "leave_client"):
         ents.append((name, 0o100755, open(os.path.join(bindir, name), "rb").read()))
     with gzip.open(path, "wb", compresslevel=1) as f:
         f.write(cpio_newc(ents))
@@ -198,6 +203,21 @@ def same_shifted(a, b, x0, y0, w, h, dx):
     return same / n if n else 0.0
 
 
+def title_cells(img, x, y, n):
+    """The ink of the first `n` caption cells of the window whose CONTENT starts at (x, y): one set of (dx, dy) per
+    9 x 16 cell (src/render.cyr: TITLE_PAD 6, FONT_ADV 9, the glyph row centred in the titlebar). A pixel is ink
+    when it is not the titlebar's own colour, read just left of the caption."""
+    w, _, px = img
+    top, left = y - TITLEBAR_H + (TITLEBAR_H - 16) // 2, x + 6
+
+    def at(px_x, px_y):
+        i = 3 * (px_y * w + px_x)
+        return px[i:i + 3]
+    bg = at(x + 3, top)
+    return [{(dx, dy) for dy in range(16) for dx in range(9) if at(left + 9 * c + dx, top + dy) != bg}
+            for c in range(n)]
+
+
 def montage(shots, path):
     pngs = []
     for p in shots:
@@ -229,6 +249,8 @@ def main():
         gargs = "--sigint-port --frames 0 --client /focus_client --client /focus_client"
     elif scenario == "silent":
         gargs = "--frames 0 --client /focus_client --client /silent_client --client /stall_client"
+    elif scenario == "gone":
+        gargs = "--frames 0 --client /leave_client --client /focus_client"
     else:
         print("unknown scenario", scenario)
         return 2
@@ -336,6 +358,13 @@ def main():
                 pass
             time.sleep(1.5)
             shot("4-ctrl-tab")
+        if scenario == "gone":
+            # The client leaves on its own, 6 s after its present; the compositor says when it has seen it go.
+            t1 = time.time()
+            while time.time() - t1 < 25 and "hung up -- its window stays" not in log():
+                time.sleep(0.1)
+            time.sleep(1.5)
+            shot("2-gone")
         if scenario == "drag":
             # ⭐ AIM FROM THE PICTURE. The focused client's bright border is its content rect, so its
             # titlebar is the 30 rows above it and its left strip the first columns of it.
@@ -538,6 +567,35 @@ def main():
                   % ("bright" if b3 else "dim", "bright" if b4 else "dim"))
         else:
             check(False, "every screendump was taken (the guest died mid-run)")
+        check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+              "Ctrl+Q ended it: the compositor quit and exited 0")
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "gone":
+        flat = full.replace("\r", "")
+        check("LEAVING" not in deltas[0], "the first shot was taken with both clients still there")
+        check("LEFT -- exiting" in flat and "hung up -- its window stays, without a connection" in flat,
+              "one client presented its last frame and exited, and the compositor kept its window")
+        img = [read_ppm(p) if p else None for p in shots]
+        dead = bbox(img[1], ORANGE) if len(img) > 1 and img[1] else None
+        live = bbox(img[1], BRIGHT) or bbox(img[1], DIM) if dead else None
+        check(dead is not None, "the window still shows the last frame its client presented before it left (%s)"
+              % (dead,))
+        if dead and live and img[0]:
+            # "setu-surface" is 12 cells and the box holds 17: "setu-surf", the ellipsis, a space, "(gone)".
+            was, now = title_cells(img[0], dead[0], dead[1], 18), title_cells(img[1], dead[0], dead[1], 18)
+            l0, l1 = title_cells(img[0], live[0], live[1], 18), title_cells(img[1], live[0], live[1], 18)
+            check(all(l0[:12]) and not any(l0[12:]) and was == l0,
+                  "while both were live their title bars read the same: 12 characters and nothing after them")
+            check(now[:9] == was[:9] and now[9] != was[9] and not now[10] and all(now[11:17]) and not now[17]
+                  and now[15] == was[1],
+                  "its client gone, the title is cut after 9 characters and 6 more follow the gap, the fifth of them "
+                  "the title's own 'e': (gone)")
+            check(l1 == l0, "the live window's title has not changed by a pixel")
+            strip = {y * img[0][0] + x for y in range(live[1] - TITLEBAR_H, live[1]) for x in range(live[0], live[0] + 240)}
+            same = same_fraction(img[0], img[1], strip)
+            check(same == 1.0, "  ...nor has the rest of its title bar (%.1f%% the same)" % (100 * same))
+        else:
+            check(False, "both windows were found in both screendumps")
         check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
               "Ctrl+Q ended it: the compositor quit and exited 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))

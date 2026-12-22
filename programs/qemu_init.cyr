@@ -181,14 +181,9 @@ fn main(): i64 {
     alloc_init();
     qi_say("qemu_init: PID 1 up\n");
 
-    # ⛔⛔ MOUNTS BEFORE `args_init()`, NOT AFTER — and the ordering is not cosmetic. On Linux
-    # `args_init` reads **/proc/self/cmdline**; called before /proc is mounted it finds nothing, sets
-    # `_args_base = 0`, and `argc()` answers 0 forever. The first cut of this file called it first and
-    # every argument the harness passed vanished: the log read `exec /aethersafha with argc 1` and the
-    # compositor silently ran its DEFAULT 400-frame cap instead of the requested `--frames`.
-    # ⚠ Same class as the note in `src/main.cyr` about `argc()` answering 0 until `args_init` runs —
-    # there the prerequisite is `alloc_init`, here it is additionally a mounted /proc. A silent,
-    # total argument loss that looks like the flag being unrecognised.
+    # ⛔ MOUNTS FIRST: the framebuffer probe below reads /sys and /dev, and the compositor and its clients need
+    # /tmp and /dev/shm. `args_init()` needs none of them (it copies the arguments off the initial stack), but
+    # without it `argc()` answers 0 and every argument the harness passed is lost in silence.
     sys_mkdir("/proc", 0755);
     sys_mkdir("/sys", 0755);
     sys_mkdir("/dev", 0755);
@@ -214,7 +209,7 @@ fn main(): i64 {
     sys_mkdir("/dev/shm", 0777);
     if (sys_mount("tmpfs", "/dev/shm", "tmpfs", QI_MS_SILENT, 0) < 0) { qi_say("qemu_init: WARN /dev/shm mount failed\n"); }
 
-    args_init();                          # AFTER /proc — see the ordering note above
+    args_init();
 
     # ⭐ THE DECISIVE DIAGNOSTIC, PRINTED BEFORE THE COMPOSITOR RUNS. If /dev/fb0 is absent the run is
     # not a failure of aethersafha — it is a failure to give the guest a framebuffer, which is a QEMU

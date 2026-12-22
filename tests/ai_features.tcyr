@@ -1158,6 +1158,15 @@ fn main() {
     var bzero = "{\"agents\":[{\"id\":01}]}";
     assert_eq(ai_poll_agents_apply(pf, bzero, strlen(bzero), 1), 0 - 1,
       "a leading zero: refused, as serde_json refuses it");
+    var bctl = "{\"agents\":[{\"id\":1,\"name\":\"a\x01b\"}]}";
+    assert_eq(ai_poll_agents_apply(pf, bctl, strlen(bctl), 1), 0 - 1,
+      "a raw control byte in a string: refused, as serde_json refuses it");
+    var bill = "{\"agents\":[{\"id\":1,\"name\":\"a\xffb\"}]}";
+    assert_eq(ai_poll_agents_apply(pf, bill, strlen(bill), 1), 0 - 1,
+      "and so is a string that is not UTF-8");
+    var binf = "{\"agents\":[{\"id\":1,\"cpu_percent\":1e400}]}";
+    assert_eq(ai_poll_agents_apply(pf, binf, strlen(binf), 1), 0 - 1,
+      "and so is a number past the largest double");
     assert_eq(ai_agent_hud_count(pf), 1, "  ...and the HUD is still untouched");
     var bne = "{\"agents\":[1,\"x\",null]}";
     assert_eq(ai_poll_agents_apply(pf, bne, strlen(bne), 9), 3, "elements that are not objects are still agents");
@@ -1196,6 +1205,16 @@ fn main() {
     assert_eq(str_len(ai_hud_task(w7)), 0, "  ...a numeric task -> empty");
     assert_eq(ai_hud_status(w7), AI_AgentStatus.AI_AS_IDLE, "  ...a null status -> Idle");
     assert_eq(ai_hud_activity(w7), 1700000000, "  ...no heartbeat: now");
+
+    test_group("ai_features — poll: an integer past i64 is a number too, as Rust's as_f64 / as_u64 read it");
+    var bu = "{\"agents\":[{\"id\":8,\"cpu_percent\":9223372036854775808,\"memory_mb\":9223372036854775808},{\"id\":9,\"cpu_percent\":18446744073709551616,\"memory_mb\":18446744073709551616}]}";  #skip-lint
+    assert_eq(ai_poll_agents_apply(pf, bu, strlen(bu), 1), 2, "2^63 and 2^64 in both fields: two agents listed");
+    var r8 = ai_hud_res(t_state(pf, 8));
+    assert_eq(ai_res_cpu(r8), AI_PCT_LIMIT, "a cpu of 2^63 saturates, as 2^63 - 1 does");
+    assert_eq(ai_res_mem(r8), 0x8000000000000000, "  ...a memory of 2^63 keeps its u64 bits");
+    var r9 = ai_hud_res(t_state(pf, 9));
+    assert_eq(ai_res_cpu(r9), AI_PCT_LIMIT, "a cpu of 2^64 saturates");
+    assert_eq(ai_res_mem(r9), 0, "  ...a memory of 2^64 is no u64 -> 0");
 
     test_group("ai_features — a poll allocates nothing that lasts (two arenas, reused)");
     var mf = ai_new();

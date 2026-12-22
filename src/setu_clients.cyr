@@ -30,14 +30,15 @@
 # again before each further record (`setu_srv_fd_readable`). So `setu_poll_input` runs only for a record
 # that is there, an end of file or an error. Neither it nor the take allocates (setu 0.8.13 reads into a
 # stack buffer; the take decodes into one message, setu_dispatch.cyr), so a record costs 0 B as well.
-# ⚠ agnos channels have no poll: there every live row is drained every frame, as before.
+# ⚠ agnos drains every live row every frame. A channel read never waits, so an idle row costs that one call;
+# asking first (`fd_wait_ready`, agnos 1.57.18) takes three.
 #
 # ⭐ WHAT ENDS A ROW, PER KIND, AND WHY THE KINDS DIFFER.
-#   PLACED   — unchanged from the agnos loop this was lifted out of. A handshake error is retried until
-#              AE_PLACED_FAIL_MAX come in a row (a frame that consumes records without one resets the
-#              count), then the row is marked dead and never polled again. Its channel end is left as it
-#              is, and so is a window it presented. No time limit: a placed client may take seconds to load
-#              and start.
+#   PLACED   — a handshake error is retried until AE_PLACED_FAIL_MAX frames have ended in one (a frame that
+#              consumes records without one resets the count, an idle frame does not), then the row is marked
+#              dead and never polled again. No time limit: a placed client may take seconds to load and start.
+#              Once it has PRESENTED it has started, so an end of file (-6) is final at once. Its channel end is
+#              left as it is, and a window it presented stays.
 #   ACCEPTED — the handshake has a budget, AE_HS_BUDGET_MS from accept to the first COMMIT, and any
 #              handshake error is final. Neither reason a placed row is retried applies: the connection
 #              exists only because the client is running, and SOCK_SEQPACKET neither drops nor reorders a
@@ -126,7 +127,8 @@ enum AeRow {
 }
 
 enum AeClientK {
-    # A PLACED row is retired after this many handshake errors in a row.
+    # A PLACED row is retired after this many frames that end in a handshake error, with none between them that
+    # takes records without one. Idle frames do not count, and do not start the count again.
     AE_PLACED_FAIL_MAX = 200;
     # ⭐ An ACCEPTED client's whole handshake, accept to first COMMIT, in ms. It connected, so it is
     # running: a client that has not presented in 10 s is stuck or hostile. setu's own wait for a reply
@@ -401,14 +403,16 @@ fn ae_client_serve(comp, i, dstx, dsty, now_ms): i64 {
     # is merely SLOW, and a transient read error while it is still starting is not the
     # same fact as a client that died. Count consecutive failures and only give up
     # after several, so "not ready yet" and "gone" stop being the same verdict.
-    # ⛔⛔ BUT THE BUFFER CANNOT WAIT FOR THE VERDICT. Before its client presents a window has no buffer, so this
-    # is about a window that does, and -6 there is the peer gone: the kernel frees its slot, and the id can be
-    # the next client's. Every one of the frames left in the count would read it (`ae_client_buf_drop`).
-    # ⚠ A client that is somehow still there re-attaches and has it back.
-    if (psid == 0 - 6) { ae_client_buf_drop(load64(st + HS_ST_WIN)); }
+    # ⛔⛔ BUT -6 FROM A CLIENT THAT HAS PRESENTED IS THE VERDICT. It started long ago, and setu says -6 only when the
+    # channel refuses the read, never for "nothing yet": the kernel answers the same on every later read. Its window
+    # cannot wait 200 frames (13 s at 64 ms a frame): the kernel has freed the buffer it names, and the id can be the
+    # next client's, so each of those frames would read it; and its title bar would go on naming a live client.
+    var last = 0;
+    if (psid == 0 - 6) { last = load64(&chan_served + i * 8); }
     var fails = load64(&chan_fail + i * 8) + 1;
     store64(&chan_fail + i * 8, fails);
-    if (fails < AeClientK.AE_PLACED_FAIL_MAX) { return 0; }
+    if (fails >= AeClientK.AE_PLACED_FAIL_MAX) { last = 1; }
+    if (last == 0) { return 0; }
     # A handshake error is terminal for THIS client — mark it DEAD so the loop
     # does not retry a dead channel every frame for the rest of the run.
     # ⚠ `dead`, not `served`: `served` only records that the window was announced,
@@ -433,13 +437,13 @@ fn ae_client_buf_drop(win): i64 {
 
 # The row that named `win` (0 = none) is finished with it. On the desktop the window stays, showing what it
 # cached, and reads no buffer again: its client's id means nothing now, and the kernel can give it to the
-# next client. It now counts as gone, so the cap can evict it. Off the desktop nothing can reach it any more,
-# and it goes back to the pool.
+# next client. It now counts as gone, so its title bar says so (`comp_client_gone`) and the cap can evict it. Off
+# the desktop nothing can reach it any more, and it goes back to the pool.
 fn ae_client_orphan(comp, win): i64 {
     if (win == 0) { return 0; }
     if (comp_find_by_id(comp, win_id(win)) < 0) { return win_recycle(win); }
     ae_client_buf_drop(win);
-    win_mark_gone(win);
+    comp_client_gone(comp, win);
     return 0;
 }
 

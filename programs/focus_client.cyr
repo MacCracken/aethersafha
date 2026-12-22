@@ -16,6 +16,10 @@
 # the connection closed. Through 0.17.5 the compositor waited on them in turn, and the desktop stopped.
 # ⚠ Both wait 1.5 s before connecting, so the honest client is up first: a compositor that wedges on them
 # then does so after a start the harness can judge, instead of before it.
+#
+# Built with `-D AE_LEAVE` it runs like any other for 6 s, then presents a last frame with an ORANGE border (0xFF8000),
+# leaves as docs/architecture/001-setu-client-contract.md asks a client to, and exits. Its window stays: the title
+# bar must say its client has gone, over that last frame.
 
 fn fcl_say(s): i64 { return syscall(SYS_WRITE, 1, s, strlen(s)); }
 
@@ -94,8 +98,11 @@ fn fcl_report(id, what): i64 {
 }
 
 fn fcl_frame(pix, w, h, focused): i64 {
-    var border = 0x00003000;                      # dim green: not focused
-    if (focused != 0) { border = 0x0000FF00; }    # bright green: focused
+    if (focused != 0) { return fcl_draw(pix, w, h, 0x0000FF00); }    # bright green: focused
+    return fcl_draw(pix, w, h, 0x00003000);                          # dim green: not focused
+}
+
+fn fcl_draw(pix, w, h, border): i64 {
     var y = 0;
     while (y < h) {
         var x = 0;
@@ -109,6 +116,20 @@ fn fcl_frame(pix, w, h, focused): i64 {
             x = x + 1;
         }
         y = y + 1;
+    }
+    return 0;
+}
+
+# AE_LEAVE: the contract's way out (§6). After the last COMMIT, keep the buffer and the connection, and keep reading,
+# until SETU_CLOSE, end of file or 1 s. The compositor reads the frame in that time, and sends nothing to say so.
+fn fcl_leave(fd, sid, m): i64 {
+    fcl_report(sid, "LEAVING -- sent its last frame");
+    var t0 = clock_now_ms();
+    while (clock_now_ms() - t0 < 1000) {
+        var p = setu_poll_input(fd, m);
+        if (p < 0) { return 0; }
+        if (p == 1) { if (setu_msg_kind(m) == SETU_CLOSE) { return 0; } }
+        if (p == 0) { sleep_ms(20); }
     }
     return 0;
 }
@@ -144,6 +165,7 @@ fn main(): i64 {
     setu_send(fd, setu_attach_buf(sid, w, h, stride, 1, buf_id));
     setu_send(fd, setu_commit(sid));
     fcl_report(sid, "presented");
+    var shown = clock_now_ms();
 
     var focused = 0;
     var m = setu_msg_new();
@@ -166,9 +188,22 @@ fn main(): i64 {
         sleep_ms(20);
         rounds = rounds + 1;
         if (rounds > 4000) { live = 0; }          # an 80 s backstop
+        #ifdef AE_LEAVE
+        if (clock_now_ms() - shown > 6000) {
+            fcl_draw(pix, w, h, 0x00FF8000);
+            setu_buf_write(buf_id, pix, nbytes);
+            setu_send(fd, setu_attach_buf(sid, w, h, stride, 1, buf_id));
+            setu_send(fd, setu_commit(sid));
+            fcl_leave(fd, sid, m);
+            live = 0;
+        }
+        #endif
     }
     setu_buf_close(buf_id);
     setu_client_close(c);
+    #ifdef AE_LEAVE
+    fcl_report(sid, "LEFT -- exiting");
+    #endif
     return 0;
 }
 

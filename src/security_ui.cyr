@@ -986,7 +986,7 @@ fn sec_ui_audit_log_path(): i64 {
 # ⚠ Rust stamped Utc::now(), so its line also carried a 3/6/9-digit fraction
 # (SecondsFormat::AutoSi) the port has no source for (ADR 0003: epoch seconds).
 # The offset is "+00:00", never lib/chrono iso8601's "Z". A negative `now`
-# clamps to the epoch: epoch_to_date has no pre-1970 arm.
+# is no real time and clamps to the epoch.
 fn sec_audit_rfc3339(now): i64 {
     var t = now;
     if (t < 0) { t = 0; }
@@ -1120,7 +1120,9 @@ fn sec_write_audit_log(event_type, agent_id, details, now): i64 {
         if (seekable < 0) { return sec_audit_warn(path); }
     }
     #endif
-    var fd = file_open(path, oflags, 0x1B6);    # 0666, Rust's default
+    # ⛔ 0644 IS ASKED FOR, NOT LEFT TO THE UMASK. Rust asks for 0666 and the usual umask makes that 0644; agnos
+    # has no umask and stores the mode as given, so 0666 there is a log any process may rewrite.
+    var fd = file_open(path, oflags, 0x1A4);
     if (fd < 0) { return sec_audit_warn(path); }
     if (sec_audit_fd_regular(fd) == 0) {
         file_close(fd);

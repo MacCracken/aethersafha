@@ -18,6 +18,8 @@ var WT_PNG_BOMB = "89504e470d0a1a0a0000000d49484452000013880000138808060000005d9
 var WT_BMP_1X1 =
 "424d3a0000000000000036000000280000000100000001000000010020000000000004000000130b0000130b00000000000000000000112233ff";
 var WT_GIF_1X1 = "47494638396101000100800000000000ffffff2c00000000010001000002024401003b";
+# an 8 x 8 grey progressive JPEG: four rows of 90 over four of 200
+var WT_JPEG_PROG_8X8 = "ffd8ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffc2000b080008000801011100ffc40014000100000000000000000000000000000005ffda00080101000000015bffc4001510010100000000000000000000000000000016ffda00080101000105028e7fffc4001710000301000000000000000000000000000034a3e1ffda0008010100063f026e7a7fffc40014100100000000000000000000000000000000ffda0008010100013f217fffda0008010100000010ff00ffc40014100100000000000000000000000000000000ffda0008010100013f1077ffd9";  #skip-lint
 
 var wt_path[64];
 
@@ -67,6 +69,10 @@ fn main(): i64 {
     assert_eq(wp_image_height(), 1, "  its height");
     assert_eq(wp_kind(), AeWallpaperKind.AE_WP_IMAGE, "  and it is the wallpaper");
     assert_eq(load32(wp_image()), 0x00112233, "  repacked to XRGB");
+    assert_eq(wp_load_file_budget(wt_file(WT_JPEG_PROG_8X8, 0), floor4k), 0, "a progressive JPEG loads");
+    assert_eq(wp_image_height(), 8, "  at its own size");
+    assert_eq(load32(wp_image()), 0x005A5A5A, "  its first row");
+    assert_eq(load32(wp_image() + 63 * 4), 0x00C8C8C8, "  and its last");
     var ser = wp_serial();
     assert_eq(wp_load_file_budget(wt_file(WT_BMP_1X1, 0), floor4k), 0 - 7, "a BMP is refused with its own code");
     assert_eq(wp_load_file_budget(wt_file(WT_GIF_1X1, 0), floor4k), 0 - 7, "a GIF is refused with its own code");

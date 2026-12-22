@@ -373,6 +373,17 @@ fn t_audit_write_in_child(path): i64 {
     return t_reap(child);
 }
 
+# The permission bits of the file at `path`, or -1.
+fn t_mode(path): i64 {
+    var fd = file_open(path, O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var st[144];                                   # struct stat
+    var r = sys_fstat(fd, &st);
+    sys_close(fd);
+    if (r != 0) { return 0 - 1; }
+    return load32(&st + STAT_MODE) & 0xFFF;
+}
+
 # ---------------------------------------------------------------------------
 # The log is a regular file named by its path: a link is not followed, and nothing can hold the writer.
 # ---------------------------------------------------------------------------
@@ -407,6 +418,14 @@ fn t_audit_not_regular(): i64 {
     var plain = t_side_path(".plain");
     assert_eq(t_audit_write_in_child(plain), 1010, "a regular file: created and written");
     assert_eq(strlen(t_read(plain)) > 0, 1, "  ...with its line");
+
+    # The umask is the only thing between 0666 and a log every user may rewrite, and agnos has none.
+    sys_unlink(plain);
+    var um = syscall(95, 0);                       # umask(0): what agnos is always like
+    var made = t_audit_write_in_child(plain);
+    syscall(95, um);
+    assert_eq(made, 1010, "with no umask: created and written");
+    assert_eq(t_mode(plain), 0x1A4, "  ...0644: only its owner may write to it");
 
     sys_unlink(fifo);
     sys_unlink(link);

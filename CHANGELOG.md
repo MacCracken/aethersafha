@@ -5,6 +5,114 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.18.3] - 2026-12-22 — a window whose client has gone says so, and Cyrius 6.7.24
+
+> A window outlives its client. Its title bar now ends in `(gone)` when that happens, and the client contract says how a
+> client leaves without losing its last frame. The toolchain moves to 6.7.24 and three deps to their latest tags, which
+> makes both binaries a third smaller. Two repairs came out of the move: on agnos the audit log would have been created
+> writable by every process, and an agent's largest numbers would have read as 0.
+
+### Added — a window whose client has gone says so
+
+- **The title bar reads `<title> (gone)`** once the compositor reads the end of file, as a rule in its next frame, on CPU and
+  GPU frames alike. A long title is cut with `…` to make room, never the mark; a window too narrow for both shows `(gone)`,
+  or `gone`, and one that runs off the screen ends its caption at the edge. Below 108 px, which only a client can ask for,
+  the buttons cover some of the word. A live window's title bar has not changed by a pixel.
+- **It is repainted at once, in both flip buffers,** also when the window is unfocused, covered, partly off the screen or
+  being dragged, and when it is restored from minimized. An evicted window is removed as before.
+- **The accessibility node says "its client has gone"** in its state's description. Its name stays the title.
+- ADR 0003 records both: the Rust original drew the title alone.
+
+### Fixed — agnos
+
+- **A client that has presented is retired at its first end of file.** The compositor used to read the dead channel for 200
+  more frames before it took the client for gone, so the mark would have come that late. Other errors, and a client that has
+  not presented yet, are still retried.
+
+### Fixed — the client contract, `docs/architecture/001-setu-client-contract.md`
+
+- **It says how to leave.** After the last COMMIT a client keeps the connection and the buffer, and goes on reading, until
+  SETU_CLOSE, end of file, or 1 second; on Linux 2 seconds, if it presents faster than the desktop draws. A client that does
+  not care about its last frame can just exit.
+- **Two lines were out of date.** A channel can be waited on (agnos 1.57.18, `fd_wait_ready` from cyrius 6.7.22), and a client
+  started with a `PWD` has it as its working directory (agnos 1.57.18).
+- **What an error costs was written for Linux only.** There any error disconnects a client at once, and the page now lists
+  them, a buffer that cannot be read among them. On agnos none does: the compositor stops reading the client after 200 frames
+  that end in one, and only a frame that takes records without an error starts that count again.
+- The issue that asked for this is archived:
+  [`2026-12-21-the-client-contract-on-waiting-and-on-leaving.md`](docs/development/issues/archived/2026-12-21-the-client-contract-on-waiting-and-on-leaving.md).
+
+### Tests
+
+- `render` 664 → 718, `setu_churn` 289 → 370 and `desktop` 154 → 169. On the old code 30, 9 and 4 of these fail.
+- `scripts/qemu-linux-input.sh gone`: one client presents a last frame and exits beside a live one. The screendump must show
+  the mark on the first and the second's title bar unchanged. It fails on 0.18.2's title bar.
+
+### Changed — Cyrius 6.7.18 → 6.7.24
+
+- **`lib/` is re-vendored from the new pin: 91 → 86 files.** 71 change. `alloc_scope.cyr` and `cpuid.cyr` are new. The
+  seven files in `lib/unicode/` go: only bayan's markdown included them, and it now carries its own tables. Every stdlib
+  file is byte-identical to the 6.7.24 snapshot.
+- **It refuses nothing in this repo.** Both targets build with 0 `duplicate fn`. It did refuse chitra 1.3.1, because
+  sankoch renamed `ERR_OOM` to `SANKOCH_ERR_OOM`, and chitra 1.4.2 follows that.
+- **Sizes.** The move alone took the host from 4,788,992 to 3,217,432 B (−1,571,560) and `--agnos` from 4,738,256 to
+  3,195,456 B (−1,542,800). On the host 1,162,032 B of that is data, most of it zeros that are no longer written to the
+  file, and 410,480 B is code, bayan's PDF reader and writer among it.
+- **Speed,** one run of `scripts/bench-history.sh` against 0.18.2's on the same machine. A CPU frame with one window takes
+  266 µs (278), with twenty 935 µs (1.1 ms). Clearing a 1080p framebuffer takes 1.6 ms (2.2), a 4K capture to PNG 50 ms
+  (133). One row is slower, a 256×256 blit: 9.7 µs (9.4).
+- **What was read.** The migration notes for 6.7.19–6.7.24 were read in full where they touch what this repo uses, and by
+  heading for the rest (Windows, macOS, cx, SIMD, generics, derives, the LSP). Then a script compared every stdlib and dep
+  function `src/` calls with its old body: 37 of 212 changed on Linux and 41 of 227 on agnos. Two needed work, below.
+- **Read and found harmless here:** a freed block of 4–256 KiB comes back with its old bytes, and nothing in `src/` relied
+  on zeros; the arguments come from the initial stack and no longer need `/proc`; the asm rows use no `xmm` register.
+
+### Changed — three deps to their latest tags
+
+| Dep | 0.18.2 | Now | What reaches this build |
+|---|---|---|---|
+| mehman | 1.1.1 | **1.1.2** | The surface keeps what a guest writes after a NUL. The text drawn still ends at the NUL |
+| kavach | 3.14.6 | **3.14.9** | A guest cannot open a TCP connection on Linux 6.7 or later. A repeated run keeps 2,744 B of heap, where it kept 1,051,192 B |
+| chitra | 1.3.1 | **1.4.2** | Progressive JPEGs load, and so do images past 16.8 megapixels when the ceiling allows them |
+
+- **A wallpaper may be a progressive JPEG,** which was refused with -4. On a 4K screen a 4200 × 4200 image loads too: the
+  ceiling in `src/wallpaper.cyr` now decides, where a fixed limit in chitra did. `tests/wallpaper.tcyr` 19 → 23.
+- **bhumi 1.5.1, rupa 0.2.1, kashi 1.3.0 and setu 0.9.1 stay.** Each is its latest tag.
+- **`cyrius deps` still warns that it skips kavach's sigil.** It must: the TLS modules include the stdlib's. The manifest
+  says so now. ⚠ kavach 3.14.9 is written for sigil 3.13, and with the stdlib's 3.14.9 it refuses real TDX quotes.
+  Nothing here asks a guest for attestation, so no code in use is affected.
+
+### Fixed — the audit log on agnos
+
+- **The audit log is created 0644 on both targets.** The writer asked for 0666, as Rust did, and left the rest to the
+  umask. agnos has no umask, and until this pin the stdlib dropped the mode there. It now reaches the kernel, so the log
+  would have been writable by every process. `tests/security_ui.tcyr` 287 → 289, red on 0.18.2. ADR 0003 records it.
+
+### No longer diverges from Rust — strings and numbers in the agent list
+
+- **An agent list with a raw control byte or ill-formed UTF-8 inside a string is refused,** as serde_json refuses it, and
+  the HUD stays. bayan accepted both. ADR 0003 drops the divergence.
+- **A number past i64 is read as serde_json reads it.** An integer from 2^63 up refused the whole list. Now a `cpu_percent`
+  that large saturates, and a `memory_mb` up to 2^64 − 1 is kept. A number past the largest double, such as `1e400`, was
+  read as infinity and refuses the list.
+- `tests/ai_features.tcyr` 343 → 351; on 0.18.2 eight of these checks fail.
+
+### Verified
+
+- **Host 3,217,472 B** (sha256 `595b697a…`) · **`--agnos` 3,199,592 B** (sha256 `b764dbcd…`).
+- **39 / 39 suites, 5,569 assertions, 0 failed** (0.18.2: 39 / 5,405).
+- **Every `ci.yml` step replayed in `ubuntu:26.04`:** format, deps, build, test and coverage pass, and the binary built
+  there is the same `595b697a…`. An empty `lib/` resolves to the same `lib/` and `cyrius.lock` there.
+- `check-dep-tags.sh` → 7 deps clean · `cyrius deps --verify` → 86 verified · `cyrius deps --locked` passes ·
+  `cyrius coverage --min 69` passes (925 of 1,320 functions).
+- `scripts/qemu-linux-input.sh` → PASS for focus, hostile, sigint, drag, silent and gone · `scripts/qemu-linux-desktop.sh`
+  → a drawn desktop with a client.
+- **The `--agnos` binary ran on agnos 1.58.2 in QEMU,** hosting thoth's window and puka from the emulated keyboard and
+  mouse: 39 of 39 steps, no fault. It drew through 0.18.2's asm rows, which closes roadmap B2. Then both clients left: thoth
+  waited as the contract says and its last frame stayed under `thoth (gone)`; puka exited at once and an earlier frame stayed
+  under `puka (gone)`. QEMU has no GPU, so the GPU branches did not run, and nothing ran on iron.
+- 11 of 12 `programs/` build. `puka_desktop_probe.cyr` still does not, as at 0.17.7.
+
 ## [0.18.2] — 2026-11-06 — the first P(-1) pass: 38 findings fixed, and a CPU frame ten times faster
 
 > The project's first audit, hardening and optimization pass, recorded in

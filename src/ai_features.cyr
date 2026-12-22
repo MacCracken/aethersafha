@@ -874,7 +874,8 @@ fn ai_poll_cpu_permille(v): i64 {
         if (n < 0 - AI_PCT_LIMIT / 10) { return 0 - AI_PCT_LIMIT; }
         return n * 10;
     }
-    if (bayan_json_v_is_float(v) == 1) {
+    # A uint is an integer from 2^63 to 2^64 - 1, which the float reader takes too.
+    if (bayan_json_v_is_float(v) == 1 || bayan_json_v_is_uint(v) == 1) {
         var p = f64_mul(bayan_json_v_float(v), f64_from(10));
         if (f64_gt(p, f64_from(AI_PCT_LIMIT)) == 1) { return AI_PCT_LIMIT; }
         if (f64_lt(p, f64_from(0 - AI_PCT_LIMIT)) == 1) { return 0 - AI_PCT_LIMIT; }
@@ -884,14 +885,8 @@ fn ai_poll_cpu_permille(v): i64 {
 }
 
 # memory_mb: Rust's `as_u64().unwrap_or(0)` (ai_features.rs:538). A non-negative integer, else 0;
-# a float is no u64, not even 5.0.
-fn ai_poll_mem_mb(v): i64 {
-    if (bayan_json_v_is_int(v) == 1) {
-        var n = bayan_json_v_int(v);
-        if (n >= 0) { return n; }
-    }
-    return 0;
-}
+# a float is no u64, not even 5.0. From 2^63 up it is the u64's bits.
+fn ai_poll_mem_mb(v): i64 { return bayan_json_v_uint(v); }
 
 # last_activity: the RFC 3339 "last_heartbeat", or `now` when it is missing, not a string or not
 # RFC 3339 (ai_features.rs:523-527). daimon 2.4.3 sends none, so a poll stamps each agent `now`.
@@ -1051,11 +1046,11 @@ fn ai_poll_agent_state(a, agent, now): i64 {
 # ⭐ SO A POLL ALLOCATES NOTHING THAT LASTS. On the never-freeing bump every poll would leak its
 # parse tree and its states, every 5 s for the life of the desktop, and a body at the client's
 # 256 KiB bound a whole tree at a time (while daimon is down, any local process may hold 8090).
-# ⛔ NO SINGLE ALLOCATION MAY EXCEED AI_POLL_CHUNK. An arena takes the next chunk of its chain only
-# when that chunk fits the request; otherwise it links a new, right-sized chunk and keeps the old,
-# so requests over the chunk size would cost a chunk for good on every body a little longer than
-# the last. With one chunk size the next chunk always fits, the chain only ever reaches a poll's
-# high-water mark, and two arenas hold two polls' worth, reused.
+# ⛔ NO SINGLE ALLOCATION MAY EXCEED AI_POLL_CHUNK. An arena keeps every chunk it ever linked. A
+# request over the chunk size passes over the chunks that are too small for it, and if none later
+# in the chain has room it links one of 2, 4, 8... times the size, kept from then on. With one
+# chunk size the next chunk always fits, the chain only ever reaches a poll's high-water mark, and
+# two arenas hold two polls' worth, reused.
 # ⚠ A STATE LIVES UNTIL THE NEXT BODY AFTER IT LEAVES THE MAP: that poll resets its arena. Read
 # the HUD fresh; never keep a state across polls (nothing in src/ does).
 enum AI_PollOff {

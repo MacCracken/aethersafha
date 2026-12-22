@@ -21,8 +21,8 @@
 # per pixel where a solid costs none, but it is bounded by the same band.
 #
 # ⛔ DECODING IS chitra'S JOB, NOT OURS. `[deps.chitra]` is a pure-Cyrius CPU raster decoder — PNG at
-# every bit depth including Adam7, and baseline JPEG with YCbCr subsampling — returning canonical
-# RGBA8. A hand-rolled PNG decoder was written here before that dep was found and covered a strict
+# every bit depth including Adam7, and JPEG, baseline and progressive, with YCbCr subsampling — returning
+# canonical RGBA8. A hand-rolled PNG decoder was written here before that dep was found and covered a strict
 # subset of it; it was deleted, not kept as a "lighter path".
 #
 # ⚠ NOT a client surface and not a window. The wallpaper is compositor-owned, sits beneath every

@@ -519,13 +519,11 @@ fn ae_loop_go(running, frame, cap): i64 {
 fn main(): i64 {
     alloc_init();
     kashi_font_init();   # populate the VGA 8x16 glyph tables (kashi font-data core)
-    # ⛔ `argc()`/`argv()` RETURN 0/NULL UNTIL THIS RUNS. They are not ambient: on the host
-    # `args_init` reads /proc/self/cmdline into a buffer, and on agnos it walks the captured init
-    # rsp — with neither done, `_args_base` is 0 and `argc()` answers 0 forever. The failure is
-    # silent and total: the first `--selftest` build launched the DESKTOP instead, exit 0, looking
-    # for all the world like the flag was unrecognised. Every staged agnos tool (klug, kriya, owl,
-    # bnrmr) opens `main` with this call for exactly this reason. ⚠ It allocates, so it must follow
-    # `alloc_init`.
+    # ⛔ `argc()`/`argv()` RETURN 0/NULL ON THE HOST UNTIL THIS RUNS. They are not ambient there: it
+    # copies the arguments off the initial stack, and without it `argc()` answers 0 forever. (agnos
+    # reads its stack at each call and needs nothing done.) The failure is silent and total: the first
+    # `--selftest` build launched the DESKTOP instead, exit 0, looking for all the world like the flag
+    # was unrecognised. Every staged agnos tool (klug, kriya, owl, bnrmr) opens `main` with this call.
     args_init();
     # ⭐ PARSED ONCE, AND A WORD IT DOES NOT KNOW IS AN ERROR — exit 2, before the banner and before the
     # backend opens, as are `--help` and `--version` (exit 0). See flags.cyr for why a typo must not run.

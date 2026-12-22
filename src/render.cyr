@@ -1254,7 +1254,44 @@ fn rend_title_caption(dst, title, box_w): i64 {
     return c;
 }
 
+# rend_gone_caption(dst, title, box_w): the caption of a window whose client has gone: `title` and the mark
+# " (gone)", in a box `box_w` px wide. Written to `dst` (AE_TEXT_CAP_B bytes) as NUL-terminated UTF-8. -> its
+# length in cells.
+#
+# ⛔ THE TITLE GIVES WAY, NEVER THE MARK. The window's last picture stands with nobody behind it, and on a GPU frame
+# not even the picture does (setu_clients.cyr), so the caption is the only thing that says why. The title is cut to
+# the cells the mark leaves, by the live caption's own rule, and dropped when it would keep two cells or fewer: that
+# rule draws such a title WHOLE, over the mark. A box too narrow for "(gone)" shows "gone", whose 4 cells fit the
+# 40 px box of the narrowest window the operator can make (window.cyr, WIN_MIN_W). In a smaller box it is still
+# written whole, as a title is, and the buttons are drawn over what they cover: some of it below 108 px of window,
+# which only a client can ask for.
+fn rend_gone_caption(dst, title, box_w): i64 {
+    store8(dst, 0);
+    var cells = (box_w + 1) / FONT_ADV;             # `text_width`'s measure: the last cell's gap needs no room
+    if (cells > AE_TEXT_CHARS) { cells = AE_TEXT_CHARS; }
+    var room = cells - AE_GONE_CELLS;               # what the mark leaves for the title
+    var n = 0;
+    if (title != 0) { n = utf8_count(title); }
+    var c = 0;
+    var keep = 0;
+    if (n <= room) { keep = 1; }
+    if (room > 2) { keep = 1; }
+    if (n == 0) { keep = 0; }
+    if (keep == 1) { c = rend_title_caption(dst, title, room * FONT_ADV); }
+    if (c > 0) {
+        memcpy(dst + strlen(dst), " (gone)", AE_GONE_CELLS + 1);
+        return c + AE_GONE_CELLS;
+    }
+    if (cells >= 6) { memcpy(dst, "(gone)", 7); return 6; }
+    memcpy(dst, "gone", 5);
+    return 4;
+}
+
 # render_title(fb, win, color): draw the window's caption in its titlebar. -> width drawn, px.
+#
+# ⭐ A WINDOW WHOSE CLIENT HAS GONE SAYS SO (ADR 0003). Same run, same colour, same grid as a live title, so a CPU frame
+# and a GPU frame show the same mark; a live window takes the path it always took. Its box also ends at the
+# framebuffer's right edge, or a window hanging over that edge would lose the end of its caption, which is the mark.
 #
 # ⛔⛔ ONLY THE CELLS WHOLLY ON THE FRAMEBUFFER — a cell being the 9 px glyph-plus-gap, the same extent
 # `ae_text_fits` measures. That check drops a run that leaves the framebuffer — `#92` op 0x03 refuses rather
@@ -1267,8 +1304,16 @@ fn rend_title_caption(dst, title, box_w): i64 {
 # lose rows without per-run stride surgery — and neither the mover nor the spawn cascade puts one there.
 fn render_title(fb, win, color): i64 {
     var cap[AE_TEXT_CAP_B];                         # function-local => AE_TEXT_CAP_B BYTES
-    var n = rend_title_caption(&cap, win_title(win), deco_title_w(win));
     var tx = deco_title_x(win);
+    var n = 0;
+    if (win_gone(win) > 0) {
+        var bw = deco_title_w(win);
+        var vis = bhumi_fb_width(fb) - tx - 1;      # -1: only a cell WHOLLY on the framebuffer is drawn, gap and all
+        if (vis < bw) { bw = vis; }
+        n = rend_gone_caption(&cap, win_title(win), bw);
+    } else {
+        n = rend_title_caption(&cap, win_title(win), deco_title_w(win));
+    }
     var k = 0;                                      # the first cell wholly right of x = 0
     if (tx < 0) { k = (FONT_ADV - 1 - tx) / FONT_ADV; }
     var e = (bhumi_fb_width(fb) - tx) / FONT_ADV;   # the cells that end by the right edge
@@ -1781,6 +1826,7 @@ enum AeText {
     # up to 8. ⚠ `rend_title_caption` keeps four bytes free while it copies, so 4 * AE_TEXT_CHARS + 4 is the floor.
     AE_TEXT_CAP_B    = 264;
     AE_TEXT_ELLIPSIS = 0x2026;   # U+2026 HORIZONTAL ELLIPSIS — a cut caption's last cell
+    AE_GONE_CELLS    = 7;        # " (gone)", the end of a caption whose window has lost its client
 }
 var ae_text_n = 0;
 var ae_text_x[48];

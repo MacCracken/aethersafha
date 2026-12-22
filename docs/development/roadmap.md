@@ -13,7 +13,7 @@
 - [x] Runs on agnos via bhumi, iron-proven: `--selftest` exits 95, keyboard and pointer work, every frame layer
       is on the GPU
 - [x] CHANGELOG complete from v0.1.0: every tag has an entry
-- [ ] Test coverage ≥ 80%. Reference coverage is **69%** (921 of 1,317 fns); CI's floor is `--min 69`. See 0.22.x
+- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (925 of 1,320 fns); CI's floor is `--min 69`. See 0.22.x
 - [ ] Security audit pass. The first ran at 0.18.2 ([`2026-11-06-audit.md`](../audit/2026-11-06-audit.md)); it is
       closed when 0.18.x's iron checks pass and no finding above LOW stays open
 
@@ -44,14 +44,13 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22, and the clear is exonerated. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **`#86` slot ceiling.** The leak's cause is fixed (setu 0.8.6, crab 0.4.12), but the 16-per-boot ceiling has not been re-measured. Also on the same burn: does a Keychron media key move the cursor? Declare one keypress in advance. | open |
-| B1 | **0.18.2's agnos arm has never run.** Quit puka from its own shell and read the `frame path` log line: the GPU path must survive a client's exit. Resize a client on SMP, because setu frees the old slot right after ATTACH. | needs iron |
-| B2 | **0.18.2's asm rows on agnos.** `rep stosd` and `rep movsd` are unprivileged, but they have run only on Linux. A QEMU run of agnos covers this one. | needs agnos QEMU |
+| B1 | **0.18.2's GPU branches have never run.** Quit puka from its own shell and read the `frame path` log line: the GPU path must survive a client's exit, and puka's title bar must say `(gone)`. Resize a client on SMP, because setu frees the old slot right after ATTACH. | needs iron |
 
 ### Here
 
 | # | Item | State |
 |---|---|---|
-| D3 | **A client that exits leaves its window behind.** 0.18.2 bounds the cost; the window itself still stays, and a client's own `SETU_CLOSE` is still rejected (`setu_hs_action`, state 3). | open (the rest) |
+| D3 | **A client cannot close its own window.** When it exits, the window stays, marked `(gone)`, until the operator closes it or a new client needs the room; and a client's own `SETU_CLOSE` is rejected (`setu_hs_action`, state 3). | open |
 | D7 | **A wedged compositor writes no log.** The `/klug.txt` spill covers a crash and a quit, but not a hang. | open |
 | D13 | **A window changed during a gesture snaps back.** A drag or resize rebuilds the rect from the press-time anchor (`src/route.cyr`), so a keyboard chord that maximizes or moves the window while the button is held is undone by the next motion, and a maximized window keeps WS_MAXIMIZED with the anchored rect. End the gesture when the window changes under it. | open |
 | B3 | **agnos client rows are append-only and spawned children are never reaped** (CL-9, STATE-5). The ninth launch of a session is refused, and each exited child pins 1 of 16 process slots. Needs the kernel's `waitpid` read first, and a burn, because a blocking wait would freeze the desktop. | after a burn |

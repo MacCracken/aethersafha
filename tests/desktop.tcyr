@@ -329,6 +329,42 @@ fn main() {
     assert_eq(streq(vec_get(an3, 1), "Window opened: D"), 1, "  ...D's open");
     assert_eq(desktop_sync_accessibility(d), 0, "a second sync changes nothing");
     assert_eq(a11y_tree_len(ax), 2, "  ...C and D, no duplicates");
+    # A window whose client goes: its node says so in the description. Its name stays the title, which is how a reader
+    # finds it, and nothing is announced: the window has not closed.
+    assert_eq(streq(a11y_state_description(a11y_node_state(a11y_tree_get_node(ax, win_id(wd)))), ""), 1,
+      "a live window's node has no description");
+    comp_retire_clear();
+    assert_eq(comp_client_gone(comp, wd), 1, "D's client goes");
+    assert_gt(win_gone(wd), 0, "  ...the window is marked");
+    assert_eq(comp_retire_valid(), 1, "  ...its rect is owed a repaint");
+    var nd = a11y_tree_get_node(ax, win_id(wd));
+    assert_eq(streq(a11y_state_description(a11y_node_state(nd)), "its client has gone"), 1, "  ...its node says so");
+    assert_eq(streq(a11y_node_name(nd), "D"), 1, "  ...and is still named D");
+    assert_eq(vec_len(a11y_tree_pending_announcements(ax)), 0, "  ...nothing is announced");
+    var dgone = win_gone(wd);
+    comp_retire_clear();
+    assert_eq(comp_client_gone(comp, wd), 0, "saying it twice changes nothing");
+    assert_eq(win_gone(wd), dgone, "  ...not the order it went in");
+    assert_eq(comp_retire_valid(), 0, "  ...and repaints nothing");
+    # A node the sync has to make again says it too.
+    a11y_tree_window_close(ax, win_id(wd), "D");
+    assert_eq(desktop_sync_accessibility(d), 1, "sync makes D's node again");
+    assert_eq(streq(a11y_state_description(a11y_node_state(a11y_tree_get_node(ax, win_id(wd)))), "its client has gone"), 1,
+      "  ...and it says D's client has gone");
+    a11y_tree_window_close(ax, win_id(wd), "D");
+    a11y_tree_window_open(ax, 4243, "next", 0, 0, 1, 1);      # the node D gave back
+    assert_eq(streq(a11y_state_description(a11y_node_state(a11y_tree_get_node(ax, 4243))), ""), 1,
+      "the window that gets D's node next is not said to have lost its client");
+    a11y_tree_window_close(ax, 4243, "next");
+    desktop_sync_accessibility(d);
+    a11y_tree_pending_announcements(ax);
+    # with no tree attached the mark and the repaint are the same
+    comp_set_a11y(comp, 0);
+    comp_retire_clear();
+    assert_eq(comp_client_gone(comp, wc), 1, "with no accessibility tree a client still goes");
+    assert_eq(comp_retire_valid(), 1, "  ...with its repaint");
+    comp_retire_clear();
+    comp_set_a11y(comp, ax);
     # a title with control bytes (incl. a C2 85 NEL) is sanitised in the announcements
     var ctl = alloc(16);
     store8(ctl + 0, 0x45);

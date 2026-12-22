@@ -4,7 +4,7 @@ version = "${file:VERSION}"
 description = "aethersafha — AI-augmented AGNOS compositor (Cyrius port, from 27207 lines of Rust)"
 license = "AGPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
@@ -22,6 +22,7 @@ stdlib = [
     "async", "fdlopen", "dynlib", "mmap",
     "tls", "tls_native", "tls_native_conn", "tls_native_ctx", "tls_native_lowlevel",
     "tls_native_hs12", "tls_native_hs13", "tls_native_keysched",
+    # sigil is always the stdlib's: the TLS modules include it. kavach's own sigil is skipped, and `cyrius deps` warns so.
     "sha1", "keccak", "sigil", "sakshi",
     # chitra (PNG inflate) and screen_capture (crc32, adler32) → sankoch; its lock calls mutex_lock, hence "thread":
     "sankoch", "thread",
@@ -62,7 +63,7 @@ modules = ["src/font_data.cyr"]
 [deps.mehman]
 git = "https://github.com/MacCracken/mehman.git"
 # path = "../mehman"
-tag = "1.1.1"
+tag = "1.1.2"
 modules = ["src/types.cyr", "src/surface.cyr", "src/sandbox.cyr"]
 
 # mehman's sandbox backend. Declared so its bundle is prepended: mehman's src/sandbox.cyr names
@@ -70,14 +71,14 @@ modules = ["src/types.cyr", "src/surface.cyr", "src/sandbox.cyr"]
 [deps.kavach]
 git = "https://github.com/MacCracken/kavach.git"
 # path = "../kavach"
-tag = "3.14.6"
+tag = "3.14.9"
 modules = ["dist/kavach.cyr"]
 
 # Image decode (PNG and JPEG to RGBA8) for the wallpaper. Use it; do not hand-roll a decoder here.
 [deps.chitra]
 git = "https://github.com/MacCracken/chitra.git"
 # path = "../chitra"
-tag = "1.3.1"
+tag = "1.4.2"
 modules = ["dist/chitra.cyr"]
 
 # Display-plane contract with clients: message types and the wire codec. The transport (Unix socket,

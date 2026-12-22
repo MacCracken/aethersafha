@@ -1,7 +1,7 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.16.26.** Written because a client could not find this out anywhere but the source: thoth asked for it
-> while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
+> **As of 0.18.3**, read against agnos 1.58.2, cyrius 6.7.24 and setu 0.9.1. Written because a client could not find
+> this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
 
@@ -25,8 +25,8 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 
 ## 2. The environment a spawned client gets (agnos)
 
-A parent-supplied env blob **replaces** the kernel's default (`HOME=/`, `PWD=/`); it does not merge with it
-(agnos ABI §4.6). So the client gets exactly these three — `lnch_env_pack` in `src/launcher.cyr`:
+A parent-supplied env blob **replaces** the kernel's default (`HOME=/`, and `PWD` as the child's working directory); it
+does not merge with it (agnos ABI §4.6). So the client gets exactly these three — `lnch_env_pack` in `src/launcher.cyr`:
 
 | variable | value |
 |---|---|
@@ -34,7 +34,9 @@ A parent-supplied env blob **replaces** the kernel's default (`HOME=/`, `PWD=/`)
 | `HOME` | the compositor's own `HOME`; **`/`** if that is unset, empty, or over 255 bytes |
 | `PWD` | the compositor's own `PWD`, same rule |
 
-agnos has no cwd and no `chdir`, so `PWD` is only a variable. Nothing else is passed.
+**The client's working directory** is that `PWD` when it is an absolute path to a directory that exists, else the
+compositor's own (agnos 1.57.18 and later; before it no process had one, and `PWD` was only a variable). Nothing else is
+passed.
 
 ## 3. Keys
 
@@ -95,27 +97,78 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
 - **Over the cap**, the create fails and `setu_client_present` returns **−45** with nothing sent (setu ≥ 0.8.11), so a
   client can retry smaller.
 - **The compositor refuses an ATTACH past 32 MiB** (`SURF_MAX_BYTES`), the same as `#86`'s slot, so a 3840×2160 client
-  survives its own maximize. A refused ATTACH disconnects the client.
+  survives its own maximize. § 5 says what a refused ATTACH costs the client.
 - The compositor sends **no initial `SETU_CONFIGURE`** stating a cap. It sends `SETU_CONFIGURE(id, w, h, state)` when
   it resizes a window (maximize, a grip drag); a client that cannot allocate the new size keeps presenting its old one.
 
 ## 5. What ends a client
 
-- **Disconnected at once:** a handshake error, or an ATTACH the geometry check refuses. A client that was given a
-  surface id and has not presented gets SETU_CLOSE first; one that has presented gets end of file.
-- **The handshake budget** is 10 s from accept to the first COMMIT, on Linux.
+- **Any error disconnects a client at once, on Linux** (`ae_client_serve`, `src/setu_clients.cyr`). The errors:
+  - a record that is wrong where it comes;
+  - a CREATE_SURFACE or an ATTACH the size check refuses, or an ATTACH that names no buffer;
+  - a COMMIT whose buffer cannot be read, because it is gone, too short or not a regular file (but a COMMIT of the buffer
+    the window already shows, at the same size and stride, reads nothing and is no error: the window keeps its pixels);
+  - no room for the window: all 16 are live (below), or no memory;
+  - a SURFACE_CREATED that cannot be sent.
+
+  A client that was given a surface id and has not presented gets SETU_CLOSE first; one that has presented gets end of
+  file, and its window stays, marked `(gone)`.
+- **On agnos such an error is counted, by the frame.** A frame stops reading a client at its first error, and counts one
+  whatever good records came before it. Only a frame that takes records without an error starts the count again. At 200 the
+  compositor stops reading the channel and marks the window `(gone)`, though the client may still be running. It sends
+  nothing and closes nothing. An end of file from a client that has presented is final at once.
+- **The handshake budget** is 10 s from accept to the first COMMIT, on Linux. agnos has none.
 - **The close budget** is 2 s: a Linux client that ignores SETU_CLOSE gets end of file 2 s after its window leaves
   the desktop.
 - **Refused connections, on Linux.** Eight rows are live at once; a ninth connection is accepted and closed. A
-  connection is also closed if the compositor cannot allocate its handshake state.
+  connection is also closed if the compositor cannot allocate its handshake state. On agnos eight clients can be started
+  in a session, and a ninth is not spawned.
 - **A client that hangs up keeps its window,** showing its last pixels on a CPU frame and the theme fill on a GPU
-  frame, until the operator closes it or a new client needs the room.
+  frame, until the operator closes it or a new client needs the room. Its title bar says **`(gone)`** (next section).
 - **At most 16 client windows.** The 17th evicts the window whose client went first, silently. CREATE_SURFACE is
   refused with **−9** only when all 16 are live.
 
+## 6. Leaving
+
+**A client may just exit.** Its window stays, and once the compositor reads the end of file the title bar reads
+`<title> (gone)`. That is in its next frame, or in the one after if the client had only just made its first present or, on
+Linux, left input unread; records still waiting are read first (below). The title is cut to make room for the mark, and a
+window too narrow for both shows `(gone)`, or `gone` (`rend_gone_caption`, `src/render.cyr`; 0.18.3). Below 108 px, which
+only a client can ask for, the buttons cover some of the word. A client does not have to draw the mark itself.
+
+**A client that wants its last frame to stay** has to let the compositor read it:
+
+> After the last COMMIT, keep the connection open and the buffer in place, and go on reading the connection, until
+> SETU_CLOSE, end of file, or **1 second** has passed. Then exit.
+
+- **When a commit is read.** Once a frame the compositor takes each client's records, then draws. A buffer it has not seen
+  is copied as the records are taken; one the window already shows is read as the window is drawn. So a commit has been read
+  by the end of the first whole frame after it, which is at most two frame times, unless one of these puts it off:
+  - **A client's first present ends the take.** A commit sent right behind it is read one frame later.
+  - **A frame takes at most 64 records from a client,** which is 32 presents. An agnos channel holds no more. A Linux socket
+    does: 278 were measured, and those take five whole frames. An end of file behind them waits as long.
+- **Nothing says that it was read.** The compositor sends SURFACE_CREATED, CONFIGURE, CLOSE and input, and no
+  acknowledgement.
+- **Nothing bounds a frame in time,** only its work: 64 records and one buffer of at most 32 MiB for each client, and 16
+  client windows. The longest measured is 170 ms, one 2048×2048 window on a CPU frame in QEMU; AMD hardware took 64 to 150 ms.
+  Three of the longest are 510 ms, and a second covers three frames of up to 333 ms.
+- **On Linux, a client that presents faster than the desktop draws waits 2 seconds.** With a full socket its last commit can
+  take seven frame times, which is 1.2 s at 170 ms.
+- **The connection counts, not only the buffer.** An end of file read together with the last COMMIT discards it, and the
+  window keeps the frame before (`setu_srv_handshake_drain`). This is so on Linux too, where the buffer is a file in
+  `/dev/shm` that outlives a crash and goes when `setu_client_close` unlinks it. On agnos the kernel frees the buffer as
+  the process exits.
+- **Do not send SETU_CLOSE.** It is the compositor's record. From a client it is an error, and it discards a COMMIT read
+  with it.
+- **A first present needs the wait most.** If the buffer is gone before it is read, no window appears at all.
+- **Two windows the wait does not help.** On a GPU frame nothing is copied, so once the client is gone the body is the theme
+  fill. A minimized window is not drawn, so a buffer it already shows is not read until it is restored.
+
 ## Not the compositor's (recorded so the picture is whole)
 
-- A channel fd cannot be waited on: `epoll_wait` covers signalfd, timerfd and TCP only (agnos kernel). Clients poll
-  and `sys_pause`, as crab does.
+- **A channel fd can be waited on.** From agnos 1.57.18 `epoll_wait` watches `#97` channel ends: one is readable when a
+  record is queued or its other end has gone. The stdlib's `fd_wait_ready(fd, 0, timeout_ms)` waits that way from cyrius
+  6.7.22, and on Linux it already waited on the socket: 1 ready, 0 the time passed. On an older agnos kernel it answers −38,
+  and there a client polls and calls `sys_pause`.
 - setu has no protocol version on the wire, and three pieces of wire work are pending: modifier state on key events,
   damage rectangles on present, and a per-surface opt-in for pointer motion.

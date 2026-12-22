@@ -1188,6 +1188,255 @@ fn t_grp_integ_r(): i64 {
 # is the one the no-band clear regression is about.
 fn ae_gpu_wp_on(): i64 { return 0; }
 
+# ================================================================================================================
+# 0.18.3 — A WINDOW WHOSE CLIENT HAS GONE SAYS SO IN ITS CAPTION
+# ================================================================================================================
+# 1 when queued run `i` is exactly the UTF-8 string `s`, cell for cell.
+fn t_run_is_str_r(i, s): i64 {
+    var n = utf8_count(s);
+    if (ae_text_run_len(i) != n) { return 0; }
+    var j = 0;
+    while (j < n) {
+        var cell = kashi_cp437_from_unicode(utf8_next_cp(utf8_next(s + utf8_offset(s, j))));
+        if (t_run_cell_r(i, j) != cell) { return 0; }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# 1 when the marked caption of `title` in a `bw` px box is the string `want`, and its length is the one returned.
+fn t_gone_is_r(title, bw, want): i64 {
+    var cap = alloc(AE_TEXT_CAP_B);
+    memset(cap, 0x5A, AE_TEXT_CAP_B);
+    var n = rend_gone_caption(cap, title, bw);
+    if (n != utf8_count(want)) { return 0; }
+    return streq(cap, want);
+}
+
+# 1 when the UTF-8 string `s` ends in the bytes of `tail`.
+fn t_ends_r(s, tail): i64 {
+    var d = strlen(s) - strlen(tail);
+    if (d < 0) { return 0; }
+    return streq(s + d, tail);
+}
+
+# Pixels that differ between two framebuffers of one size.
+fn t_fb_diff_r(a, b): i64 {
+    var n = 0;
+    var y = 0;
+    while (y < bhumi_fb_height(a)) {
+        var x = 0;
+        while (x < bhumi_fb_width(a)) {
+            if (bhumi_fb_get(a, x, y) != bhumi_fb_get(b, x, y)) { n = n + 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return n;
+}
+
+# Ink pixels of `win`'s caption that the rest of its title bar covers. `fb` is scratch.
+fn t_cap_covered_r(fb, win): i64 {
+    var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
+    bhumi_fb_clear(fb, 0);
+    render_title(fb, win, ink);
+    var n = t_cap_ink_r(fb, win, ink);
+    bhumi_fb_clear(fb, 0);
+    render_window(fb, win, 1);
+    return n - t_cap_ink_r(fb, win, ink);
+}
+fn t_cap_ink_r(fb, win, ink): i64 {
+    var n = 0;
+    var y = win_y(win) + (TITLEBAR_H - FONT_H) / 2;
+    var y1 = y + FONT_H;
+    while (y < y1) {
+        var x = 0;
+        while (x < bhumi_fb_width(fb)) {
+            if (bhumi_fb_get(fb, x, y) == ink) { n = n + 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return n;
+}
+
+fn t_grp_gone_win_r(): i64 {
+    test_group("render — a window whose client has gone says so in its title bar, on both kinds of frame");
+    ae_gpu_frame_ok = 1;
+    ae_text_gpu_ok = 1;
+    ae_chrome_gpu_ok = 1;
+    var fb = bhumi_fb_new(400, 200);
+    var w = win_new(80, 20, 10, 240, 60, "setu-surface");       # box 160 px = 17 cells
+    assert_eq(t_title_q_r(fb, w), 1, "a live window queues its caption");
+    assert_eq(t_run_is_str_r(0, "setu-surface"), 1, "  its title, and nothing else");
+    assert_eq(win_mark_gone(w), 1, "its client goes");
+    assert_eq(t_title_q_r(fb, w), 1, "the caption is still ONE run");
+    assert_eq(t_run_is_str_r(0, "setu-surf… (gone)"), 1, "  and says so: the title is cut, the mark is whole");
+    assert_eq(ae_text_run_x(0), 26, "  at the title inset");
+    assert_eq(t_gt_r(26 + text_width("setu-surf… (gone)"), deco_min_x(w)), 0, "  clear of the buttons");
+    win_resize(w, 300, 60);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "setu-surface (gone)"), 1, "a wider window has room for both");
+    win_set_title(w, "");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "(gone)"), 1, "a window with no title shows the mark alone, where a live one shows nothing");
+    win_set_title(w, 0);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "(gone)"), 1, "  and so does one whose title was never set");
+    # The narrowest window the operator can make.
+    win_set_title(w, "setu-surface");
+    win_resize(w, WIN_MIN_W, 60);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "gone"), 1, "a window of the minimum width shows the word");
+    assert_eq(t_gt_r(26 + text_width("gone"), deco_min_x(w)), 0, "  clear of the buttons");
+    # ⛔ THE SCREEN'S EDGES. A window hanging over the right one is cut there, and what a cut takes is the end.
+    win_resize(w, 300, 60);
+    win_move(w, 300, 10);
+    assert_eq(t_title_q_r(fb, w), 1, "over the RIGHT edge it still queues");
+    assert_eq(t_run_is_str_r(0, "se… (gone)"), 1, "  the 10 cells on screen end in the mark");
+    win_move(w, 0 - 60, 10);
+    assert_eq(t_title_q_r(fb, w), 1, "over the LEFT edge it still queues");
+    assert_eq(t_run_is_str_r(0, "urface (gone)"), 1, "  and the mark, the end of the caption, is there");
+
+    # ⭐ BOTH KINDS OF FRAME, pixel for pixel: a CPU frame is QEMU and any machine with no GPU path.
+    var cgc = bhumi_fb_new(400, 60);
+    var cgg = bhumi_fb_new(400, 60);
+    var lit = alloc(8);
+    win_move(w, 20, 10);
+    win_set_title(w, "Ünïcödé wíndöw títlé, cut");
+    assert_eq(t_cap_cpu_gpu_diff_r(cgc, cgg, w, lit), 0, "a CPU frame and a GPU frame draw the same marked caption");
+    assert_eq(ae_text_count(), 1, "  (the GPU frame queued it)");
+    assert_eq(t_run_is_str_r(0, "Ünïcödé wíndöw t… (gone)"), 1, "  a multi-byte title is cut at a scalar");
+    assert_eq(t_gt_r(load64(lit), 100), 1, "  (and the CPU frame drew ink)");
+    win_move(w, 250, 10);
+    assert_eq(t_cap_cpu_gpu_diff_r(cgc, cgg, w, lit), 0, "  and cut by the right edge");
+
+    # ⛔ THE BUTTONS GO DOWN OVER THE CAPTION, and a client may ask for a window narrower than the operator can make.
+    # 108 px is the width contract 001 §6 promises the word at.
+    ae_gpu_frame_ok = 0;
+    win_set_title(w, "setu-surface");
+    win_move(w, 0, 10);
+    var covered = 0;
+    var nw = 108;
+    while (nw <= 400) {
+        win_resize(w, nw, 60);
+        if (t_cap_covered_r(fb, w) != 0) { covered = covered + 1; }
+        nw = nw + 1;
+    }
+    assert_eq(covered, 0, "at every width from 108 to 400 px the buttons cover nothing of the marked caption");
+    win_resize(w, 107, 60);
+    assert_gt(t_cap_covered_r(fb, w), 0, "  and at 107 they cover some of it");
+
+    # ⭐ A POOLED WINDOW STARTS CLEAN.
+    var liv = win_new(81, 20, 10, 240, 60, "setu-surface");
+    var fa = bhumi_fb_new(400, 200);
+    var fc = bhumi_fb_new(400, 200);
+    win_move(w, 20, 10);
+    win_resize(w, 240, 60);
+    win_set_title(w, "setu-surface");
+    render_window(fa, liv, 1);
+    render_window(fc, w, 1);
+    assert_eq(t_gt_r(t_fb_diff_r(fa, fc), 0), 1, "a live window and a gone one of the same title and place look different");
+    assert_eq(win_recycle(w), 1, "the gone window goes back to the pool");
+    var again = win_new(82, 20, 10, 240, 60, "setu-surface");
+    assert_eq(again, w, "  and the next client gets it");
+    bhumi_fb_clear(fc, 0);
+    bhumi_fb_clear(fa, 0);
+    render_window(fa, liv, 1);
+    render_window(fc, again, 1);
+    assert_eq(t_fb_diff_r(fa, fc), 0, "  drawn exactly as a window that was never anyone else's");
+    ae_gpu_frame_ok = 0;
+    ae_text_reset();
+    ae_rect_reset();
+    return 0;
+}
+
+fn t_grp_gone_cap_r(): i64 {
+    test_group("render — the marked caption cuts the title, never the mark");
+    assert_eq(t_gone_is_r("crab", 500, "crab (gone)"), 1, "a title with room to spare is whole");
+    assert_eq(t_gone_is_r("ABCDEFGHIJ", 17 * FONT_ADV - 1, "ABCDEFGHIJ (gone)"), 1,
+      "10 + 7 cells fit a box of exactly 17 (152 px)");
+    assert_eq(t_gone_is_r("ABCDEFGHIJ", 17 * FONT_ADV - 2, "ABCDEFGH… (gone)"), 1, "one pixel less cuts the title");
+    assert_eq(t_gone_is_r("Ünïcödé wíndöw", 120, "Ünïcö… (gone)"), 1, "a multi-byte title is cut between scalars");
+    assert_eq(t_gone_is_r("\xFFok", 500, "\xEF\xBF\xBDok (gone)"), 1, "an ill-formed byte is U+FFFD, as in a live caption");
+    assert_eq(t_gone_is_r("ABCDEF", 10 * FONT_ADV - 1, "AB… (gone)"), 1, "3 cells for the title: two and the ellipsis");
+    assert_eq(t_gone_is_r("ABCDEF", 9 * FONT_ADV - 1, "(gone)"), 1,
+      "2 cells: the live rule would draw all six over the mark, so the title goes");
+    assert_eq(t_gone_is_r("AB", 9 * FONT_ADV - 1, "AB (gone)"), 1, "  but a title of 2 cells fits them");
+    assert_eq(t_gone_is_r("A", 8 * FONT_ADV - 1, "A (gone)"), 1, "  and one of 1 cell fits 1");
+    assert_eq(t_gone_is_r("", 500, "(gone)"), 1, "an empty title: the mark alone, with no space before it");
+    assert_eq(t_gone_is_r(0, 500, "(gone)"), 1, "no title at all: the same");
+    assert_eq(t_gone_is_r("crab", 6 * FONT_ADV - 1, "(gone)"), 1, "a box of exactly 6 cells");
+    assert_eq(t_gone_is_r("crab", 6 * FONT_ADV - 2, "gone"), 1, "one pixel less: the bare word");
+    assert_eq(t_gone_is_r("crab", WIN_MIN_W - 80, "gone"), 1, "the box of the narrowest window (40 px)");
+    assert_eq(t_gone_is_r("crab", 0, "gone"), 1, "no box at all: still the word");
+    assert_eq(t_gone_is_r("crab", 0 - 50, "gone"), 1, "  nor less than none");
+
+    # ⛔ ONE RUN, WITHIN THE QUEUE'S LIMIT, AND WITHIN THE BUFFER. 57 four-byte scalars and the mark are the most
+    # bytes there can be: 228 + 7 + the NUL.
+    var wt = alloc(4 * 100 + 8);
+    var k = 0;
+    while (k < 100) {
+        memcpy(wt + k * 4, "😀", 4);
+        k = k + 1;
+    }
+    store8(wt + 400, 0);
+    var wb = alloc(AE_TEXT_CAP_B + 16);
+    memset(wb, 0x5A, AE_TEXT_CAP_B + 16);
+    assert_eq(rend_gone_caption(wb, wt, 5000), AE_TEXT_CHARS, "100 four-byte scalars on a wide box: 64 cells, the queue's limit");
+    assert_eq(utf8_count(wb), AE_TEXT_CHARS, "  and that is what the caption holds");
+    assert_eq(t_ends_r(wb, "😀… (gone)"), 1, "  ending in the cut and the mark");
+    store8(wt + 57 * 4, 0);
+    memset(wb, 0x5A, AE_TEXT_CAP_B + 16);
+    assert_eq(rend_gone_caption(wb, wt, 5000), AE_TEXT_CHARS, "57 of them are whole");
+    assert_eq(strlen(wb), 57 * 4 + 7, "  235 bytes");
+    var past = 0;
+    k = 57 * 4 + 8;
+    while (k < AE_TEXT_CAP_B + 16) { if (load8(wb + k) != 0x5A) { past = past + 1; } k = k + 1; }
+    assert_eq(past, 0, "  and not one byte written after the NUL");
+
+    # ⭐ THE SWEEP: every box from -20 to 700 px against titles of 0 to 70 cells.
+    var tb = alloc(4 * 80);
+    var tc = alloc(2 * 80);
+    var cap = alloc(AE_TEXT_CAP_B);
+    var live = alloc(AE_TEXT_CAP_B);
+    var bad_mark = 0;
+    var bad_len = 0;
+    var bad_wide = 0;
+    var bad_title = 0;
+    var seen = 0;
+    var tn = 0;
+    while (tn <= 70) {
+        t_mb_title_r(tb, tc, tn);
+        var bw = 0 - 20;
+        while (bw <= 700) {
+            var n = rend_gone_caption(cap, tb, bw);
+            if (t_ends_r(cap, "gone") + t_ends_r(cap, "(gone)") != 1) { bad_mark = bad_mark + 1; }
+            if (n != utf8_count(cap)) { bad_len = bad_len + 1; }
+            if (n > AE_TEXT_CHARS) { bad_len = bad_len + 1; }
+            if (bw >= 35) { if (text_width(cap) > bw) { bad_wide = bad_wide + 1; } }
+            # What is left of the title is what the live caption shows in the cells the mark leaves.
+            if (t_ends_r(cap, " (gone)") == 1) {
+                store8(cap + strlen(cap) - 7, 0);
+                memset(live, 0, 8);
+                rend_title_caption(live, tb, ((bw + 1) / FONT_ADV - 7) * FONT_ADV);
+                if (utf8_count(cap) <= 57) { if (utf8_count(live) <= 57) {
+                        if (streq(cap, live) != 1) { bad_title = bad_title + 1; }
+                    } }
+            }
+            seen = seen + 1;
+            bw = bw + 1;
+        }
+        tn = tn + 1;
+    }
+    assert_eq(seen, 71 * 721, "51191 captions");
+    assert_eq(bad_mark, 0, "  every one ends in the mark, whole");
+    assert_eq(bad_len, 0, "  and has the length it says, within the queue's limit");
+    assert_eq(bad_wide, 0, "  and none is wider than its box, from 35 px up");
+    assert_eq(bad_title, 0, "  and what comes before the mark is the live caption of the cells it leaves");
+    return 0;
+}
+
 fn main() {
     alloc_init();
     # ⚠ SETTLE THE CURSOR before any band assertion. `rend_cursor_damage` reports the cursor as moved
@@ -2738,6 +2987,8 @@ fn main() {
     ae_gpu_frame_ok = 0;
     ae_text_reset();
     ae_rect_reset();
+    t_grp_gone_win_r();
+    t_grp_gone_cap_r();
 
     # ⛔⛔ AND IF TEXT DOES RETIRE, CHROME MUST RETIRE WITH IT. `AE-8`'s fallback comment promised the
     # desktop keeps its titles; `AE-9` then deleted the `#39` blit, so CPU-drawn glyphs land in a

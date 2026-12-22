@@ -782,8 +782,8 @@ fn setu_srv_handshake_step(st, cfd, comp, dstx, dsty, title): i64 {
 # client buffer it showed. An ACCEPTED client is disconnected for it; a PLACED one presents again.
 # ⚠ Linux: after the first record, each next take waits on nothing to find out whether there is another —
 # a poll(2) with a ZERO timeout (it never waits) on this one fd — so `setu_poll_input` runs only for a record
-# that is there (or an end of file / error). agnos has no such poll: the drain asks the channel until it
-# answers WOULDBLOCK, as it always has.
+# that is there (or an end of file / error). agnos: the drain asks the channel until it answers
+# WOULDBLOCK, as it always has.
 # Returns what the apply returns — the window id (> 0) when a commit was applied — or 0, or the take's error.
 enum SetuHsK { DRAIN_MAX = 64; }   # = CHAN_SLOTS, the agnos channel ring depth
 
@@ -816,8 +816,9 @@ fn setu_srv_handshake_drain(st, cfd, comp, dstx, dsty, title): i64 {
 }
 
 # 1 when `fd` has a record, an end of file or an error to read; 0 when a read would find nothing. Never
-# waits: a poll(2) with a zero timeout. agnos channels have no poll, so there it always answers 1 and the
-# read decides. (The literal 7 is setu's and the stdlib's spelling of poll: see SETU_POLLIN.)
+# waits: a poll(2) with a zero timeout. On agnos it always answers 1 and the read decides: a channel read
+# never waits, and asking first takes three calls (`fd_wait_ready`) where the read is one.
+# (The literal 7 is setu's and the stdlib's spelling of poll: see SETU_POLLIN.)
 fn setu_srv_fd_readable(fd): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 1;
