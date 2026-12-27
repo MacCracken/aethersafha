@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
-## [Unreleased] — a maximized window's title bar is on the screen, and a GPU frame waits less
+## [0.18.4] - 2026-12-26 — a maximized window's title bar is on the screen, and a GPU frame sends less
+
+> The shell panel used to cover a maximized window's title and buttons, which still took clicks. A maximized window now fits
+> under it. On the GPU, a full-width fill is one call and a body its client covers is not drawn, which leaves about a third of
+> the fill packets one terminal cost. The kernel's half, one wait for up to 256 rows, is agnos 1.58.3.
 
 ### Fixed — the panel covered a maximized window's title bar
 
@@ -19,18 +23,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A maximized client is told 26 rows fewer than before (`SETU_CONFIGURE`). A client that follows that message needs no change.
 - ADR 0003 records it: Rust maximized to the whole output, under its panel.
 
-### Changed — a GPU frame waits for far fewer fills
+### Changed — a GPU frame sends far fewer fills
 
-- **A full-width rect goes out as one `#85` band.** `#88` sends one packet per pixel row and waits for each, so the background
-  clear alone was 1,440 waits at 2560x1440. The panel and a maximized window's title bar take the same path. If the kernel
-  refuses a band, that rect and every later one go back to `#88`, and the log says so.
+- **A full-width rect goes out as one `#85` band.** `#88` sends one packet per pixel row, and through agnos 1.58.2 waits for each, so
+  the background clear alone was 1,440 of them at 2560x1440. The panel and a maximized window's title bar take the same path.
+  If the kernel refuses a band, that rect and every later one go back to `#88`, and the log says so.
 - **A window's body is not filled when an opaque client covers it.** If the kernel then refuses the client's copy, the body is
   filled at that point.
-- Fill waits per frame at 2560x1440, counted: empty desktop **1,514 -> 50**; one 640x384 terminal **2,814 -> 966**, plus 384
-  for its own rows; one maximized window **3,010 -> 107**, plus 1. A notification card adds
-  100. ⚠ Waits, not time: none of it has run on iron.
+- Fill packets per frame at 2560x1440, counted: empty desktop **1,514 -> 50**; one 640x384 terminal **2,814 -> 966**, plus 384
+  for its own rows; one maximized window **3,010 -> 107**, plus 1. A notification card adds 100. ⚠ Packets, not time: none of
+  it has run on iron.
 - **`--rowfill`** fills as 0.18.3 did, so one boot can compare the two.
-- The log has a new line, `per GPU frame (fill rects, fill waits, fill us, client copy waits)`, every 120 frames and at exit.
+- The log has a new line, `per GPU frame (fill rects, fill packets, fill us, client copy packets)`, every 120 frames and at exit.
 - **Frame timing starts over when the first client presents.** The means used to include the empty desktop before it, which
   costs far less, so two runs of one scene could not be compared.
 - **`--selftest` draws a third frame, with an opaque client.** The first two use the shader blend, so nothing on iron checked the
@@ -51,7 +55,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   desktops, 840 frames, each desktop drawn with and without `--rowfill` and compared pixel for pixel, some with the band or a
   client's copy refused. No pixel differs, and the counts match the calls. `--selftest` exits 95 there, and 78 with that copy refused. The tracer is not in
   the repository.
-- Not run on agnos, in QEMU or on iron.
+- **The `--agnos` binary ran on agnos 1.58.3 in QEMU**: the launcher, puka and crab connected at `-smp 4`, and crab through a
+  maximize, a click and keys. QEMU has no GPU. Not run on iron.
 
 ## [0.18.3] - 2026-12-22 — a window whose client has gone says so, and Cyrius 6.7.24
 

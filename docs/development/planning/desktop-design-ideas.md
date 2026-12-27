@@ -84,7 +84,7 @@ Audited in code, then spot-checked by running the real renderer and hit test.
 - **What is missing altogether:** a clock, a list of windows, snapping, any settings file, any memory between runs.
 - **A defect found on the way.** A maximized window goes to `y = 0` (`src/window.cyr:439`) and the bar is painted over its title
   (`src/desktop.cyr:248`). The buttons are hidden and still live: a click on the rightmost gauge returns `DECO_CLOSE` and closes the
-  window ([picture](../designs/desktop_3/today-maximized.png)). Fixed in the tree on 2026-12-26 (`CHANGELOG.md`, Unreleased).
+  window ([picture](../designs/desktop_3/today-maximized.png)). Fixed in the tree on 2026-12-26 (`CHANGELOG.md`, 0.18.4).
 
 ### The three founder-led questions
 
@@ -154,12 +154,12 @@ typed elsewhere; any other opens behind, marked. A notice shows briefly, then wa
   full-width *blits* a single packet at 1.56.44. An earlier clear with the same shape went from 221,875 µs to 848 µs, 262×
   (agnos `CHANGELOG.md:9645`). `#88` never got the change.
 - In 0.18.3 every GPU frame cleared the whole screen with one `#88`, **1,440 packets**, where `#85` needs **one**. Fixed in the
-  tree on 2026-12-26, with the hidden body fill (`CHANGELOG.md`, Unreleased).
+  tree on 2026-12-26, with the hidden body fill (`CHANGELOG.md`, 0.18.4).
 - On 2026-08-22, with one 640×384 terminal up throughout, a frame took 150.4 ms for about 1,430 rows: **105 µs a row**, next to
   the 108 µs agnos measured by itself. An earlier version of this page said 26 µs; it used the window that averaged in the
   empty desktop, and took the clear for a full one when the run had `--bandbg`.
 - So the same scene should go from about 350 ms a frame in 0.18.3 to about 150. What is left is a window border's two sides
-  (828 rows) and the client's own rows (384), and only one wait per rectangle in agnos removes those.
+  (828 rows) and the client's own rows (384). agnos 1.58.3 waits once for up to 256 rows, to remove those too.
 
 ⚠ An estimate until the next burn, which compares both in one boot (burn card §1a).
 
@@ -175,7 +175,7 @@ attached, on a 1440-row screen) does this today. Confirmed by running the real c
 |---|---|---|---|---|---|
 | ✅ done **The bar keeps its own space** | See and use a maximized window's title and buttons; clicks on the bar stay on the bar | here | small | defect | 0.18.x |
 | ✅ done **One-packet clear, no hidden body fill, a row count in the log** | Possibly the largest frame-time win available here, and a burn that can say so | here | small | thin until burned | 0.18.x, before the next flash |
-| ✅ **One wait per rectangle in `#87` and `#88`** | The same, for windows | agnos | small | thin until burned | agnos |
+| ✅ done **One wait per 256 rows in `#87`, `#88`, `#90` and `#91`** | The same, for windows | agnos | small | thin until burned | agnos |
 | ✅ **A smaller buffer stays on the GPU** | Maximize or snap a terminal without dropping the desktop to the CPU | here | small | defect | 0.18.x |
 | ✅ **Open and close programs all day** | No ninth-launch limit; an exit code when something dies | here | medium | defect | 0.18.x (unblocks two rows there) |
 | ✅ **Window list and previous-window key** | See every window, reach any of them, flip between two | here | medium | strong | 0.19.x, SH1 |

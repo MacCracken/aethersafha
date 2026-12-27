@@ -7,7 +7,7 @@ The 2026-08-22 burn measured **63.8 ms, then 150.4 ms per frame**. ⚠ What was 
 - **The rise is not evidence about typing.** The first window averaged in the empty desktop before puka opened.
 
 **The best explanation is one GPU wait per pixel row.** The second window had puka up throughout: 150.4 ms over about
-1,430 rows is **105 us a row**, and agnos measured 108 us a row by itself (its 1.56.30). §1a tests it.
+1,430 rows is **105 us a row**, and agnos measured 108 us a row by itself (its 1.56.30). agnos 1.58.3 waits once for up to 256 rows; §1a tests it.
 
 ## Before flashing
 - `scripts/check-dep-tags.sh` (local only — needs the siblings)
@@ -29,8 +29,8 @@ again AT EXIT (so a short run still testifies):
 ⛔ **Before 0.16.27, `present` also held the `sys_sched_yield` and the vsync-paced `#84` wait, and input
 and the loop period were not timed at all**, so "present dominates" could not have said WHY. Blit and flip
 are now inside present; input, yield and period outside the frame. `-1` = not measured on that path.
-- ⭐ **First divide client blit us by the client copy waits of §1a's line.** If that is close to fill us / fill waits, the
-  cost is one wait per row, and the fix is one wait per rect in agnos. The next rule is for a figure far above it.
+- ⭐ **First divide client blit us by the client copy packets of §1a's line.** If that is close to fill us / fill packets, the
+  cost goes with the rows and not the bytes. The next rule is for a figure far above it.
 - **client blit dominates** ⇒ the per-window composite of a whole surface every frame ⇒ damage /
   change-signal in the present protocol (~28.8 MB/frame at 2560x1408 vs 983 KB at 80x24). Go there next.
 - **`#84` flip dominates** ⇒ the frame is WAITING for vblank — work is pushing each flip past a vblank
@@ -44,31 +44,30 @@ present 728 + other 11); blit, flip and yield `-1` — those paths are agnos-onl
 ⛔ Do NOT re-run the `--bandbg` A/B. It never had a timed control; §1a replaces it.
 ⚠ `dropped` must be 0. Nonzero means `#95` refused calibration and NOTHING here is trustworthy.
 
-## 1a. THE FILLS, TWICE IN ONE BOOT — the same windows and the same actions in both runs
-`#88` waits for the GPU once per pixel row. The compositor now sends a full-width rect as ONE `#85` band and leaves out a
-body that an opaque client covers. `--rowfill` puts both back as 0.18.3 had them.
-1. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q.
-2. `run /bin/aethersafha --rowfill`, the same again.
+## 1a. THE WAITS — gpucopy first, then the desktop
+Through agnos 1.58.2 the kernel waited for the GPU after every pixel row it filled or copied. 1.58.3 waits once
+for up to 256 rows, and aethersafha 0.18.4 sends fewer rows: a full-width rect is ONE `#85` band, and a body that an opaque client
+covers is left out. ⚠ Burn both together; 0.18.4 on an older kernel should take about 150 ms a frame.
 
-Read from each, at exit: `aethersafha: per GPU frame (fill rects, fill waits, fill us, client copy waits)`. The means start
-over at the first client (the log says so), so the empty desktop is not in them.
+1. **`run /bin/gpucopy`. It must exit 95 before anything else runs.** It sends 600-row rectangles, moves them by one row each way,
+   and compares every pixel. **87 or 88** means rows sent back to back do not keep their order on this GPU: a kernel fault, so
+   stop. **85, 86, 89** name another wrong picture. **84** is a refused, timed-out or faulted call. ⛔ After any red, save the
+   log and reboot: the kernel refuses every later fill, so the next program's exit code is an echo.
+2. `run /bin/aethersafha --selftest` must exit 95. **78** means an opaque client's copy came back wrong.
+3. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q.
 
-| at 2560x1440, one 640x384 puka | fill waits | client copy waits | frame, if a wait is 105 us |
-|---|---|---|---|
-| plain | about 1,000 | 384 | about 150 ms |
-| `--rowfill` | about 2,900 | 384 | about 350 ms |
-
-⛔ The same fill waits in both runs means the switch did nothing, so stop there.
-- **fill us falls with the waits** ⇒ the waits are the cost, and fill us over fill waits is the price of one. ⚠ Expect the
-  plain run to be slow still: the window border's two 1 px sides are 828 of its waits, and puka's own rows are 384. Only
-  one wait per rect in agnos removes those.
-- **fill us hardly moves** ⇒ the pixels are the cost, not the waits, and that agnos change would buy little.
-- **`frame` does not move although fill us did** ⇒ the frame is waiting for vblank; read `#84` flip.
-- ⛔ `#85 gpu_fill refused a full-width band` ⇒ every fill went back to `#88`: right picture, old cost. Size is not the
-  likely reason, because agnos timed a 32 MB fill in one packet at 848 us and this one is 14.7 MB. Suspect a VM fault or a
-  stuck engine. If `#88` is refused straight after, the GPU has stopped answering.
-- ⚠ Neither run may show a hole where a window's body should be. `--selftest` must still exit 95; **78** means an opaque
-  client's copy came back wrong.
+Read at exit: `aethersafha: per GPU frame (fill rects, fill packets, fill us, client copy packets)`, and `frame` on the line above
+it. The means start over at the first client, so the empty desktop is not in them. At 2560x1440 with one 640x384 puka, expect
+about **1,000 fill packets** and **384 client copy packets**.
+- ⭐ **fill us divided by fill packets.** About 105 was the old price. Far below it ⇒ the waits were the cost, and the frame
+  should have fallen from 2026-08-22's 150 ms with it.
+- **Still near 105** ⇒ the GPU itself takes that long per packet, and one wait bought nothing. The next step is then fewer
+  packets: a window border's two 1 px sides are 828 of them.
+- **fill us fell and `frame` did not** ⇒ the frame waits for something else. Read `#84` flip first, then client blit.
+- ⛔ `#85 gpu_fill refused a full-width band` ⇒ fills went back to `#88`: right picture. A 14.7 MB packet is not too slow (agnos
+  timed 32 MB at 848 us), so look for a `FORENSIC BLOCK` in the log.
+- ⚠ No hole may show where a window's body should be.
+4. Only if step 3 is unclear: `run /bin/aethersafha --rowfill`, the same again. It fills as 0.18.3 did, about 2,900 packets.
 
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).

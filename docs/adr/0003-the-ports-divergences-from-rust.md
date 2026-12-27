@@ -253,7 +253,7 @@ fix.
   the ring one pixel OUTSIDE the window rect and moves nothing. Off screen the ring is dropped rather
   than clamped onto the edge, and it is not a hit region (Rust's 1 px border was).
 
-- **The panel's rows are the panel's** (after 0.18.3). Rust maximized a window to the whole output
+- **The panel's rows are the panel's** (0.18.4). Rust maximized a window to the whole output
   (`compositor.rs:372-379`) with its panel layer painted above it, and hit-tested windows alone. The port copied both,
   so a maximized window's title and buttons lay hidden under the panel and still answered: a click on the panel's
   rightmost gauge closed the window. Now:

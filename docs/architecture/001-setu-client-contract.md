@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.18.3**, read against agnos 1.58.2, cyrius 6.7.24 and setu 0.9.1. Written because a client could not find
+> **As of 0.18.4**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.9.1. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -80,7 +80,7 @@ are left-button only; the other buttons are forwarded and do nothing else.
 
 - **PTR_BTN and PTR_SCROLL carry no position,** so a client reads the position from the PTR_MOVE before them. The
   compositor sends one first whenever the window or the point changed since the last it told that client.
-- **The panel's rows belong to no client** (after 0.18.3). A press, a motion or a wheel step there is sent to nobody.
+- **The panel's rows belong to no client** (since 0.18.4). A press, a motion or a wheel step there is sent to nobody.
 - **A release goes to the window that got the press,** with its point clamped into that window's content, even if the
   pointer has left it. A client whose press went elsewhere gets no release.
 
@@ -101,7 +101,7 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
   survives its own maximize. § 5 says what a refused ATTACH costs the client.
 - The compositor sends **no initial `SETU_CONFIGURE`** stating a cap. It sends `SETU_CONFIGURE(id, w, h, state)` when
   it resizes a window (maximize, a grip drag); a client that cannot allocate the new size keeps presenting its old one.
-  Maximized, that is the screen's width and its height less 56: the panel's 26 rows and the title bar's 30 (after 0.18.3;
+  Maximized, that is the screen's width and its height less 56: the panel's 26 rows and the title bar's 30 (since 0.18.4;
   before, less 30).
 
 ## 5. What ends a client

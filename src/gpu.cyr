@@ -307,11 +307,12 @@ fn ae_gpu_active(): i64 {
 }
 
 # ============================================================================================
-# ⭐ `#85 gpu_fill(color, y0, h)` — A FULL-WIDTH BAND OF THE BACK BUFFER, IN ONE PACKET AND ONE WAIT.
+# ⭐ `#85 gpu_fill(color, y0, h)` — A FULL-WIDTH BAND OF THE BACK BUFFER, IN ONE PACKET.
 # ============================================================================================
-# `#88 gpu_fill_rect` sends one packet per pixel row and waits for each. A band's rows are one run of memory, so `#85`
-# needs one packet for all of them. 0.9.8 added this clear on a path nothing called and 0.10.0 removed it, rightly: the
-# `#39` blit would have copied the whole chrome layer over it. That blit went when the chrome moved to the GPU.
+# `#88 gpu_fill_rect` sends one packet per pixel row, and through agnos 1.58.2 waited for each. A band's rows are one
+# run of memory, so `#85` needs one packet for all of them. 0.9.8 added this clear on a path nothing called and 0.10.0
+# removed it, rightly: the `#39` blit would have copied the whole chrome layer over it. That blit went when the chrome
+# moved to the GPU.
 #
 # ⛔ ALL THREE ARGUMENTS, ALWAYS. The stdlib's `sys_gpu_fill(color)` passes the colour alone, and the kernel reads the
 # other two from whatever `rsi` and `rdx` held: since agnos 1.56.17 that is a refusal, or a fill of the wrong rows.
@@ -345,9 +346,9 @@ fn ae_gpu_fill_opaque(x, y, w, h, color): i64 {
     #endif
 }
 
-# How many times `#87` waits to copy a w x h surface to column `dx`: once for full-width rows (agnos 1.56.44), which are
-# one run on both sides, and once a row otherwise. `pitch` is the back buffer's, in bytes.
-fn ae_gpu_copy_waits(w, h, dx, pitch): i64 {
+# How many packets `#87` sends to copy a w x h surface to column `dx`: one for full-width rows (agnos 1.56.44), which
+# are one run on both sides, and one a row otherwise. `pitch` is the back buffer's, in bytes.
+fn ae_gpu_copy_packets(w, h, dx, pitch): i64 {
     if ((dx == 0) && (w * 4 == pitch)) { return 1; }
     return h;
 }
@@ -1587,7 +1588,7 @@ fn ae_gpu_present_frame(comp, fb): i64 {
             }
             if (use_blend == 0) {
                 var grc = sys_gpu_blit_shm(bid, wh, dstxy);
-                if (grc == 0) { ft_gpu_client(ae_gpu_copy_waits(w, h, dx, ae_gpu_bb_pitch)); }
+                if (grc == 0) { ft_gpu_client(ae_gpu_copy_packets(w, h, dx, ae_gpu_bb_pitch)); }
                 if (grc != 0) {
                     if (ae_gpu_refused(0, grc, win) == 1) { return 0; }
                     # ⛔ THE BODY IS OWED NOW. It was left out because this copy would cover it; without either, the

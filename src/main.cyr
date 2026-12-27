@@ -429,12 +429,12 @@ fn ae_pointer_outcome(comp, i, frame): i64 {
 }
 
 # What a GPU frame asked of the kernel, as cumulative means (frametime.cyr). -1 on a run that never took the GPU path.
-fn ae_say_gpu_waits(): i64 {
-    println("aethersafha: per GPU frame (fill rects, fill waits, fill us, client copy waits):");
+fn ae_say_gpu_packets(): i64 {
+    println("aethersafha: per GPU frame (fill rects, fill packets, fill us, client copy packets):");
     println_int(ft_mean_rects());
-    println_int(ft_mean_fill_waits());
+    println_int(ft_mean_fill_packets());
     println_int(ft_mean_fill_us());
-    println_int(ft_mean_client_waits());
+    println_int(ft_mean_client_packets());
     return 0;
 }
 
@@ -1420,7 +1420,7 @@ fn main(): i64 {
             println_int(ft_mean_input_us());
             println_int(ft_mean_yield_us());
             println_int(ft_mean_period_us());
-            ae_say_gpu_waits();
+            ae_say_gpu_packets();
             ft_window_close();
         }
         frame = frame + 1;
@@ -1473,7 +1473,7 @@ fn main(): i64 {
     println_int(ft_mean_input_us());
     println_int(ft_mean_yield_us());
     println_int(ft_mean_period_us());
-    ae_say_gpu_waits();
+    ae_say_gpu_packets();
     println("aethersafha: at exit — frames, then apps that connected:");
     println_int(frame);
     println_int(accepted);

@@ -13,7 +13,7 @@
 - [x] Runs on agnos via bhumi, iron-proven: `--selftest` exits 95, keyboard and pointer work, every frame layer
       is on the GPU
 - [x] CHANGELOG complete from v0.1.0: every tag has an entry
-- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (925 of 1,320 fns); CI's floor is `--min 69`. See 0.23.x
+- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (943 of 1,342 fns); CI's floor is `--min 69`. See 0.23.x
 - [ ] Security audit pass. The first ran at 0.18.2 ([`2026-11-06-audit.md`](../audit/2026-11-06-audit.md)); it is
       closed when 0.18.x's iron checks pass and no finding above LOW stays open
 
@@ -46,7 +46,7 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | # | Item | State |
 |---|---|---|
 | D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, but only if a client copy costs far more than one wait a row (D16); flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; D16 times it. | needs iron |
-| D16 | **Is the frame spent waiting, once per pixel row?** `#88` and a windowed `#87` wait for the GPU once a row. The compositor now sends a full-width rect as one `#85` band and skips a body that an opaque client covers (`CHANGELOG`, Unreleased). Run once plain and once with `--rowfill`, which fills as 0.18.3 did, and read the `per GPU frame` line of both. The evidence so far: with one terminal up throughout, 2026-08-22 took 150.4 ms for about 1,430 rows, 105 µs each, and agnos measured 108 µs a row by itself. If that holds, one 640×384 terminal goes from about 350 ms a frame to about 150, and the rest is agnos's to remove. ⚠ Every timed window of that burn ran with `--bandbg`, so 0.18.3's own clear has no iron time. | needs iron |
+| D16 | **Was the frame spent waiting, once per pixel row?** Through agnos 1.58.2, `#88` and a windowed `#87` waited for the GPU after every row. Both halves of the repair are built and neither is burned: 0.18.4 sends a full-width rect as one `#85` band and skips a body that an opaque client covers, and agnos 1.58.3 waits once for up to 256 rows. The evidence: with one terminal up throughout, 2026-08-22 took 150.4 ms for about 1,430 rows, 105 µs each, and agnos measured 108 µs a row by itself. Read fill time over fill packets on the `per GPU frame` line, after `/bin/gpucopy` exits 95 (burn card §1a). ⚠ Every timed window of that burn ran with `--bandbg`, so 0.18.3's own clear has no iron time. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
 | D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
@@ -157,8 +157,8 @@ yet been seen on iron.
 ## On hold, and owned elsewhere
 
 **Owned by agnos, tracked here because the desktop feels them:**
-- `#87` and `#88` wait once per pixel row. What is left of it here is a window border's two 1 px sides and a windowed
-  client's own rows: 828 and 384 of the 1,350 waits a 640×384 terminal costs. On agnos's roadmap, under GPU.
+- One GPU wait for up to 256 rows is in agnos 1.58.3 (D16). On an older kernel a 640×384 terminal still costs 1,350 waits a
+  frame, 828 of them a window border's two 1 px sides.
 - Keystrokes lost at holds of about 100 ms (1.56.41). The recorded cause is contradicted by the code, and agnos's open
   list no longer carries it, so nobody owns it.
 - `#72` and `#73` have no owner gate, so a client can read or write the compositor's glyph and wallpaper slots directly.

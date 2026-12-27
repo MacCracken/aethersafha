@@ -586,10 +586,10 @@ fn main() {
     assert_eq(ae_fill_is_band(0, 400), 0, "after the kernel refused one: never again this run");
     ae_band_gpu_ok = 1;
     assert_eq(ae_fill_is_band(0, 400), 1, "  (and it was the refusal that stopped it)");
-    assert_eq(ae_gpu_copy_waits(2560, 1384, 0, 10240), 1, "#87: a maximized client is one copy");
-    assert_eq(ae_gpu_copy_waits(640, 384, 0, 10240), 384, "  a narrower one is a copy a row");
-    assert_eq(ae_gpu_copy_waits(2560, 1384, 1, 10240), 1384, "  so is one that does not start at column 0");
-    assert_eq(ae_gpu_copy_waits(800, 600, 0, 3328), 600, "  and a full-width one on a padded pitch");
+    assert_eq(ae_gpu_copy_packets(2560, 1384, 0, 10240), 1, "#87: a maximized client is one copy");
+    assert_eq(ae_gpu_copy_packets(640, 384, 0, 10240), 384, "  a narrower one is a copy a row");
+    assert_eq(ae_gpu_copy_packets(2560, 1384, 1, 10240), 1384, "  so is one that does not start at column 0");
+    assert_eq(ae_gpu_copy_packets(800, 600, 0, 3328), 600, "  and a full-width one on a padded pitch");
 
     # The body is the widget colour, and so is a FOCUSED titlebar: these windows are not focused.
     test_group("gpu — a body that an opaque client will cover is not filled");

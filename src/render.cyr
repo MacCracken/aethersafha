@@ -738,7 +738,7 @@ fn rend_clear_bg_band(): i64 { return ae_clear_bg_band; }
 
 # ⚠ DIAGNOSTIC, `--rowfill`: fill on the GPU as 0.18.3 did, every rect through `#88` and every window body drawn. It is
 # the control for the one-call fills (`ae_fill_is_band`) and the skipped bodies (`rend_body_hidden`): the same pictures,
-# so one boot can price the waits with the same windows and the same actions.
+# so one boot can price the difference with the same windows and the same actions.
 var ae_fill_by_row = 0;
 fn rend_fill_by_row_set(v): i64 { ae_fill_by_row = v; return 0; }
 fn rend_fill_by_row(): i64 { return ae_fill_by_row; }
@@ -1340,7 +1340,7 @@ var ae_win_guest_draw = 0;
 fn rend_body_color(): i64 { return ae_bhumi(rupa_theme_widget(rupa_theme_active())); }
 
 # Will this frame's `#87` lay an opaque copy over every pixel of `win`'s body? Then filling the body first is `win_h`
-# waits for nothing. Only a GPU frame, only a window with a client slot (the plan has checked that the slot covers the
+# packets for nothing. Only a GPU frame, only a window with a client slot (the plan has checked that the slot covers the
 # window), and only a plain copy: a premultiplied surface blends with the body under it, and a translucent window's body
 # is itself a blend, which the refusal below does not draw.
 # ⚠ READ TWICE A FRAME: here, and by `ae_gpu_present_frame` when the kernel refuses that copy, which then owes the body.
@@ -1694,8 +1694,9 @@ var ae_rect_fw = 0;           # the framebuffer width the queued rects were clip
 var ae_band_gpu_ok = 1;
 fn ae_band_gpu_disable(): i64 { ae_band_gpu_ok = 0; return 0; }
 
-# ⭐ A FULL-WIDTH RECT IS ONE RUN OF MEMORY, SO IT IS ONE `#85` BAND. `#88` sends one packet a row and waits for each: a
-# 1440-row clear was 1,440 waits. The rows' padding past the visible width is filled too, which nothing shows.
+# ⭐ A FULL-WIDTH RECT IS ONE RUN OF MEMORY, SO IT IS ONE `#85` BAND. `#88` sends one packet a row: a 1440-row
+# clear was 1,440 of them, each waited for through agnos 1.58.2. The rows' padding past the visible width is
+# filled too, which nothing shows.
 fn ae_fill_is_band(x, w): i64 {
     if (ae_fill_by_row == 1) { return 0; }
     if (ae_band_gpu_ok != 1) { return 0; }
