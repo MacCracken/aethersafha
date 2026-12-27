@@ -1,8 +1,13 @@
 # Iron burn card — NEXT (supersedes burn-card-2026-08-22.md)
 
 ⛔ **ONE QUESTION DECIDES THE NEXT MONTH OF WORK: where does the frame go?**
-The 2026-08-22 burn measured **63.8 -> 150.4 ms per frame (7-15 fps), doubling while typing**, with
-`clear` at **0 µs**. The clear is exonerated; nothing else is known.
+The 2026-08-22 burn measured **63.8 ms, then 150.4 ms per frame**. ⚠ What was said about it since does not hold:
+- **The clear was not exonerated.** Its timer read 0 because it saw the clear queued, not filled. And both windows ran with
+  `--bandbg`, a 414-row clear; the run without it was quit before it printed a time.
+- **The rise is not evidence about typing.** The first window averaged in the empty desktop before puka opened.
+
+**The best explanation is one GPU wait per pixel row.** The second window had puka up throughout: 150.4 ms over about
+1,430 rows is **105 us a row**, and agnos measured 108 us a row by itself (its 1.56.30). §1a tests it.
 
 ## Before flashing
 - `scripts/check-dep-tags.sh` (local only — needs the siblings)
@@ -24,6 +29,8 @@ again AT EXIT (so a short run still testifies):
 ⛔ **Before 0.16.27, `present` also held the `sys_sched_yield` and the vsync-paced `#84` wait, and input
 and the loop period were not timed at all**, so "present dominates" could not have said WHY. Blit and flip
 are now inside present; input, yield and period outside the frame. `-1` = not measured on that path.
+- ⭐ **First divide client blit us by the client copy waits of §1a's line.** If that is close to fill us / fill waits, the
+  cost is one wait per row, and the fix is one wait per rect in agnos. The next rule is for a figure far above it.
 - **client blit dominates** ⇒ the per-window composite of a whole surface every frame ⇒ damage /
   change-signal in the present protocol (~28.8 MB/frame at 2560x1408 vs 983 KB at 80x24). Go there next.
 - **`#84` flip dominates** ⇒ the frame is WAITING for vblank — work is pushing each flip past a vblank
@@ -34,8 +41,34 @@ are now inside present; input, yield and period outside the frame. `-1` = not me
 Host baseline (0.16.27, no clients, 240 frames): period 1,090 = input 4 + frame 1,084 (render 345 +
 present 728 + other 11); blit, flip and yield `-1` — those paths are agnos-only.
 - **other dominates** ⇒ the cost is client polling / setu dispatch / input, none of which is timed yet.
-⛔ Do NOT re-run the `--bandbg` A/B. It is settled.
+⛔ Do NOT re-run the `--bandbg` A/B. It never had a timed control; §1a replaces it.
 ⚠ `dropped` must be 0. Nonzero means `#95` refused calibration and NOTHING here is trustworthy.
+
+## 1a. THE FILLS, TWICE IN ONE BOOT — the same windows and the same actions in both runs
+`#88` waits for the GPU once per pixel row. The compositor now sends a full-width rect as ONE `#85` band and leaves out a
+body that an opaque client covers. `--rowfill` puts both back as 0.18.3 had them.
+1. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q.
+2. `run /bin/aethersafha --rowfill`, the same again.
+
+Read from each, at exit: `aethersafha: per GPU frame (fill rects, fill waits, fill us, client copy waits)`. The means start
+over at the first client (the log says so), so the empty desktop is not in them.
+
+| at 2560x1440, one 640x384 puka | fill waits | client copy waits | frame, if a wait is 105 us |
+|---|---|---|---|
+| plain | about 1,000 | 384 | about 150 ms |
+| `--rowfill` | about 2,900 | 384 | about 350 ms |
+
+⛔ The same fill waits in both runs means the switch did nothing, so stop there.
+- **fill us falls with the waits** ⇒ the waits are the cost, and fill us over fill waits is the price of one. ⚠ Expect the
+  plain run to be slow still: the window border's two 1 px sides are 828 of its waits, and puka's own rows are 384. Only
+  one wait per rect in agnos removes those.
+- **fill us hardly moves** ⇒ the pixels are the cost, not the waits, and that agnos change would buy little.
+- **`frame` does not move although fill us did** ⇒ the frame is waiting for vblank; read `#84` flip.
+- ⛔ `#85 gpu_fill refused a full-width band` ⇒ every fill went back to `#88`: right picture, old cost. Size is not the
+  likely reason, because agnos timed a 32 MB fill in one packet at 848 us and this one is 14.7 MB. Suspect a VM fault or a
+  stuck engine. If `#88` is refused straight after, the GPU has stopped answering.
+- ⚠ Neither run may show a hole where a window's body should be. `--selftest` must still exit 95; **78** means an opaque
+  client's copy came back wrong.
 
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).

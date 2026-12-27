@@ -94,6 +94,7 @@ fn main() {
     assert_eq(flg_fullclear(d0), 0, "fullclear off");
     assert_eq(flg_clearbg(d0), 0, "clearbg off");
     assert_eq(flg_bandbg(d0), 0, "bandbg off");
+    assert_eq(flg_rowfill(d0), 0, "rowfill off");
     assert_eq(flg_opacity(d0), 0 - 1, "opacity not given = -1");
     assert_eq(flg_frames(d0), 0 - 1, "frames not given = -1 (main keeps its 400/3 default)");
     assert_eq(flg_wallpaper(d0), 0, "wallpaper off");
@@ -106,7 +107,7 @@ fn main() {
 
     # ----- test_args_custom_values (main.rs:339) -------------------------------------------------
     test_group("flags — every accepted flag at once (main.rs test_args_custom_values)");
-    var c0 = t_parse("ae --secure --selftest --fullclear --clearbg --bandbg --opacity 128 --frames 600 --wallpaper /w.png --client /a --spawn thoth");  #skip-lint
+    var c0 = t_parse("ae --secure --selftest --fullclear --clearbg --bandbg --rowfill --opacity 128 --frames 600 --wallpaper /w.png --client /a --spawn thoth");  #skip-lint
     assert_eq(flg_kind(c0), FlgKind.FLG_RUN, "all accepted flags -> RUN");
     assert_eq(flg_secure(c0), 1, "--secure");
     assert_eq(flg_selftest(c0), 1, "--selftest");
@@ -114,6 +115,7 @@ fn main() {
     assert_eq(flg_fullclear(c0), 1, "--fullclear");
     assert_eq(flg_clearbg(c0), 1, "--clearbg");
     assert_eq(flg_bandbg(c0), 1, "--bandbg");
+    assert_eq(flg_rowfill(c0), 1, "--rowfill");
     assert_eq(flg_opacity(c0), 128, "--opacity 128");
     assert_eq(flg_frames(c0), 600, "--frames 600");
     assert_eq(flg_wallpaper(c0), 1, "--wallpaper given");

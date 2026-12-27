@@ -56,7 +56,8 @@ enum FlgOff {
     FLG_O_WP_FILE   = 104;  # cstr, or 0 for bare `--wallpaper` (the gradient)
     FLG_O_CLIENT_V  = 112;  # vec of cstr: every `--client PATH`, in order
     FLG_O_SPAWN_V   = 120;  # vec of cstr: every `--spawn NAME`, in order
-    FLG_SZ          = 128;
+    FLG_O_ROWFILL   = 128;  # 0/1
+    FLG_SZ          = 136;
 }
 
 fn flg_kind(f): i64      { return load64(f + FLG_O_KIND); }
@@ -69,6 +70,7 @@ fn flg_secure(f): i64    { return load64(f + FLG_O_SECURE); }
 fn flg_fullclear(f): i64 { return load64(f + FLG_O_FULLCLEAR); }
 fn flg_clearbg(f): i64   { return load64(f + FLG_O_CLEARBG); }
 fn flg_bandbg(f): i64    { return load64(f + FLG_O_BANDBG); }
+fn flg_rowfill(f): i64   { return load64(f + FLG_O_ROWFILL); }
 fn flg_opacity(f): i64   { return load64(f + FLG_O_OPACITY); }
 fn flg_frames(f): i64    { return load64(f + FLG_O_FRAMES); }
 fn flg_wallpaper(f): i64 { return load64(f + FLG_O_WALLPAPER); }
@@ -154,6 +156,8 @@ fn flg_parse(n, av): i64 {
             store64(f + FLG_O_CLEARBG, 1);
         } elif (streq(a, "--bandbg") == 1) {
             store64(f + FLG_O_BANDBG, 1);
+        } elif (streq(a, "--rowfill") == 1) {
+            store64(f + FLG_O_ROWFILL, 1);
         } elif ((streq(a, "--opacity") == 1) || (streq(a, "--frames") == 1)) {
             var nv = flg_value(n, av, i);
             if (nv == 0) { return flg_fail(f, FlgErr.FLG_E_NEEDS_VAL, a, 0); }
@@ -218,6 +222,7 @@ fn flg_usage_print(fd): i64 {
     flg_say(fd, "  --fullclear         diagnostic: repaint the whole frame every frame\n");
     flg_say(fd, "  --clearbg           diagnostic: full-screen background clear\n");
     flg_say(fd, "  --bandbg            diagnostic: banded background clear on the GPU path\n");
+    flg_say(fd, "  --rowfill           diagnostic: fill on the GPU as 0.18.3 did, one row at a time\n");
     return 0;
 }
 

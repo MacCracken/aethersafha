@@ -153,18 +153,15 @@ typed elsewhere; any other opens behind, marked. A notice shows briefly, then wa
 - agnos has met this twice. Its own comment on `#87` records 91.5 µs a row, "dispatch-shaped, not bandwidth-shaped", and it gave
   full-width *blits* a single packet at 1.56.44. An earlier clear with the same shape went from 221,875 µs to 848 µs, 262×
   (agnos `CHANGELOG.md:9645`). `#88` never got the change.
-- Every GPU frame here clears the whole screen with one `#88`: **1,440 packets**. `#85` does the same job in **one**. This repo's
-  own note says `#85` "becomes correct AND load-bearing the moment the chrome layer moves wholly onto the GPU" (`src/gpu.cyr:329`).
-  That happened on 2026-08-08, and the note was not revisited.
-- The frame measured on 2026-08-22 held one 640×384 terminal: about **2,456 rows** in 63.8 ms, or 26 µs a row if rows were the
-  whole cost. The borders added in 0.17.4 make the same scene about 3,290. A one-packet clear, and not painting a window body its
-  client then covers, brings it to about 1,466.
+- In 0.18.3 every GPU frame cleared the whole screen with one `#88`, **1,440 packets**, where `#85` needs **one**. Fixed in the
+  tree on 2026-12-26, with the hidden body fill (`CHANGELOG.md`, Unreleased).
+- On 2026-08-22, with one 640×384 terminal up throughout, a frame took 150.4 ms for about 1,430 rows: **105 µs a row**, next to
+  the 108 µs agnos measured by itself. An earlier version of this page said 26 µs; it used the window that averaged in the
+  empty desktop, and took the clear for a full one when the run had `--bandbg`.
+- So the same scene should go from about 350 ms a frame in 0.18.3 to about 150. What is left is a window border's two sides
+  (828 rows) and the client's own rows (384), and only one wait per rectangle in agnos removes those.
 
-⚠ **What this does not explain.** The frame took 2.4 times as long while typing, with the same rows on screen, so there is at least one
-other cause. The 26 µs average is also well under the 91–108 µs agnos published. The wait polls in 100 µs steps, so a row is either
-quick or costs 100 µs more, and both can be true. That is a reading too. The 2026-08-22 `--bandbg` run does not settle it: it hosted two
-clients, and the run it was compared with hosted one. ⇒ The next burn can test it with no new code: chrome fills are
-**`present` minus `client blit` minus `#84 flip`** on the phase line. The burn card has no verdict for that remainder.
+⚠ An estimate until the next burn, which compares both in one boot (burn card §1a).
 
 A second trap for snapping: a window whose buffer is not exactly its own size sends the **whole desktop** to the CPU
 (`ae_gpu_window_admissible`, `src/gpu.cyr`). puka rounds down to whole 8×16 cells, so a maximized puka (1,384 rows asked, 1,376
@@ -177,7 +174,7 @@ attached, on a 1440-row screen) does this today. Confirmed by running the real c
 | Improvement | What you can newly do | Owner | Size | Grade | Line |
 |---|---|---|---|---|---|
 | ✅ done **The bar keeps its own space** | See and use a maximized window's title and buttons; clicks on the bar stay on the bar | here | small | defect | 0.18.x |
-| ✅ **One-packet clear, no hidden body fill, a row count in the log** | Possibly the largest frame-time win available here, and a burn that can say so | here | small | thin until burned | 0.18.x, before the next flash |
+| ✅ done **One-packet clear, no hidden body fill, a row count in the log** | Possibly the largest frame-time win available here, and a burn that can say so | here | small | thin until burned | 0.18.x, before the next flash |
 | ✅ **One wait per rectangle in `#87` and `#88`** | The same, for windows | agnos | small | thin until burned | agnos |
 | ✅ **A smaller buffer stays on the GPU** | Maximize or snap a terminal without dropping the desktop to the CPU | here | small | defect | 0.18.x |
 | ✅ **Open and close programs all day** | No ninth-launch limit; an exit code when something dies | here | medium | defect | 0.18.x (unblocks two rows there) |

@@ -443,7 +443,7 @@ fn main() {
     # control flickered; `--clearbg` (background full-screen, everything else still banded) was
     # CLEAN; `--fullclear` was also clean but a whole-screen refresh. ⇒ the BACKGROUND CLEAR's extent
     # is the cause and every other producer is innocent.
-    # Since AE-9 the clear is a `#88` fill into the GPU back buffer and `#84` FLIPS, so a band-limited
+    # Since AE-9 the clear is a GPU fill into the back buffer and `#84` FLIPS, so a band-limited
     # clear paints rows into ONE buffer and the other keeps what it had — forever, because the band
     # never returns. AE-0a's 3.83 ms -> 2.46 ms was measured on a CPU store loop against a SINGLE
     # framebuffer, where a band is exactly right; that path keeps it.

@@ -93,6 +93,15 @@ fn main(): i64 {
     assert_eq(fn_mutates_nothing(plan, present, "comp_remove_window("), 1, "no window is removed after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "comp_map_window("), 1, "no window is mapped after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "win_set_client_buf("), 1, "no buffer is attached after the plan");
+    # ...nor anything else `rend_body_hidden` reads: the render and the present must get the same answer from it
+    assert_eq(fn_mutates_nothing(plan, present, "win_set_premul("), 1, "no surface changes kind after the plan");
+    assert_eq(fn_mutates_nothing(plan, present, "win_set_opacity("), 1, "no window changes opacity after the plan");
+    assert_eq(fn_mutates_nothing(plan, present, "rend_fill_by_row_set("), 1, "--rowfill is not switched after the plan");
+    test_group("frame order — the fill counters and their switch are wired");
+    assert_eq(fo_lt(fo_find("rend_fill_by_row_set(", 0), loop), 1, "--rowfill is applied before the loop");
+    assert_gt(fo_find("ft_gpu_commit(", present), 0, "each frame's counts are closed after its present");
+    assert_eq(fo_lt(serve, fo_find("ft_reset(", loop)), 1, "the means start over where a client is served");
+    assert_eq(fo_lt(fo_find("ft_reset(", loop), plan), 1, "  ...and before the plan, so its first frame counts whole");
     return assert_summary();
 }
 

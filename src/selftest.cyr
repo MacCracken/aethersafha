@@ -233,10 +233,10 @@ fn ae_st_scan_margin(cap, capw, caph, ox, oy, bw, bh): i64 {
 #   75  the far negative control found a sentinel 300px away: the surface leaked across the buffer.
 #   76  a sentinel was ALREADY in the capture buffer before the frame ran. The instrument is
 #       contaminated and no later comparison from this run means anything.
-# ⭐ IT TESTS THE PRODUCTION PATH, WHICH IS NOW THE SHADER BLEND. The window is premultiplied exactly as
-# every real client's surface is, so `#92` op 0x01 composites it — and on a boot with no shader envelope the
-# compositor's own per-window fallback takes `#87` instead, which is what the desktop would do too. Either
-# way the verdict is the picture. The log line from `ae_gpu_present_frame` names which op ran.
+#   78  the same surface as an OPAQUE client came back wrong, or that frame never completed.
+# ⭐ IT TESTS BOTH PRODUCTION PATHS. crab's surface is premultiplied, so frames 1 and 2 go through `#92` op 0x01, or
+# through the per-window `#87` fallback on a boot with no shader envelope. puka's is opaque, so frame 3 goes through
+# `#87`, over a window body the compositor did not fill. Either way the verdict is the picture.
 #
 # ⭐ AND THE BAND EXPECTATIONS ARE UNCHANGED BY THE BLEND, which is what makes this a differential test of
 # the shader against the copy rather than a comparison with a hand-computed number: the source is
@@ -435,6 +435,22 @@ fn ae_selftest(): i64 {
         rd2 = sys_shm_read(cid, &ae_st_cap, AE_ST_CAP_W * AE_ST_CAP_H * 4);
         if (rd2 == 0) { hit2 = ae_st_scan_for_sentinel(&ae_st_cap, AE_ST_CAP_W, AE_ST_CAP_H); }
     }
+    # ---- Frame 3: the same surface as an opaque client ----
+    # ⭐ Its body is left unfilled because `#87` covers it (`rend_body_hidden`), so a copy that fell short would show
+    # the background through it. The capture buffer holds frame 2's, which has no sentinel in it.
+    win_set_premul(win, 0);
+    ae_gpu_capture_arm(cid, bx, by, AE_ST_CAP_W, AE_ST_CAP_H);
+    ae_gpu_frame_plan(comp, fb);
+    render_desktop(desk, fb);
+    var p3 = ae_gpu_present_frame(comp, fb);
+    var rc3 = ae_gpu_capture_result();
+    ae_gpu_capture_disarm();
+    var band3 = 0 - 1;
+    if ((p3 == 1) && (rc3 == 0)) {
+        if (sys_shm_read(cid, &ae_st_cap, AE_ST_CAP_W * AE_ST_CAP_H * 4) == 0) {
+            band3 = ae_st_check_bands(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN);
+        }
+    }
     sys_shm_free(sid);
     sys_shm_free(cid);
     var far = ae_st_far_verdict(p2, rc2, rd2, hit2);
@@ -447,6 +463,14 @@ fn ae_selftest(): i64 {
     }
     if (far != 0) { return far; }
     println("aethersafha selftest: the rest of the screen is clean");
+    if (band3 != 0) {
+        println("aethersafha selftest: an opaque client's content came back wrong -- present, capture, band:");
+        println_int(p3);
+        println_int(rc3);
+        println_int(band3);
+        return 78;
+    }
+    println("aethersafha selftest: an opaque client's content is exact too");
     println("aethersafha selftest: the graphics hardware composited the desktop correctly");
     return 95;
     #endif

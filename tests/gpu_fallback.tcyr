@@ -567,6 +567,64 @@ fn main() {
     ae_rect_reset();
     ae_text_reset();
 
+    # `ae_gpu_fill_opaque` is agnos-only; what it decides, and what the queue holds for it, are not.
+    test_group("gpu — a full-width rect is one #85 band, and nothing else is");
+    ae_gpu_frame_ok = 1;
+    ae_rect_reset();
+    rend_clear_band(bfg, 0, 240, 0x101010);
+    assert_eq(ae_rect_count(), 1, "the clear is one queued rect");
+    assert_eq(ae_fill_is_band(ae_rect_get_x(0), ae_rect_get_w(0)), 1, "  ...and a band");
+    fill_rect(bfg, 0 - 9, 10, 900, 20, 0x202020);
+    assert_eq(ae_fill_is_band(ae_rect_get_x(1), ae_rect_get_w(1)), 1, "a rect clipped to the full width is one too");
+    assert_eq(ae_fill_is_band(0, 399), 0, "one pixel short of the right edge is not");
+    assert_eq(ae_fill_is_band(1, 399), 0, "nor one pixel in from the left");
+    assert_eq(ae_fill_is_band(1, 400), 0, "nor the full width from anywhere but 0");
+    rend_fill_by_row_set(1);
+    assert_eq(ae_fill_is_band(0, 400), 0, "--rowfill: never");
+    rend_fill_by_row_set(0);
+    ae_band_gpu_disable();
+    assert_eq(ae_fill_is_band(0, 400), 0, "after the kernel refused one: never again this run");
+    ae_band_gpu_ok = 1;
+    assert_eq(ae_fill_is_band(0, 400), 1, "  (and it was the refusal that stopped it)");
+    assert_eq(ae_gpu_copy_waits(2560, 1384, 0, 10240), 1, "#87: a maximized client is one copy");
+    assert_eq(ae_gpu_copy_waits(640, 384, 0, 10240), 384, "  a narrower one is a copy a row");
+    assert_eq(ae_gpu_copy_waits(2560, 1384, 1, 10240), 1384, "  so is one that does not start at column 0");
+    assert_eq(ae_gpu_copy_waits(800, 600, 0, 3328), 600, "  and a full-width one on a padded pitch");
+
+    # The body is the widget colour, and so is a FOCUSED titlebar: these windows are not focused.
+    test_group("gpu — a body that an opaque client will cover is not filled");
+    var BODY = rend_body_color();
+    var hb = win_new(85, 30, 40, 150, 90, "covered");
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 1, "no client: the body is filled");
+    assert_eq(load64(barea), 150 * 90, "  ...all of it");
+    var nocli = ae_rect_count();
+    win_set_client_buf(hb, 1, 150, 90);
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 0, "an opaque client: it is not");
+    assert_eq(ae_rect_count(), nocli - 1, "  ...and nothing else went with it");
+    win_set_premul(hb, 1);
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 1, "a premultiplied client blends with it: filled");
+    win_set_premul(hb, 0);
+    win_set_opacity(hb, 128);
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 1, "a translucent window: filled");
+    win_set_opacity(hb, 255);
+    rend_fill_by_row_set(1);
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 1, "--rowfill: filled, as 0.18.3 did");
+    rend_fill_by_row_set(0);
+    ae_gpu_frame_ok = 0;
+    assert_eq(rend_body_hidden(hb), 0, "a CPU frame: filled, whatever the client");
+    ae_rect_reset();
+    ae_text_reset();
+
     # ⭐ THE INVARIANT AT THE TOP OF THIS FILE, FOR A PREMULTIPLIED CLIENT. A CPU frame now BLENDS a premultiplied
     # surface (`#92` op 0x01, as iron does) instead of copying it — and an opaque word under op 0x01 IS the word, so
     # the client's word still reaches its coordinates exactly. Under a window opacity it must not: op 0x06 blends it.

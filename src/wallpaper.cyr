@@ -349,7 +349,7 @@ fn wp_fill_all(fb, fw, fh): i64 {
     if (fb == 0) { return 0 - 1; }
     # ⛔⛔ THIS SOLID ARM USED TO CALL `bhumi_fb_clear` DIRECTLY, AND THAT LOST THE WHOLE CLEAR ON THE
     # GPU PATH. `bhumi_fb_clear` writes the USERLAND framebuffer; `rend_clear_band` — which the banded
-    # sibling below already used — ENQUEUES a `#88` rect when chrome is on the GPU. With chrome on the
+    # sibling below already used — ENQUEUES a GPU rect when chrome is on the GPU. With chrome on the
     # GPU the `#39` blit is skipped, so anything written only to userland never reaches the screen.
     # ⇒ The no-band path is exactly the one a THEME SWITCH takes (`rend_band_compute` refuses to band
     # across a background change) and the one the FIRST FRAME takes. Both lost their clear:
@@ -362,7 +362,7 @@ fn wp_fill_all(fb, fw, fh): i64 {
     return wp_fill_band(fb, 0, fh, fh);
 }
 
-# ⛔⛔ CAN THE GPU DRAW THIS AS ONE OP? `#88 gpu_fill_rect` fills a rect with ONE colour, and `AE-9`
+# ⛔⛔ CAN THE GPU DRAW THIS AS ONE OP? A GPU fill (`#85`, `#88`) lays down ONE colour, and `AE-9`
 # routes the whole clear through it — so a SOLID wallpaper is free on that path and anything else is
 # not expressible as a single fill.
 # ⚠ A vertical gradient IS expressible as N stacked `#88` rects, and that is the C1b follow-on — at

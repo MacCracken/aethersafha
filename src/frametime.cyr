@@ -96,6 +96,9 @@ fn ft_reset(): i64 {
     ft_period_n = 0; ft_period_us = 0; ft_input_n = 0; ft_input_us = 0;
     ft_blit_n = 0; ft_blit_us = 0; ft_flip_n = 0; ft_flip_us = 0; ft_yield_n = 0; ft_yield_us = 0;
     ft_blit_acc_n = 0; ft_blit_acc_us = 0; ft_w_period_n = 0; ft_w_period = 0;
+    ft_fill_n = 0; ft_fill_us = 0; ft_fill_acc_n = 0; ft_fill_acc_us = 0;
+    ft_gpu_n = 0; ft_gpu_rects = 0; ft_gpu_fwaits = 0; ft_gpu_cwaits = 0;
+    ft_gpu_acc_rects = 0; ft_gpu_acc_fwaits = 0; ft_gpu_acc_cwaits = 0;
     return 0;
 }
 
@@ -155,7 +158,7 @@ fn ft_window_close(): i64 {
 
 # ⛔⛔ THE CLEAR TIMER IS STRUCTURALLY BLIND ON THE GPU PATH, AND IRON PROVED IT. On 2026-08-22 every
 # window reported clear = **0 us** while the frame cost 63,787 -> 150,387 us. That is not "the clear
-# is free": since AE-9 the clear only ENQUEUES a `#88` rect, so its real cost lands later, at submit
+# is free": since AE-9 the clear only ENQUEUES a rect, so its real cost lands later, at submit
 # and flip, where `ft_add_clear` cannot see it. ⇒ A zero here means NOT MEASURED, and the phases below
 # exist because the frame's 64-150 ms had to be somewhere the old instrument never looked.
 fn ft_add_render(t0, t1): i64 {
@@ -234,6 +237,61 @@ fn ft_blit_commit(): i64 {
     ft_blit_acc_us = 0;
     return 0;
 }
+
+# ---- What a GPU frame asks of the kernel -------------------------------------------------------
+# The kernel's fills and copies wait for the GPU once per packet, and `#87` / `#88` send a packet a row, so a frame can
+# cost more by its WAITS than by its pixels. These add up what the frame's calls come to, beside its fill time.
+# ⚠ BY RULE, NOT READ BACK: agnos 1.58.2's one packet and one wait a row. When the kernel changes that rule, change
+# `ae_gpu_fill_opaque` and `ae_gpu_copy_waits` with it, or the cost of a wait will read as a fall in its price.
+# ⚠ Fills and client copies only. Text, the pointer and the wallpaper are not in it.
+var ft_fill_n = 0;       # frames with a usable FILL sample: the chrome rects, clear included
+var ft_fill_us = 0;
+var ft_fill_acc_n = 0;
+var ft_fill_acc_us = 0;
+var ft_gpu_n = 0;        # frames that filled at least one rect on the GPU; the counts need no clock, so their own n
+var ft_gpu_rects = 0;
+var ft_gpu_fwaits = 0;
+var ft_gpu_cwaits = 0;
+var ft_gpu_acc_rects = 0;
+var ft_gpu_acc_fwaits = 0;
+var ft_gpu_acc_cwaits = 0;
+
+# One drained range of the rect queue.
+fn ft_fill_acc(t0, t1): i64 { return _ft_accum(t0, t1, &ft_fill_acc_n, &ft_fill_acc_us); }
+# One rect the kernel filled, and one client surface it composited, in `waits` waits. ⚠ Called where the call SUCCEEDED.
+# A refused argument costs nothing; a packet that faulted or ran into the kernel's 100 ms limit did wait, and that time
+# is in the frame's fill time with no wait beside it.
+fn ft_gpu_fill(waits): i64 {
+    ft_gpu_acc_rects = ft_gpu_acc_rects + 1;
+    ft_gpu_acc_fwaits = ft_gpu_acc_fwaits + waits;
+    return 0;
+}
+fn ft_gpu_client(waits): i64 { ft_gpu_acc_cwaits = ft_gpu_acc_cwaits + waits; return 0; }
+
+# Close the frame, like `ft_blit_commit`: one sample, and none for a frame that filled nothing on the GPU.
+fn ft_gpu_commit(): i64 {
+    if (ft_fill_acc_n > 0) {
+        ft_fill_n = ft_fill_n + 1;
+        ft_fill_us = ft_fill_us + ft_fill_acc_us;
+    }
+    if (ft_gpu_acc_rects > 0) {
+        ft_gpu_n = ft_gpu_n + 1;
+        ft_gpu_rects = ft_gpu_rects + ft_gpu_acc_rects;
+        ft_gpu_fwaits = ft_gpu_fwaits + ft_gpu_acc_fwaits;
+        ft_gpu_cwaits = ft_gpu_cwaits + ft_gpu_acc_cwaits;
+    }
+    ft_fill_acc_n = 0;
+    ft_fill_acc_us = 0;
+    ft_gpu_acc_rects = 0;
+    ft_gpu_acc_fwaits = 0;
+    ft_gpu_acc_cwaits = 0;
+    return 0;
+}
+
+fn ft_mean_fill_us(): i64 { return ft_mean(ft_fill_us, ft_fill_n); }
+fn ft_mean_rects(): i64 { return ft_mean(ft_gpu_rects, ft_gpu_n); }
+fn ft_mean_fill_waits(): i64 { return ft_mean(ft_gpu_fwaits, ft_gpu_n); }
+fn ft_mean_client_waits(): i64 { return ft_mean(ft_gpu_cwaits, ft_gpu_n); }
 
 fn ft_mean_period_us(): i64 { return ft_mean(ft_period_us, ft_period_n); }
 fn ft_mean_input_us(): i64 { return ft_mean(ft_input_us, ft_input_n); }

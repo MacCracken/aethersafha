@@ -184,7 +184,7 @@ fn render_desktop(d, fb): i64 {
     # That measurement was a CPU STORE LOOP against a SINGLE userland framebuffer, where a band is
     # exactly right: nothing outside it changed, and there is no second buffer to disagree.
     #
-    # Since `AE-9` the clear is a `#88` CP-DMA fill into the GPU's back buffer and `#84` FLIPS. The
+    # Since `AE-9` the clear is a CP-DMA fill into the GPU's back buffer and `#84` FLIPS. The
     # clear is then the ONLY producer of background pixels, and a band-limited clear paints rows into
     # ONE buffer while the other keeps whatever it last held — forever, because the band never
     # returns to those rows. `#84` alternates them: flicker.

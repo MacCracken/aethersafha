@@ -172,7 +172,7 @@ fn fill_rect_a(fb, x, y, w, h, color, a): i64 {
 }
 
 fn fill_rect(fb, x, y, w, h, color): i64 {
-    # ⭐ `AE-9`: on a GPU frame every chrome rect goes to `#88 gpu_fill_rect` instead of a CPU store loop.
+    # ⭐ `AE-9`: on a GPU frame every chrome rect is filled by the GPU (`ae_gpu_fill_opaque`), not by a CPU store loop.
     # ⛔ Decided by `ae_chrome_on_gpu()`, which is a per-FRAME answer — a half-migrated frame has the `#39`
     # blit and the GPU rects overwriting each other. A refused enqueue falls through to the row walk below,
     # and gpu.cyr then retires the path so later frames are consistent rather than partly drawn.
@@ -227,7 +227,7 @@ fn fill_rect(fb, x, y, w, h, color): i64 {
 # ⚠ Falls back to `fill_rect` when the framebuffer has a PADDED pitch, where the rows genuinely are not
 # contiguous. Correct either way; only the constant changes.
 fn rend_clear_band(fb, y, h, color): i64 {
-    # ⭐ `AE-9`: the clear is a full-width rect, so it rides the same `#88` path. This is the big one —
+    # ⭐ `AE-9`: the clear is a full-width rect, so it goes out as one `#85` band. This is the big one —
     # `AE-0a` measured the clear at 3.83 ms of a 6.40 ms frame and then cut it to 2.46 ms by shrinking it
     # to a band; on the GPU it becomes a CP-DMA fill instead of a CPU store loop entirely.
     if (ae_chrome_on_gpu() == 1) {
@@ -735,6 +735,13 @@ fn rend_clear_bg_all(): i64 { return ae_clear_bg_all; }
 var ae_clear_bg_band = 0;
 fn rend_clear_bg_band_set(v): i64 { ae_clear_bg_band = v; return 0; }
 fn rend_clear_bg_band(): i64 { return ae_clear_bg_band; }
+
+# ⚠ DIAGNOSTIC, `--rowfill`: fill on the GPU as 0.18.3 did, every rect through `#88` and every window body drawn. It is
+# the control for the one-call fills (`ae_fill_is_band`) and the skipped bodies (`rend_body_hidden`): the same pictures,
+# so one boot can price the waits with the same windows and the same actions.
+var ae_fill_by_row = 0;
+fn rend_fill_by_row_set(v): i64 { ae_fill_by_row = v; return 0; }
+fn rend_fill_by_row(): i64 { return ae_fill_by_row; }
 
 var ae_force_full = 0;
 fn rend_force_full_set(v): i64 { ae_force_full = v; return 0; }
@@ -1330,6 +1337,24 @@ fn render_title(fb, win, color): i64 {
 # units that never reach foreign.cyr.
 var ae_win_guest_draw = 0;
 
+fn rend_body_color(): i64 { return ae_bhumi(rupa_theme_widget(rupa_theme_active())); }
+
+# Will this frame's `#87` lay an opaque copy over every pixel of `win`'s body? Then filling the body first is `win_h`
+# waits for nothing. Only a GPU frame, only a window with a client slot (the plan has checked that the slot covers the
+# window), and only a plain copy: a premultiplied surface blends with the body under it, and a translucent window's body
+# is itself a blend, which the refusal below does not draw.
+# ⚠ READ TWICE A FRAME: here, and by `ae_gpu_present_frame` when the kernel refuses that copy, which then owes the body.
+# No window, buffer or switch changes between the two (tests/frame_order.tcyr). The glyph latch can: a refused caption
+# clears it in mid-present, and the rest of that frame's chrome is then left out too, body included, so none is owed.
+fn rend_body_hidden(win): i64 {
+    if (ae_fill_by_row == 1) { return 0; }
+    if (ae_chrome_on_gpu() == 0) { return 0; }
+    if (win_bufid(win) == 0) { return 0; }
+    if (win_premul(win) == 1) { return 0; }
+    if (win_translucent(win) == 1) { return 0; }
+    return 1;
+}
+
 fn render_window(fb, win, focused): i64 {
     # ⛔ A MINIMIZED WINDOW IS NOT DRAWN — said by the drawing site itself (0.17.4). `render_desktop` skips one and
     # so does the GPU present loop; this guard means no caller draws one by forgetting to. Rust dropped a hidden
@@ -1348,7 +1373,7 @@ fn render_window(fb, win, focused): i64 {
     # ⭐ M6-C3: the window's opacity applies to its CHROME as well as its content — a "translucent
     # window" that kept an opaque titlebar and border would look like a rendering fault, not a setting.
     var wa = win_opacity(win);
-    fill_rect_a(fb, x, win_body_y(win), w, h, ae_bhumi(rupa_theme_widget(th)), wa);
+    if (rend_body_hidden(win) == 0) { fill_rect_a(fb, x, win_body_y(win), w, h, rend_body_color(), wa); }
     # titlebar: panel when idle, raised (widget) when focused
     var tb = ae_bhumi(rupa_theme_panel(th));
     if (focused == 1) { tb = ae_bhumi(rupa_theme_widget(th)); }
@@ -1641,9 +1666,8 @@ enum FontK {
 #
 # ⭐ THIS IS THE RUNG THAT DELETES THE `#39` BLIT. With the clear, the chrome rects, the text and the
 # client surfaces all issued to the GPU, nothing is left in the userland framebuffer for `#39` to copy —
-# and `gpu.cyr`'s own `#85`-removal note predicted exactly this order: clear the back buffer, fill the
-# window and panel rects, glyph the titles, and nothing overwrites the clear because there is no CPU layer
-# left to copy over it.
+# in this order: clear the back buffer, fill the window and panel rects, glyph the titles. Nothing overwrites the
+# clear, because there is no CPU layer left to copy over it.
 #
 # ⛔ THE MIGRATION IS ALL-OR-NOTHING PER FRAME, AND THAT IS NOT CAUTION. The `#39` blit is the BOTTOM layer:
 # a frame that draws half its chrome into the userland framebuffer and half through `#88` has the two
@@ -1659,12 +1683,28 @@ var ae_rect_y[768];
 var ae_rect_w[768];
 var ae_rect_h[768];
 var ae_rect_col[768];
-# ⭐ PER-RECT ALPHA, 255 = opaque. An opaque rect goes to `#88 gpu_fill_rect`; a translucent one to
+# ⭐ PER-RECT ALPHA, 255 = opaque. An opaque rect goes to `#85` or `#88`; a translucent one to
 # `#92` op 0x02 with a constant-coverage mask (gpu.cyr). ⛔ Before this lane existed `fill_rect_a` had
 # NO GPU route at all, and the two shapes that fell out of that cost two consecutive burns — see
 # `ae_gpu_cov_ok`'s banner. The queue is the right place for it: the routing decision belongs to the
 # emitter, which is the only code that knows whether this frame's chrome is on the GPU.
 var ae_rect_a[768];
+var ae_rect_fw = 0;           # the framebuffer width the queued rects were clipped to
+# 1 = the kernel has not refused a `#85` band this run. Cleared by gpu.cyr; every fill then takes `#88`, same pixels.
+var ae_band_gpu_ok = 1;
+fn ae_band_gpu_disable(): i64 { ae_band_gpu_ok = 0; return 0; }
+
+# ⭐ A FULL-WIDTH RECT IS ONE RUN OF MEMORY, SO IT IS ONE `#85` BAND. `#88` sends one packet a row and waits for each: a
+# 1440-row clear was 1,440 waits. The rows' padding past the visible width is filled too, which nothing shows.
+fn ae_fill_is_band(x, w): i64 {
+    if (ae_fill_by_row == 1) { return 0; }
+    if (ae_band_gpu_ok != 1) { return 0; }
+    if (ae_rect_fw < 1) { return 0; }
+    if (x != 0) { return 0; }
+    if (w != ae_rect_fw) { return 0; }
+    return 1;
+}
+
 # ⛔ 1 = the GPU chrome path is still trusted. Cleared by gpu.cyr on a refusal, exactly like the text
 # latch, because a queued rect that never gets emitted is a HOLE in the frame — and with `#39` gone there
 # is no userland copy to fall back on after the fact. One bad frame, then the CPU path for the rest.
@@ -1790,6 +1830,7 @@ fn ae_rect_enqueue_a(fb, x, y, w, h, color, a): i64 {
     if (x1 <= x0) { return 1; }                  # fully clipped: nothing to draw, nothing to fall back to
     if (y1 <= y0) { return 1; }
     if (ae_rect_n >= AE_RECT_MAX) { ae_rect_dropped = ae_rect_dropped + 1; return 0; }
+    ae_rect_fw = fw;
     store64(&ae_rect_x + ae_rect_n * 8, x0);
     store64(&ae_rect_y + ae_rect_n * 8, y0);
     store64(&ae_rect_w + ae_rect_n * 8, x1 - x0);

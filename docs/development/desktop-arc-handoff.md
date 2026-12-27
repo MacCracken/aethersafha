@@ -1,5 +1,10 @@
 # Desktop arc — handoff (2026-08-23)
 
+> ⚠ **Corrected 2026-12-26.** What this handoff says about the clear does not stand. All three windows in the table below ran
+> with `--bandbg` (the raw log is agnosticos `prior-art/desktop-klug-iron-0822.txt`, lines 192-194), the run without it was
+> never timed, and the slower window differs from the first by having a client up throughout, not only by typing. See D16 in
+> [`roadmap.md`](roadmap.md) and §1a of [`burn-card-next.md`](burn-card-next.md).
+
 ## ⛔ READ FIRST — the slowness is NOT the clear, and my last handoff said it was
 
 **Burned 2026-08-22. The measurement killed the hypothesis this document was built around.**

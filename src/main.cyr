@@ -428,6 +428,16 @@ fn ae_pointer_outcome(comp, i, frame): i64 {
     return 0;
 }
 
+# What a GPU frame asked of the kernel, as cumulative means (frametime.cyr). -1 on a run that never took the GPU path.
+fn ae_say_gpu_waits(): i64 {
+    println("aethersafha: per GPU frame (fill rects, fill waits, fill us, client copy waits):");
+    println_int(ft_mean_rects());
+    println_int(ft_mean_fill_waits());
+    println_int(ft_mean_fill_us());
+    println_int(ft_mean_client_waits());
+    return 0;
+}
+
 # A left press's lines, in the order the handler always printed them: what it did to a window, that a
 # click was routed at all, and then the press itself when it was a client's.
 fn ae_pointer_left_press(comp, i, frame): i64 {
@@ -586,6 +596,10 @@ fn main(): i64 {
         rend_clear_bg_band_set(1);
         println("aethersafha: --bandbg -- BANDED background clear forced back on the GPU path.");
         println("aethersafha: this REINTRODUCES the 0.16.18 flicker on purpose, to price it.");
+    }
+    if (flg_rowfill(fl) == 1) {
+        rend_fill_by_row_set(1);
+        println("aethersafha: --rowfill -- the GPU fills one row at a time and draws covered bodies, as 0.18.3 did");
     }
     if (flg_wallpaper(fl) == 1) {
         var wpf = flg_wp_file(fl);
@@ -1260,6 +1274,13 @@ fn main(): i64 {
                 if (psid > 0) {
                     ae_client_presented_say(psid);
                     ae_client_focus_new(comp, psid);
+                    # ⛔ THE MEANS START AT THE FIRST CLIENT. The desktop opens empty, and every report but the
+                    # first line is a mean over the run: the frames before a client was up cost far less, and a
+                    # faster build draws more of them. Mixed in, two runs of one scene cannot be compared.
+                    if (accepted == 0) {
+                        ft_reset();
+                        println("aethersafha: the first client is up -- frame timing starts over from here");
+                    }
                     accepted = accepted + 1;
                     # ⛔⛔ REMOVED 2026-08-12: `#ifndef CYRIUS_TARGET_AGNOS { running = 0; }` — "host: one
                     # present proves the wire; exit the bounded loop". It was wrong in BOTH modes, and the
@@ -1332,6 +1353,7 @@ fn main(): i64 {
         # present, the exact reading the handoff maps to the client blit. The yield is its own phase.
         ft_add_present(t_pres0, ae_now_us());
         ft_blit_commit();
+        ft_gpu_commit();
         # agnos: cede the CPU each frame so the spawned setu client (puka, a
         # spawn_path background proc) is scheduled to connect + present. The
         # foreground compositor otherwise spins its render loop and starves it.
@@ -1383,8 +1405,8 @@ fn main(): i64 {
             println_int(ft_dropped);
             println_int(ft_win_period_us());
             # ⭐ WHERE THE FRAME ACTUALLY GOES. Iron 2026-08-22 reported clear = 0 while the frame
-            # cost 63.8 -> 150.4 ms, so the clear was never the cost and the old instrument could
-            # not say what was. Cumulative means.
+            # cost 63.8 -> 150.4 ms: that timer sees the clear being queued, not filled, so the old
+            # instrument could not say what the cost was. Cumulative means.
             println("aethersafha: cumulative us (render, present, other):");
             println_int(ft_mean_render_us());
             println_int(ft_mean_present_us());
@@ -1398,6 +1420,7 @@ fn main(): i64 {
             println_int(ft_mean_input_us());
             println_int(ft_mean_yield_us());
             println_int(ft_mean_period_us());
+            ae_say_gpu_waits();
             ft_window_close();
         }
         frame = frame + 1;
@@ -1450,6 +1473,7 @@ fn main(): i64 {
     println_int(ft_mean_input_us());
     println_int(ft_mean_yield_us());
     println_int(ft_mean_period_us());
+    ae_say_gpu_waits();
     println("aethersafha: at exit — frames, then apps that connected:");
     println_int(frame);
     println_int(accepted);

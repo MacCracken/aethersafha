@@ -45,7 +45,8 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 
 | # | Item | State |
 |---|---|---|
-| D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; the fill itself is D16. | needs iron |
+| D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, but only if a client copy costs far more than one wait a row (D16); flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; D16 times it. | needs iron |
+| D16 | **Is the frame spent waiting, once per pixel row?** `#88` and a windowed `#87` wait for the GPU once a row. The compositor now sends a full-width rect as one `#85` band and skips a body that an opaque client covers (`CHANGELOG`, Unreleased). Run once plain and once with `--rowfill`, which fills as 0.18.3 did, and read the `per GPU frame` line of both. The evidence so far: with one terminal up throughout, 2026-08-22 took 150.4 ms for about 1,430 rows, 105 µs each, and agnos measured 108 µs a row by itself. If that holds, one 640×384 terminal goes from about 350 ms a frame to about 150, and the rest is agnos's to remove. ⚠ Every timed window of that burn ran with `--bandbg`, so 0.18.3's own clear has no iron time. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
 | D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
@@ -59,7 +60,6 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | D7 | **A wedged compositor writes no log.** The `/klug.txt` spill covers a crash and a quit, but not a hang. | open |
 | D13 | **A window changed during a gesture snaps back.** A drag or resize rebuilds the rect from the press-time anchor (`src/route.cyr`), so a keyboard chord that maximizes or moves the window while the button is held is undone by the next motion, and a maximized window keeps WS_MAXIMIZED with the anchored rect. End the gesture when the window changes under it. | open |
 | B3 | **agnos client rows are append-only and spawned children are never reaped** (CL-9, STATE-5). The ninth launch of a session is refused, and each exited child pins 1 of 48 process slots (16 before agnos 1.58.0). Nothing blocks it: `waitpid`#4 is a non-blocking poll. Keep the pid `ae_client_spawn` throws away, reap by that pid and never by wait-any, close the compositor's own end of the channel, then reuse the row. | open |
-| D16 | **A GPU frame clears the screen one row at a time.** `#88` sends one packet per pixel row and waits for each, so the full-screen clear is 1,440 waits. `#85` does it in one, and `src/gpu.cyr:329` says it is the right call once the chrome is on the GPU, which it has been since 2026-08-08. Use it for a solid background; do not fill a window body that an opaque client then covers; log the rows sent per frame. One 640×384 terminal comes to about 3,290 rows today and 1,466 after. ⚠ **Found by reading, not measured, and it reopens part of what 2026-08-22 closed:** the `--bandbg` run hosted two clients against the first run's one, so it did not isolate the clear. It does not explain the frame time doubling while typing. Land it before the next flash with the old clear behind a flag, so one boot compares both. On the phase line, chrome fills are `present` minus `client blit` minus `#84 flip`. | open, then iron |
 | D17 | **A buffer smaller than its window sends the whole desktop to the CPU.** `ae_gpu_window_admissible` refuses the window and the plan is all-or-nothing. puka rounds down to whole 8×16 cells, so a maximized puka is asked for 1,384 rows, attaches 1,376, and does this every time (the real check, run 2026-12-26). Blit the buffer at its own size and let the body show around it; a buffer larger than its window keeps the CPU path. Any snapping needs this first. | open |
 
 ### Cleanup
@@ -157,7 +157,8 @@ yet been seen on iron.
 ## On hold, and owned elsewhere
 
 **Owned by agnos, tracked here because the desktop feels them:**
-- `#87` and `#88` wait once per pixel row (D16 is this repo's half). On agnos's roadmap, under GPU.
+- `#87` and `#88` wait once per pixel row. What is left of it here is a window border's two 1 px sides and a windowed
+  client's own rows: 828 and 384 of the 1,350 waits a 640×384 terminal costs. On agnos's roadmap, under GPU.
 - Keystrokes lost at holds of about 100 ms (1.56.41). The recorded cause is contradicted by the code, and agnos's open
   list no longer carries it, so nobody owns it.
 - `#72` and `#73` have no owner gate, so a client can read or write the compositor's glyph and wallpaper slots directly.

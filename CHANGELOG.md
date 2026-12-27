@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
-## [Unreleased] — a maximized window's title bar is on the screen
+## [Unreleased] — a maximized window's title bar is on the screen, and a GPU frame waits less
 
 ### Fixed — the panel covered a maximized window's title bar
 
@@ -19,13 +19,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A maximized client is told 26 rows fewer than before (`SETU_CONFIGURE`). A client that follows that message needs no change.
 - ADR 0003 records it: Rust maximized to the whole output, under its panel.
 
+### Changed — a GPU frame waits for far fewer fills
+
+- **A full-width rect goes out as one `#85` band.** `#88` sends one packet per pixel row and waits for each, so the background
+  clear alone was 1,440 waits at 2560x1440. The panel and a maximized window's title bar take the same path. If the kernel
+  refuses a band, that rect and every later one go back to `#88`, and the log says so.
+- **A window's body is not filled when an opaque client covers it.** If the kernel then refuses the client's copy, the body is
+  filled at that point.
+- Fill waits per frame at 2560x1440, counted: empty desktop **1,514 -> 50**; one 640x384 terminal **2,814 -> 966**, plus 384
+  for its own rows; one maximized window **3,010 -> 107**, plus 1. A notification card adds
+  100. ⚠ Waits, not time: none of it has run on iron.
+- **`--rowfill`** fills as 0.18.3 did, so one boot can compare the two.
+- The log has a new line, `per GPU frame (fill rects, fill waits, fill us, client copy waits)`, every 120 frames and at exit.
+- **Frame timing starts over when the first client presents.** The means used to include the empty desktop before it, which
+  costs far less, so two runs of one scene could not be compared.
+- **`--selftest` draws a third frame, with an opaque client.** The first two use the shader blend, so nothing on iron checked the
+  plain copy over a body left unfilled. Exit 78 when it comes back wrong.
+
+### Fixed — the clear after a failed shader batch never ran
+
+- `ae_gpu_batch_recover` called the stdlib's `sys_gpu_fill(color)`, which sets one of `#85`'s three arguments. The kernel read
+  the row and the height from leftover registers and refused. It now passes all three. The frame was never shown either way.
+
 ### Tests
 
-- 39 suites, 5,597 assertions. `tests/route.tcyr` presses every pixel of the panel over a window whose close button lies there;
+- 39 suites, 5,642 assertions. `tests/route.tcyr` presses every pixel of the panel over a window whose close button lies there;
   `tests/desktop.tcyr` reads the buttons back off a composited frame. Six mutants, at least one for each rule, are all caught.
 - **`scripts/qemu-linux-input.sh panel`**, a new scenario: Ctrl+F5, a click on the gauge, a click on the close button, judged from
   QEMU's own screendumps. 0.18.3's binary fails four of its seven checks. The other six scenarios pass.
-- Not run on agnos, in QEMU or on iron. The GPU path draws the same rectangles from the same geometry.
+- **The agnos build's GPU path ran on Linux**, under a tracer that plays the kernel's GPU calls from its source: 210 random
+  desktops, 840 frames, each desktop drawn with and without `--rowfill` and compared pixel for pixel, some with the band or a
+  client's copy refused. No pixel differs, and the counts match the calls. `--selftest` exits 95 there, and 78 with that copy refused. The tracer is not in
+  the repository.
+- Not run on agnos, in QEMU or on iron.
 
 ## [0.18.3] - 2026-12-22 — a window whose client has gone says so, and Cyrius 6.7.24
 
