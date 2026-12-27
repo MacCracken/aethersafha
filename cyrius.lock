@@ -1,12 +1,12 @@
-commit	dce5aa9b24288a124722e83991460f2adc49d2f0	bhumi	https://github.com/MacCracken/bhumi.git	1.5.1
+commit	964b4c5ccb358c4eab91870374027cd38896b606	bhumi	https://github.com/MacCracken/bhumi.git	1.5.2
 commit	a74dbdf78048ddc53f75337f67fde7157a0b15d5	chitra	https://github.com/MacCracken/chitra.git	1.4.2
-commit	882144744513b694bacbedb8c739b11babe4f4a9	kashi	https://github.com/MacCracken/kashi.git	1.3.0
-commit	6d9b98f8e02b766aad66449e74948ff590bc0003	kavach	https://github.com/MacCracken/kavach.git	3.14.9
-commit	2d2ef484436c848935412cf3a5081511c8aacd22	mehman	https://github.com/MacCracken/mehman.git	1.1.2
-commit	fc3d4617fc75ad0fcb397de28487dd3f324aaa15	rupa	https://github.com/MacCracken/rupa.git	0.2.1
+commit	e175547e2b8ceb80739cb3ac4ad7c7236a669213	kashi	https://github.com/MacCracken/kashi.git	1.5.0
+commit	f9f17e327f7bb5963aa7e17e78c33a14b6adf7a5	kavach	https://github.com/MacCracken/kavach.git	3.14.10
+commit	2fd7422a21fd7c51f42fb4903979c98f1f6f8dd3	mehman	https://github.com/MacCracken/mehman.git	1.2.0
+commit	8865e0a4dd51327ff386e8f3ac25d08b9f52c4e9	rupa	https://github.com/MacCracken/rupa.git	0.2.2
 commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCracken/sankoch.git	2.10.2
-commit	959cd1e7eaca4abcb6f72f1deb8b46360f4c621e	setu	https://github.com/MacCracken/setu.git	0.9.1
-commit	3c47656154ecd4b07abee1f8b174b2389bb83a8b	sigil	https://github.com/MacCracken/sigil.git	3.13.15
+commit	17ad8bf7c8b1704f92417a0c471d133faacf0877	setu	https://github.com/MacCracken/setu.git	0.9.2
+commit	c8a1901f442ae644760c9d3e404bbda568902ebd	sigil	https://github.com/MacCracken/sigil.git	3.14.10
 fa27785c5bd852b58a8194d8270d66595668fb48ef31ed9e5bdca903f6e3e474  lib/alloc.cyr
 f952980af337ed029e5845c133be16e808c8f9c1bdd30314eda097ddc6044649  lib/alloc_agnos.cyr
 4e0c65176fa134a0dcb2d0b84f9047a57f77ec8dd93add6580690550708690c6  lib/alloc_cx.cyr
@@ -25,7 +25,7 @@ a595ce019c0003a95c271574ec3332d6992ed838b86115eb159777e952627723  lib/async_win.
 41b08d4cf09e3622ce57e9d4b89c884d92c7845edf79b7d58053cc3bfb02013c  lib/atomic.cyr
 23370d016875106218809a89e8115ba5079137bcebe8ba07ffa54f33bbe90cf9  lib/bayan.cyr
 61c67b1412ccde920c02ecc3112c0dd27ce1b749201b2e7f6e0a03c23b1b7446  lib/bench.cyr
-e10f46801d5910e0c8915c220be82655b3160aa626af697033b6dd8ce3825d42  lib/bhumi.cyr
+9ed92d8a03b8a3847cdee36a45ff067f350e71f5793ea2429317cf1e39260251  lib/bhumi.cyr
 b99081e633d572569ee63c6a915fe4aa39b3ac4ff5665c08cc4c9416ed2f6928  lib/boxed.cyr
 715e1039f5327c307ac263b360b94f022d19032bbc28c1c3b4e064d86bb4a304  lib/chitra.cyr
 ca93499db0defde616415b0d954a7b3e61bf90fa354f1388fd18836712c06e76  lib/chrono.cyr
@@ -41,13 +41,13 @@ c3b520d8ef06b021ab3fc3feb8fbb8aa4d4d37b139bf93d95ccc2425dc5e776e  lib/fs.cyr
 a5f3b4bb3b70c7c988964682c18bfc9ddde045a7b4e430e3a6cf2223d07949d0  lib/hashmap.cyr
 fec918f10da3d3614fd0797a6ad35cd00165247f1344826c7c5ea358fb66d65a  lib/hashseed.cyr
 f7a1e1c439d65f16083216151eeea6fb0a69069ef2c1d622dac9a1723e3bc17b  lib/io.cyr
-95f317dd0a29c56384488bde26ed85abb1e5284bb8dcb58c360a60a6da090d51  lib/kashi_font_data.cyr
-bc5cb1f506fc88daf743c687cb48509f0fd023eacf79c8634ca6d8b32c3ef0d8  lib/kavach.cyr
+33d58a2ba3a948779c54ed5e452d29602285ff90145fd1e3ac2dfadd259a0de2  lib/kashi_font_data.cyr
+aa2423fdb370c421b0751b4d4a8637da2c2c8ac9f72d8388dfbb40786c57e138  lib/kavach.cyr
 21eb285295ceb33162b516cdaf87b5861bbb8ce821e1b22dd9f8ff31198f3a5b  lib/keccak.cyr
 78511366f70d883cf9b5549813b7dc5d1e6bb80e0af6c2ba5ff39b0d11e19232  lib/math.cyr
 13cb2af33737c9e7c464f00c18b9ae5d3d84cd8021b6da87b9be4920f8729c28  lib/mehman_sandbox.cyr
 edbd6a18c7f5cfd4028ecc7229eec9ea02ae581bef439b03a6be7d268302133e  lib/mehman_surface.cyr
-a9e02e4aa07ee7454d928b41913d69d41670b6f3658df8cfd60dd8be78deec08  lib/mehman_types.cyr
+cecda8e47c819fd0d29d47f63fb5356a4d8966fe57463ee8ed1a8d4e6db44ca6  lib/mehman_types.cyr
 6dd97a24660dddfea031c2910d2b4db65403506430e2d7866894c3136c798ad3  lib/mmap.cyr
 20f45c94b1f52dc69f2ebd2b6be976d94c80d6a4b220b13e770ac041aadd2409  lib/net.cyr
 2c9693a90c338fbe388d053eb6e4d3f66e76a3b20a0ce07feb3573e0810e03d3  lib/poison.cyr
@@ -56,11 +56,11 @@ cee9ee7de818b3dc3a872ab9b90886dafb8e512c51844b9b6454017c71480957  lib/process_ag
 96a82325a2485f1aad02ebd8de3e6923dd1974ba982fd835c672771531647e4d  lib/process_win.cyr
 3d643b57cb58f83119213d8a706674943a9cb42842a63dcb6ea97401e17971a8  lib/random.cyr
 e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
-89a19e10d920e42b291dbafb2dda6888bd44996ace71c2a8cd57014ce9c1d8c9  lib/rupa.cyr
+4db85f09e0822963a0c5394333e4cd433ee0f6f5e51e56e18342b0cc106cbf3c  lib/rupa.cyr
 55e87116852324fb2d01db9d3b557f6576225959b3762a8d19f1a6e20c108ca5  lib/sakshi.cyr
 7f6f5cdc8041047ae451b2a4f8f3baf6b678fd2966ae2e250fdd8dde2d4269b2  lib/sandhi.cyr
 532c80abafb76c71b11dd8f2e8b35f1d801566d563f8d9f6720f44b36a514476  lib/sankoch.cyr
-dbac5b4b225c83c96eee5e43cd2b4809478554214be7473cda681fd13e155e1e  lib/setu.cyr
+f91839b16c00831ca2e17cc3f09d2de99c663b8d94b978c0dc7bb63cf4d89381  lib/setu.cyr
 073f397495b614c2661be1d92ab490bb1805ad57d2bcd1b827d21459dae7e27f  lib/sha1.cyr
 41bdb1f8e19d3d11134116166ac23cab9eb5710af4b0fab6cce91d5149d7bfbd  lib/sigil.cyr
 e544c6dbc67c9a23b2bb1848a7faaa4fc63c90154e3f10b9982f7431357da522  lib/slice.cyr

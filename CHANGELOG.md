@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.18.5] - 2026-12-26 — six deps to their latest tags, and "—" is drawn
+
+> Titles, notifications and the launcher can show about 135 characters that used to be a blank, "—", "→", "•", "✓" and curly
+> quotes among them. That is kashi's. The other five moves are fixes and housekeeping, and Cyrius stays at 6.7.24.
+
+### Changed — six deps to their latest tags
+
+| Dep | 0.18.4 | Now | What reaches this build |
+|---|---|---|---|
+| kashi | 1.3.0 | **1.5.0** | 44 more glyphs, and 135 more codepoints that draw. The core only: the font loaders are not built in |
+| setu | 0.9.1 | **0.9.2** | Nothing the compositor calls. A Linux client built with it is no longer disconnected when its window's edge is dragged |
+| kavach | 3.14.9 | **3.14.10** | Tables it builds once are in static storage. A payload no longer hangs when it starts while another thread allocates |
+| mehman | 1.1.2 | **1.2.0** | An error value for a guest that is not reading, which nothing here asks for yet |
+| bhumi | 1.5.1 | **1.5.2** | Nothing: comments and the version line |
+| rupa | 0.2.1 | **0.2.2** | Nothing: the version line |
+
+- **"—" and its kin draw.** `kashi_cp437_from_unicode` used to answer a blank cell for them. CP437's pictures, dashes, "×",
+  curly quotes, "●", "✓", "✗", "⚠" and "³" have glyphs now, and heavy, dashed and rounded box lines draw as light ones. A
+  character with no glyph is still a blank cell that advances. ADR 0003 lists the set.
+- ⚠ **"’" and "−" now look almost like "'" and "-"**, where they used to be blank. No screen here asks anyone to approve text.
+  One that does must mark or refuse them itself, and ADR 0003 says so.
+- **chitra 1.4.2 stays.** It is its latest tag.
+- **`cyrius.lock` was written from nothing**, so it names one commit for each dep. Resolving over the old file keeps the old
+  commits beside the new ones.
+
+### Changed — the client contract, `docs/architecture/001-setu-client-contract.md`
+
+- It tells a Linux client to build with setu 0.9.2 or later if its window can be resized, and what the second meaning of −45 is.
+
+### Tests
+
+- Four checks in `render`, `shell_render` and `gpu_fallback` expected "—" to be blank. They now compare it with kashi's own cell,
+  and "中" takes its place as the character that draws nothing.
+- 39 suites, 5,648 assertions. Each dep was moved alone and both targets built after it: bhumi and rupa leave the binaries
+  byte for byte the same, and no build reports a duplicate function.
+- `scripts/qemu-linux-input.sh` passes all seven scenarios. On agnos 1.58.3 in QEMU the launcher opens, and puka and crab connect
+  at `-smp 4`. Under the GPU tracer 0.18.4 describes, `--selftest` exits 95 and 120 random desktops match pixel for pixel.
+- Host 3,230,368 B (+8,440), `--agnos` 3,208,648 B (+8,448). Not run on iron.
+
 ## [0.18.4] - 2026-12-26 — a maximized window's title bar is on the screen, and a GPU frame sends less
 
 > The shell panel used to cover a maximized window's title and buttons, which still took clicks. A maximized window now fits

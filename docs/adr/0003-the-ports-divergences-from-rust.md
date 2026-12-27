@@ -136,8 +136,10 @@ fix.
 - **Text is UTF-8, one cell per scalar** (0.17.2, `src/utf8.cyr`, kashi 1.1.0's Unicode→CP437 map). As in
   Rust, every char takes one cell and a char with no glyph is a blank cell that still advances. Differences:
   - The glyph set is kashi's, not Rust's 5×7 subset: printable ASCII, the CP437 high half (`é`, `ß`, box
-    drawing…), `⌂`, `…` and `�`. So `é` draws a glyph where Rust drew a blank, and every other scalar is
-    blank in both.
+    drawing…), `⌂`, `…` and `�`, and since 0.18.5 (kashi 1.4.0) CP437's pictures (`→`, `•`, `♪`…), `—`, `–`, `−`, `×`,
+    curly quotes, `●`, `✓`, `✗`, `⚠` and `³`, and heavy, dashed and rounded boxes drawn as light ones. So `é` draws a
+    glyph where Rust drew a blank, and every other scalar is blank in both. ⚠ `’` and `−` look almost like `'` and `-`:
+    a prompt that asks someone to approve text must mark or refuse them itself. No such prompt is drawn yet.
   - Ill-formed UTF-8, which a Rust `&str` cannot hold, decodes per Unicode §3.9: each maximal ill-formed
     subpart is one `�`. That includes a foreign guest's raw non-UTF-8 output bytes, which 0.17.1 drew as
     their CP437 glyphs.

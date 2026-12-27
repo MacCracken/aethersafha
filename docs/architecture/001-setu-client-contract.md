@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.18.4**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.9.1. Written because a client could not find
+> **As of 0.18.5**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.9.2. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -97,6 +97,10 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
 - **16 slots system-wide** (`SHM_MAX`), shared by every client. A resize holds two for one present (setu 0.8.11).
 - **Over the cap**, the create fails and `setu_client_present` returns **−45** with nothing sent (setu ≥ 0.8.11), so a
   client can retry smaller.
+- **On Linux, build with setu ≥ 0.9.2 if your window can be resized.** It keeps a replaced buffer until the compositor has
+  taken every record sent. Through 0.9.1 the buffer went at once, a COMMIT still waiting named a file that was gone, and that
+  disconnects the client (§ 5): dragging a window's edge could end it. At most 32 replaced buffers wait, and past that a new
+  size answers **−45** too. There the same size works once the compositor has caught up.
 - **The compositor refuses an ATTACH past 32 MiB** (`SURF_MAX_BYTES`), the same as `#86`'s slot, so a 3840×2160 client
   survives its own maximize. § 5 says what a refused ATTACH costs the client.
 - The compositor sends **no initial `SETU_CONFIGURE`** stating a cap. It sends `SETU_CONFIGURE(id, w, h, state)` when

@@ -75,6 +75,7 @@ fn t_run_prefix_r(i, s, n): i64 {
 # The cells kashi draws U+2026 and U+FFFD with — named by codepoint, as kashi's ADR 0011 asks, never by number.
 fn t_ell_cell_r(): i64 { return kashi_cp437_from_unicode(0x2026); }
 fn t_repl_cell_r(): i64 { return kashi_cp437_from_unicode(0xFFFD); }
+fn t_dash_cell_r(): i64 { return kashi_cp437_from_unicode(0x2014); }
 
 # 1 when queued run `i` ends in the ellipsis: its LAST cell is U+2026's — one cell, where the port used to
 # spend three on ASCII dots.
@@ -2329,7 +2330,11 @@ fn main() {
     assert_eq(t_cell_is_r(ufb, 0, 0, 0x82, UC), 1, "  and draws CP437 0x82, 'é', exactly");
     assert_eq(t_count_px_r(ufb, FONT_ADV, 64, 0, 40, UC), 0, "  with nothing in a second cell — not `├⌐`");
     bhumi_fb_clear(ufb, 0);
-    assert_eq(draw_text(ufb, "—", 0, 0, UC), FONT_ADV, "'—' has no CP437 cell: it still advances one cell");
+    assert_eq(draw_text(ufb, "—", 0, 0, UC), FONT_ADV, "'—' is one cell");
+    assert_eq(t_cell_is_r(ufb, 0, 0, t_dash_cell_r(), UC), 1, "  kashi 1.4.0's own glyph for it, exactly");
+    assert_eq(t_gt_r(t_count_px_r(ufb, 0, 64, 0, 40, UC), 0), 1, "  (which has ink: the check is not of a blank)");
+    bhumi_fb_clear(ufb, 0);
+    assert_eq(draw_text(ufb, "中", 0, 0, UC), FONT_ADV, "'中' has no glyph: it still advances one cell");
     assert_eq(t_count_px_r(ufb, 0, 64, 0, 40, UC), 0, "  and draws NOTHING — a blank cell, like Rust's unknown char");
     bhumi_fb_clear(ufb, 0);
     assert_eq(draw_text(ufb, "a中b", 0, 0, UC), 3 * FONT_ADV, "'a中b' is three cells");
@@ -2350,7 +2355,7 @@ fn main() {
     assert_eq(draw_text_lines(ufb, "é\n—x", 0, 0, UC), FONT_H + 2, "two lines: one break's height");
     assert_eq(t_cell_is_r(ufb, 0, 0, 0x82, UC), 1, "  line 1: 'é', one cell");
     assert_eq(t_count_px_r(ufb, FONT_ADV, 64, 0, FONT_H, UC), 0, "  and nothing after it");
-    assert_eq(t_cell_is_r(ufb, 0, FONT_H + 2, 0, UC), 1, "  line 2: '—', a blank cell");
+    assert_eq(t_cell_is_r(ufb, 0, FONT_H + 2, t_dash_cell_r(), UC), 1, "  line 2: '—', its own glyph");
     assert_eq(t_cell_is_r(ufb, FONT_ADV, FONT_H + 2, 'x', UC), 1, "  then 'x' one cell along");
     bhumi_fb_clear(ufb, 0);
     assert_eq(draw_text_lines(ufb, "\xE2\x80\nA", 0, 0, UC), FONT_H + 2,

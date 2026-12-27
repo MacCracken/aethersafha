@@ -512,7 +512,9 @@ fn main() {
     assert_eq(ae_text_count(), 1, "  the GPU frame queued the caption as one run");
     assert_eq(ae_text_run_len(0), 13, "  of 13 CELLS — 12 scalars and '…' — not the 25 bytes of its UTF-8");
     assert_eq(load16(ae_text_run_ptr(0)), 0x9A, "  'Ü' is CP437 0x9A");
-    assert_eq(load16(ae_text_run_ptr(0) + 2), 0, "  '—' is a blank cell");
+    assert_eq(load16(ae_text_run_ptr(0) + 2), kashi_cp437_from_unicode(0x2014), "  '—' is its own cell");
+    assert_eq(gf_gt(load16(ae_text_run_ptr(0) + 2), 0xFF), 1, "  ...past 0xFF, and not a blank");
+    assert_eq(load16(ae_text_run_ptr(0) + 6), 0, "  '中' is a blank cell");
     assert_eq(load16(ae_text_run_ptr(0) + 4), kashi_cp437_from_unicode(0xFFFD),
       "  the ill-formed byte is U+FFFD's cell");
     assert_eq(load16(ae_text_run_ptr(0) + 24), kashi_cp437_from_unicode(0x2026), "  and the cut is '…''s");
