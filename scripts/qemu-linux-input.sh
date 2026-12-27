@@ -16,6 +16,7 @@
 #   ./scripts/qemu-linux-input.sh drag       # a USB mouse drags a window by its titlebar, then by its left edge
 #   ./scripts/qemu-linux-input.sh silent     # clients that connect and stop talking; the desktop runs on (D12)
 #   ./scripts/qemu-linux-input.sh gone       # a client presents and exits; its title bar says so, a live one's does not
+#   ./scripts/qemu-linux-input.sh panel      # a maximized window under the panel: its buttons show, the panel's clicks stay its own
 #   AE_INPUT_COMPOSITOR=/path/to/aethersafha ./scripts/qemu-linux-input.sh   # judge a prebuilt binary (A/B)
 #
 # The clients are `programs/focus_client.cyr` and its `-D AE_HOSTILE`, `-D AE_SILENT`, `-D AE_STALL` and
@@ -28,7 +29,7 @@ cd "$(dirname "$0")/.."
 OUT=${AE_INPUT_OUT:-build/qemu-input}
 KERNEL=${AE_QEMU_KERNEL:-/boot/vmlinuz-linux}
 OVMF=${AE_QEMU_OVMF:-/usr/share/edk2/x64/OVMF.4m.fd}
-SCENARIOS=${*:-focus hostile sigint drag silent gone}
+SCENARIOS=${*:-focus hostile sigint drag silent gone panel}
 
 [ -r "$KERNEL" ] || { echo "no kernel at $KERNEL (set AE_QEMU_KERNEL)"; exit 2; }
 [ -r "$OVMF" ] || { echo "no OVMF firmware at $OVMF (set AE_QEMU_OVMF)"; exit 2; }

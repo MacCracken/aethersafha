@@ -223,14 +223,17 @@ fn input_action_is_move(action): i64 {
 # (`ae_geom_w` / `ae_geom_h`) which is included AFTER this file, and `TITLEBAR_H` lives in
 # render.cyr which the input unit test does not include. Taking both as parameters is what makes
 # this function testable at all — and an untestable mover is exactly how the first one shipped dead.
-# ⇒ The caller passes the *usable* height, i.e. already reduced by any reserved chrome.
+# ⇒ The caller passes the *usable* height, i.e. already reduced by the titlebar.
+# ⭐ THE TOP BOUND IS `work_y()`, the first row below the panel. A window too tall for the work area but not for
+# the screen keeps its last row on the screen and slides under the panel by the difference, because the bottom
+# is the edge the GPU refuses to cross.
 fn input_move(win, dx, dy, bound_w, bound_h): i64 {
     var ox = win_x(win);
     var oy = win_y(win);
     var nx = ox + dx;
     var ny = oy + dy;
     if (nx < 0) { nx = 0; }
-    if (ny < 0) { ny = 0; }
+    if (ny < work_y()) { ny = work_y(); }
     if (nx + win_w(win) > bound_w) { nx = bound_w - win_w(win); }
     if (ny + win_h(win) > bound_h) { ny = bound_h - win_h(win); }
     # ⚠ RE-CLAMP LOW. A window WIDER or TALLER than the bound makes the two clamps above disagree,

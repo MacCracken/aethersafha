@@ -93,14 +93,14 @@ fn main() {
     var nx = 400 - PANEL_PAD - NOTE_W + 10;                 # the card's text inset
     var nmute = ae_bhumi(rupa_theme_mute(rupa_theme_active()));
     var nink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
-    var nay = PANEL_H + NOTE_GAP + 5;                       # app-name row
+    var nay = panel_note_y() + 5;                       # app-name row
     assert_eq(sr_cell_is(nfb, nx, nay, 0x82, nmute), 1, "the app name's 'é' is ONE cell, CP437 0x82");
     assert_eq(sr_cell_is(nfb, nx + FONT_ADV, nay, 0, nmute), 1, "  '—' is a blank cell: CP437 has none");
     assert_eq(sr_cell_is(nfb, nx + 2 * FONT_ADV, nay, 'x', nmute), 1,
       "  and 'x' is the THIRD cell (byte-wise, the sixth)");
-    var nty = PANEL_H + NOTE_GAP + 17;                      # title row
+    var nty = panel_note_y() + 17;                      # title row
     assert_eq(sr_cell_is(nfb, nx + 3 * FONT_ADV, nty, 0x82, nink), 1, "the title 'Café' ends in one 'é' cell");
-    var nby = PANEL_H + NOTE_GAP + 29;                      # body row
+    var nby = panel_note_y() + 29;                      # body row
     assert_eq(sr_cell_is(nfb, nx, nby, 0, nmute), 1, "the body's '中' is a blank cell");
     assert_eq(sr_cell_is(nfb, nx + FONT_ADV, nby, 'b', nmute), 1, "  and 'b' follows it one cell on");
 

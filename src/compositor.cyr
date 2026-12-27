@@ -343,14 +343,14 @@ fn comp_find_by_id(c, id): i64 {
     return 0 - 1;
 }
 
-# comp_set_window_state(c, id, state, bound_w, content_h) -> 0 / -1 (parity: set_window_state,
+# comp_set_window_state(c, id, state, bound_w, bound_h) -> 0 / -1 (parity: set_window_state,
 # compositor.rs:352-409). -1 when the id is absent (Rust's WindowNotFound) or the state is one the port
 # does not carry; the window is then untouched.
 # ⭐ The state DRIVES GEOMETRY, through the same helpers F5/F6 use, because a flag nothing acts on is not a
-# state (window.cyr's maximize note). `bound_w` / `content_h` are the usable extent the caller already
+# state (window.cyr's maximize note). `bound_w` / `bound_h` are the usable extent the caller already
 # threads to the mover — the compositor holds no output rect of its own (Rust's `current_output`):
-#   - MAXIMIZED fills it (`win_maximize`). Rust filled the whole output; here the content stops
-#     TITLEBAR_H short, because chrome sits above the content (window.cyr's vertical convention).
+#   - MAXIMIZED fills the work area (`win_maximize`): below the panel, down to the screen's last row, with the
+#     titlebar above the content (window.cyr's vertical convention). Rust filled the whole output, under its panel.
 #   - NORMAL puts a maximized window back at its restore rect (`win_unmaximize`); Rust kept the
 #     maximized geometry. A minimized window comes back first, to the state it was minimized from.
 #   - MINIMIZED keeps its state to return to (`win_minimize`), and a focused window hands focus to the
@@ -358,7 +358,7 @@ fn comp_find_by_id(c, id): i64 {
 # ⛔ FULLSCREEN and FLOATING are refused. Fullscreen is a client state request setu owes (ADR 0002), and
 # the floating layer is retired (ADR 0004): accepting either would store a flag nothing reads.
 # ⚠ Every geometry change retires the old rect and tells the client its new size, as `input_apply` does.
-fn comp_set_window_state(c, id, state, bound_w, content_h): i64 {
+fn comp_set_window_state(c, id, state, bound_w, bound_h): i64 {
     var idx = comp_find_by_id(c, id);
     if (idx < 0) { return 0 - 1; }
     var ok = 0;
@@ -382,7 +382,7 @@ fn comp_set_window_state(c, id, state, bound_w, content_h): i64 {
     if (state == WinState.WS_MAXIMIZED) {
         if (win_state(win) == WinState.WS_MAXIMIZED) { return 0; }
         comp_retire_add(win_x(win), win_y(win), win_w(win), win_total_h(win));
-        win_maximize(win, bound_w, content_h);
+        win_maximize(win, bound_w, bound_h);
         win_notify_resize(win);
         return 0;
     }

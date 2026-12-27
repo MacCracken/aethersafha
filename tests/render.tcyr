@@ -839,7 +839,8 @@ fn t_grp_border_r(): i64 {
     render_window(fb, win, 0);
     assert_eq(bhumi_fb_get(fb, 0, 120), SENT, "a window past the left edge keeps its content at x = 0 — no ring there");
     assert_eq(bhumi_fb_get(fb, 0, 59), LINE, "  while the top side runs on from x = 0");
-    # A maximized window's ring is wholly off screen: the work area is the window.
+    # The ring of a window that fills the screen is wholly off it. (A maximized one starts below the panel, which
+    # is painted over its top side; tests/desktop.tcyr has that frame.)
     win_move(win, 0, 0);
     win_resize(win, 300, 300 - TITLEBAR_H);
     win_set_pix(win, 0);

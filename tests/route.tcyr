@@ -452,8 +452,8 @@ fn main(): i64 {
     # -----------------------------------------------------------------------
     test_group("route — click to focus, and the maximize and minimize buttons");
     var cf = comp_new();
-    var f1 = comp_create_window(cf, 0, 0, 300, 200, "F1");
-    var f2 = comp_create_window(cf, 400, 0, 300, 200, "F2");
+    var f1 = comp_create_window(cf, 0, 60, 300, 200, "F1");       # below the panel, whose rows take no window click
+    var f2 = comp_create_window(cf, 400, 60, 300, 200, "F2");
     t_press_at(cf, 50, 100);
     assert_eq(route_out_kind(0), RouteAct.RA_CLIENT_CLICK, "a press on F1's content is its client's");
     assert_eq(comp_focused_id(cf), win_id(f1), "  ...and it focuses F1");
@@ -463,7 +463,7 @@ fn main(): i64 {
     assert_eq(route_out_kind(0), RouteAct.RA_TOGGLE_MAX, "the maximize button toggles maximize");
     assert_eq(win_state(f1), WinState.WS_MAXIMIZED, "  ...F1 is maximized");
     assert_eq(win_w(f1), T_SW, "  ...to the screen's width");
-    assert_eq(win_h(f1), T_SH - TITLEBAR_H, "  ...and its height less the titlebar");
+    assert_eq(win_h(f1), T_SH - TITLEBAR_H - PANEL_H, "  ...and its height less the panel and the titlebar");
     assert_eq(input_last_action(), InputAction.IA_MAXIMIZE_FOCUSED, "  ...through the same action Ctrl+F5 applies");
     assert_eq(input_last_src(), IA_SRC_BUTTON, "  ...recorded as a button");
     assert_eq(t_release(cf), 1, "its release yields one outcome");
@@ -617,7 +617,7 @@ fn main(): i64 {
     test_group("route — a press in a close-button event does not eat another button's release");
     var cg2 = comp_new();
     var ha = comp_create_window(cg2, 0, 0, 300, 300, "A");
-    var hb = comp_create_window(cg2, 400, 0, 300, 300, "B");
+    var hb = comp_create_window(cg2, 400, 60, 300, 300, "B");     # its close button is below the panel
     input_ptr_set(100, 100);
     route_pointer(cg2, bhumi_button_event(2, 2), T_SW, T_SH);
     assert_eq(route_out_win(0), win_id(ha), "right goes down on A");
@@ -629,6 +629,77 @@ fn main(): i64 {
     assert_eq(route_out_win(1), win_id(ha), "  ...A's: it got the press");
     assert_eq(route_out_btn(1), INPUT_BTN_RIGHT, "  ...the right button");
     t_release(cg2);
+
+    # -----------------------------------------------------------------------
+    # ⛔ THE PANEL IS PAINTED OVER EVERY WINDOW, and until this group nothing told the hit test so. A click on its
+    # rightmost gauge landed on the close button of a maximized window underneath and closed it.
+    test_group("route — the panel's rows are the panel's, whatever window lies under them");
+    var cp = comp_new();
+    var wp = comp_create_window(cp, 0, 0, T_SW, 300, "P");
+    assert_eq(deco_hit(wp, T_SW - 15, 12), Deco.DECO_CLOSE,
+      "precondition: this window's close button lies under the panel's rightmost gauge");
+    var hits = 0;
+    var ppy = 0;
+    while (ppy < PANEL_H) {
+        var ppx = 0;
+        while (ppx < T_SW) {
+            t_press_at(cp, ppx, ppy);
+            if (route_out_kind(0) != RouteAct.RA_NONE) { hits = hits + 1; }
+            t_release(cp);
+            ppx = ppx + 1;
+        }
+        ppy = ppy + 1;
+    }
+    assert_eq(hits, 0, "no press on any of the panel's pixels reaches a window");
+    assert_eq(comp_count(cp), 1, "  ...the window is still open");
+    assert_eq(win_state(wp), WinState.WS_NORMAL, "  ...and neither maximized nor minimized");
+    t_press_at(cp, 100, PANEL_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_BEGIN_DRAG, "the first row below the panel is the window's again");
+    t_release(cp);
+
+    var cq = comp_new();
+    var qa = comp_create_window(cq, 0, 0 - 100, T_SW, 400, "A");
+    var qb = comp_create_window(cq, 100, 200, 200, 100, "B");
+    t_press_at(cq, 300, 10);
+    assert_eq(comp_focused_id(cq), win_id(qb), "a press on the panel focuses nothing");
+    t_release(cq);
+    assert_eq(route_client_at(cq, 300, 10), 0, "content under the panel is not under the pointer");
+    assert_eq(route_client_at(cq, 300, PANEL_H), qa, "  ...and one row further down it is");
+    input_ptr_set(300, 40);
+    assert_eq(t_move(cq, 0, 0 - 30), 1, "a motion onto the panel yields the pointer move alone");
+    route_pointer(cq, bhumi_scroll_event(3), T_SW, T_SH);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "a scroll over the panel is nobody's");
+    route_pointer(cq, bhumi_button_event(2, 2), T_SW, T_SH);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "a right press on the panel is nobody's");
+    t_release(cq);
+    # ⭐ A client that got the press still gets the release: the grab decides, not the hit test.
+    t_press_at(cq, 300, 40);
+    assert_eq(route_out_win(0), win_id(qa), "a press below the panel is A's");
+    t_move(cq, 0, 0 - 35);
+    t_release(cq);
+    assert_eq(route_out_kind(0), RouteAct.RA_CLIENT_CLICK, "its release over the panel is A's too");
+    assert_eq(route_out_val(0), 0, "  ...going up");
+
+    test_group("route — a dragged window stops below the panel, and a maximized one can be closed");
+    var cu = comp_new();
+    var wu2 = comp_create_window(cu, 100, 100, 300, 200, "U");
+    t_press_at(cu, 150, 110);
+    t_move(cu, 0, 0 - 5000);
+    assert_eq(win_y(wu2), work_y(), "dragged at the top edge, it stops at the first row below the panel");
+    t_release(cu);
+    input_apply(cu, InputAction.IA_MAXIMIZE_FOCUSED, T_SW, T_SH - TITLEBAR_H);
+    var bx = deco_close_x(wu2) + BTN_W / 2;
+    var by = deco_btn_y(wu2) + BTN_H / 2;
+    var clear = 0;
+    if (deco_btn_y(wu2) >= PANEL_H) { clear = 1; }
+    assert_eq(clear, 1, "maximized, its buttons are below the panel");
+    t_press_at(cu, T_SW - 15, 12);
+    assert_eq(comp_count(cu), 1, "a click on the rightmost gauge leaves it open");
+    t_release(cu);
+    t_press_at(cu, bx, by);
+    assert_eq(route_out_kind(0), RouteAct.RA_CLOSE, "  ...and a click on its close button closes it");
+    assert_eq(comp_count(cu), 0, "  ...it is gone");
+    t_release(cu);
 
     return assert_summary();
 }

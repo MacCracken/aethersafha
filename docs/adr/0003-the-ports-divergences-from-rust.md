@@ -253,6 +253,17 @@ fix.
   the ring one pixel OUTSIDE the window rect and moves nothing. Off screen the ring is dropped rather
   than clamped onto the edge, and it is not a hit region (Rust's 1 px border was).
 
+- **The panel's rows are the panel's** (after 0.18.3). Rust maximized a window to the whole output
+  (`compositor.rs:372-379`) with its panel layer painted above it, and hit-tested windows alone. The port copied both,
+  so a maximized window's title and buttons lay hidden under the panel and still answered: a click on the panel's
+  rightmost gauge closed the window. Now:
+  - Maximize fills the work area, from the first row below the panel to the screen's last. The drag and the move keys stop
+    at that row too. A window too tall for the work area keeps its last row on the screen and slides under the panel by the
+    difference, because an off-screen rect takes the whole frame off the GPU.
+  - No pointer press, motion or wheel step over the panel reaches a window. A release still goes to whoever got the press.
+  - Notification cards start one title bar lower than the work area. They are painted over windows at the right, where a
+    maximized window's buttons are.
+
 - **Small representation notes** (0.17.5, met while re-expressing the last Rust tests):
   - There is no `DesktopRenderer` object. Its pieces are a bhumi framebuffer, the kernel's `#84` flip and
     the frame loop's damage trackers.

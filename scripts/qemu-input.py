@@ -21,6 +21,9 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `gone`    — a `leave_client` (-D AE_LEAVE: presents, runs 6 s, presents a last frame, exits) and a
     focus_client. The window stays with that last frame, its title bar says "(gone)", and the live client's
     title bar does not change. Through 0.18.2 both title bars read the same after it had gone.
+  scenario `panel`   — two focus_clients and a USB mouse; the focused window is maximized (Ctrl+F5), then the
+    panel's rightmost gauge is clicked, then the window's close button. Through 0.18.3 the panel covered the
+    titlebar and the click on the gauge closed the window.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
 
 ⭐ THE ORACLES ARE OUTSIDE THE COMPOSITOR. QEMU's `screendump` reads the emulated VGA device, and each
@@ -45,6 +48,8 @@ DRAG_DX, DRAG_DY = 120, 70   # the `drag` scenario's titlebar drag: small enough
 LEFT_DX = -60            # ...and its drag of the window's left edge, outwards
 HOME = -4000             # a relative move this far left and up parks the cursor on (0, 0): it clamps there
 TITLEBAR_H = 30          # src/window.cyr: the titlebar is the rows ABOVE a window's content rect
+PANEL_H = 26             # src/window.cyr: the shell panel's rows, which no window may use
+ALERT = b"\xff\x4d\x4d"  # rupa's MUDRA dark `alert`: the close button's colour
 BUDGET_MS = 10000        # src/setu_clients.cyr AE_HS_BUDGET_MS: an accepted client's handshake budget
 # The compositor's disconnect lines at that budget, by how far the handshake got (ae_client_accepted_say).
 BUDGET_SILENT = "accepted client: sent nothing within the handshake budget -- disconnected, ms since accept:"
@@ -238,7 +243,7 @@ def main():
     serial = os.path.join(outdir, "serial.log")
     if os.path.exists(serial):
         os.remove(serial)
-    if scenario in ("focus", "drag"):
+    if scenario in ("focus", "drag", "panel"):
         gargs = "--frames 0 --client /focus_client --client /focus_client"
     elif scenario == "hostile":
         gargs = "--frames 0 --client /hostile_client --client /focus_client"
@@ -261,9 +266,9 @@ def main():
     qmp_path = tempfile.mktemp(prefix="ae-input-qmp.")
     sig_path = tempfile.mktemp(prefix="ae-input-sig.")
     extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario == "sigint" else []
-    if scenario == "drag":
+    if scenario in ("drag", "panel"):
         # ⚠ A USB mouse, because the guest kernel builds usbhid in and psmouse as a module the initramfs
-        # does not carry. Only this scenario gets one, so the others boot exactly as they always have.
+        # does not carry. Only the pointer scenarios get one, so the others boot exactly as they always have.
         extra = ["-device", "qemu-xhci,id=xhci", "-device", "usb-mouse,bus=xhci.0"]
     q = subprocess.Popen([
         "qemu-system-x86_64", "-enable-kvm", "-m", "512", "-smp", "2", "-bios", OVMF,
@@ -319,7 +324,7 @@ def main():
                     pass
                 time.sleep(0.8)
 
-        if scenario == "drag":
+        if scenario in ("drag", "panel"):
             try:
                 qmp.rel(HOME, HOME)                  # park the cursor at (0, 0), clear of every window
             except OSError:
@@ -332,6 +337,8 @@ def main():
         if scenario == "silent":
             # ⭐ The Ctrl+Tab lands while the silent client is connected and well inside its 10 s budget.
             steps += [("2-ctrl-tab", ("ctrl", "tab"))]
+        if scenario == "panel":
+            steps += [("2-maximized", ("ctrl", "f5"))]
         for name, keys in steps:
             if keys:
                 try:
@@ -376,6 +383,13 @@ def main():
                 if box2:
                     gesture(box2[0] + 2, box2[1] + 80, LEFT_DX, 0)
                     shot("3-left-edge")
+        if scenario == "panel" and shots[0]:
+            # 15 px in from the right edge: the gauge on the panel's middle row, then the close button's middle.
+            right = read_ppm(shots[0])[0] - 15
+            gesture(right, PANEL_H // 2 - 1, 0, 0)
+            shot("3-gauge-click")
+            gesture(right, PANEL_H + TITLEBAR_H // 2, 0, 0)
+            shot("4-close-click")
         if scenario == "sigint":
             try:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -495,6 +509,29 @@ def main():
                   "left (%.0f%% match)" % (-LEFT_DX, 100 * moved))
         else:
             check(False, "every screendump was taken (the guest died mid-run, or the window was not found)")
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "panel":
+        img = [read_ppm(p) if p else None for p in shots]
+        if len(img) == 4 and all(img):
+            w = img[0][0]
+            close = (PANEL_H + TITLEBAR_H // 2) * w + w - 15
+
+            def close_shows(i):
+                return img[i][2][3 * close:3 * close + 3] == ALERT
+
+            box = [bbox(i, BRIGHT) for i in img]
+            check(box[0] is not None, "start: the focused client is on screen, told it has focus (bright)")
+            check(not close_shows(0), "  ...and nothing red is where a maximized window's close button goes")
+            check(box[1] is not None and box[1][:2] == (0, PANEL_H + TITLEBAR_H),
+                  "Ctrl+F5: its content starts below the panel and the titlebar, at (0, %d) (%s)"
+                  % (PANEL_H + TITLEBAR_H, box[1]))
+            check(close_shows(1), "  ...and its close button is on the screen")
+            check(box[2] == box[1] and close_shows(2),
+                  "a click on the panel's rightmost gauge leaves the window open (%s -> %s)" % (box[1], box[2]))
+            check(box[3] != box[2] and not close_shows(3),
+                  "a click on the close button closes it (%s -> %s)" % (box[2], box[3]))
+        else:
+            check(False, "every screendump was taken (the guest died mid-run)")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "silent":
         flat = full.replace("\r", "")

@@ -1,0 +1,291 @@
+# proposal.cyr — draws the pictures in this folder (2026-12-26). A drawing, not a program: nothing builds it in CI.
+#
+# Every pixel goes through aethersafha's own fill_rect and draw_text with rupa's tokens and the 8x16 face, so the
+# pictures hold nothing the compositor cannot draw today. today.png and today-maximized.png come from the real
+# render_desktop. The window contents are made up.
+#
+# To redraw: copy this file to tests/ in a scratch copy of the repo, make out/, then
+#   cyrius build tests/proposal.cyr out/proposal && ./out/proposal
+# It writes raw BGRX frames; `magick -size 2560x1440 -depth 8 bgra:out/NAME.raw -alpha off NAME.png` converts one.
+
+include "src/frametime.cyr"
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/shell.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "lib/bhumi.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/wallpaper.cyr"
+include "src/launcher.cyr"
+include "src/input.cyr"
+include "src/shell_render.cyr"
+include "src/gpu.cyr"
+
+fn put_s(s): i64 { sys_write(1, s, strlen(s)); return 0; }
+fn put_n(n): i64 {
+    var b[24];
+    if (n < 0) { put_s("-"); n = 0 - n; }
+    var i = 23;
+    store8(&b + i, 0);
+    if (n == 0) { i = i - 1; store8(&b + i, 48); }
+    while (n > 0) { i = i - 1; store8(&b + i, 48 + n % 10); n = n / 10; }
+    put_s(&b + i);
+    return 0;
+}
+fn dump(fb, path): i64 {
+    var fd = sys_open(path, 577, 420);
+    var w = bhumi_fb_width(fb);
+    var h = bhumi_fb_height(fb);
+    sys_write(fd, bhumi_fb_pixels(fb), w * h * 4);
+    sys_close(fd);
+    return 0;
+}
+fn seed(w, h, word): i64 {
+    var px = alloc(w * h * 4);
+    var i = 0;
+    while (i < w * h) { store32(px + i * 4, word); i = i + 1; }
+    return px;
+}
+
+# --- proposal primitives: every pixel goes through aethersafha's own fill_rect / draw_text ---
+var P_W = 2560;
+var P_H = 1440;
+var P_BAR = 32;
+# The accent marks where the keys go and nothing else (operator, 2026-12-26). While the launcher is open it has the
+# keys, so the window under it gives the accent up.
+var P_LAUNCHER = 0;
+fn c_keys(): i64 {
+    if (P_LAUNCHER == 1) { return c_line(); }
+    return c_accent();
+}
+fn tw(s): i64 { return strlen(s) * 9; }
+fn c_ink(): i64 { return ae_bhumi(rupa_theme_ink(rupa_theme_active())); }
+fn c_mute(): i64 { return ae_bhumi(rupa_theme_mute(rupa_theme_active())); }
+fn c_line(): i64 { return ae_bhumi(rupa_theme_line(rupa_theme_active())); }
+fn c_panel(): i64 { return ae_bhumi(rupa_theme_panel(rupa_theme_active())); }
+fn c_widget(): i64 { return ae_bhumi(rupa_theme_widget(rupa_theme_active())); }
+fn c_bg(): i64 { return ae_bhumi(rupa_theme_bg(rupa_theme_active())); }
+fn c_held(): i64 { return ae_bhumi(rupa_theme_held(rupa_theme_active())); }
+fn c_alert(): i64 { return ae_bhumi(rupa_theme_alert(rupa_theme_active())); }
+fn c_accent(): i64 { return ae_bhumi(rupa_theme_accent(rupa_theme_active())); }
+
+fn box(fb, x, y, w, h, c): i64 {
+    fill_rect(fb, x, y, w, 1, c);
+    fill_rect(fb, x, y + h - 1, w, 1, c);
+    fill_rect(fb, x, y, 1, h, c);
+    fill_rect(fb, x + w - 1, y, 1, h, c);
+    return 0;
+}
+# 12x12 button shapes: 0 = minimise, 1 = maximise, 2 = close
+fn glyph(fb, x, y, kind, c): i64 {
+    if (kind == 0) { fill_rect(fb, x, y + 9, 12, 2, c); return 0; }
+    if (kind == 1) { box(fb, x, y, 12, 12, c); fill_rect(fb, x, y + 1, 12, 1, c); return 0; }
+    var i = 0;
+    while (i < 12) {
+        fill_rect(fb, x + i, y + i, 2, 1, c);
+        fill_rect(fb, x + 11 - i, y + i, 2, 1, c);
+        i = i + 1;
+    }
+    return 0;
+}
+# one bar entry -> next x
+fn entry(fb, x, name, title, word, wc, focused): i64 {
+    var w = 20 + tw(name) + 9 + tw(title) + 18;
+    if (word != 0) { w = w + tw(word) + 9; }
+    if (focused == 1) { fill_rect(fb, x, 0, w, P_BAR - 1, c_widget()); fill_rect(fb, x, P_BAR - 3, w, 2, c_keys()); }
+    if (wc != 0) { fill_rect(fb, x, 6, 4, 20, wc); }
+    var tx = x + 12;
+    draw_text(fb, name, tx, 8, c_ink());
+    tx = tx + tw(name) + 9;
+    draw_text(fb, title, tx, 8, c_mute());
+    tx = tx + tw(title) + 12;
+    if (word != 0) {
+        var col = c_mute();
+        if (wc != 0) { col = wc; }
+        draw_text(fb, word, tx, 8, col);
+    }
+    fill_rect(fb, x + w, 8, 1, 16, c_line());
+    return x + w + 1;
+}
+fn pwin(fb, x, y, w, h, name, title, word, wc, focused, body): i64 {
+    fill_rect(fb, x, y + 30, w, h - 30, body);
+    var tb = c_panel();
+    if (focused == 1) { tb = c_widget(); }
+    fill_rect(fb, x, y, w, 30, tb);
+    var nc = c_mute();
+    if (focused == 1) { nc = c_ink(); fill_rect(fb, x, y + 28, w, 2, c_keys()); }
+    if (focused == 0) { fill_rect(fb, x, y + 29, w, 1, c_line()); }
+    draw_text(fb, name, x + 10, y + 7, nc);
+    var tx = x + 10 + tw(name) + 8;
+    fill_rect(fb, tx, y + 8, 1, 14, c_line());
+    draw_text(fb, title, tx + 10, y + 7, c_mute());
+    if (word != 0) {
+        var col = c_mute();
+        if (wc != 0) { col = wc; }
+        draw_text(fb, word, tx + 10 + tw(title) + 24, y + 7, col);
+    }
+    glyph(fb, x + w - 24, y + 9, 2, c_ink());
+    glyph(fb, x + w - 52, y + 9, 1, c_ink());
+    glyph(fb, x + w - 80, y + 9, 0, c_ink());
+    box(fb, x, y, w, h, c_line());
+    return 0;
+}
+fn bar(fb): i64 {
+    fill_rect(fb, 0, 0, P_W, P_BAR, c_panel());
+    fill_rect(fb, 0, P_BAR - 1, P_W, 1, c_line());
+    fill_rect(fb, 8, 4, 244, 24, c_widget());
+    box(fb, 8, 4, 244, 24, c_line());
+    draw_text(fb, "Run or find", 18, 8, c_ink());
+    draw_text(fb, "Super+Space", 146, 8, c_mute());
+    draw_text(fb, "1 iso", 272, 8, c_ink());
+    fill_rect(fb, 264, P_BAR - 3, 61, 2, c_ink());
+    draw_text(fb, "2 doom", 342, 8, c_mute());
+    draw_text(fb, "3", 416, 8, c_mute());
+    draw_text(fb, "4", 446, 8, c_mute());
+    fill_rect(fb, 474, 6, 1, 20, c_line());
+    var x = 480;
+    x = entry(fb, x, "puka", "agnos", "failed 1", c_alert(), 1);
+    x = entry(fb, x, "crab", "/iso", "copying 62%", 0, 0);
+    x = entry(fb, x, "thoth", "iso boot", "waiting 51m", c_held(), 0);
+    x = entry(fb, x, "[jalwa]", "Side B", 0, 0, 0);
+    x = entry(fb, x, "2:puka", "klug", "done 40m", 0, 0);
+    draw_text(fb, "2 need you", 2140, 8, c_held());
+    draw_text(fb, "Super+N", 2240, 8, c_mute());
+    fill_rect(fb, 2324, 6, 1, 20, c_line());
+    draw_text(fb, "Sat 26 Dec", 2342, 8, c_mute());
+    draw_text(fb, "14:32", 2446, 8, c_ink());
+    draw_text(fb, "Leave", 2506, 8, c_mute());
+    return 0;
+}
+fn puka_body(fb, x, y, ink, dim, bad): i64 {
+    draw_text(fb, "/src/agnos $ sh scripts/build.sh", x, y, ink);
+    draw_text(fb, "cycc kernel/agnos.cyr", x, y + 20, dim);
+    draw_text(fb, "error: kernel/core/gpu.cyr:11422: undefined variable LIMIT", x, y + 40, bad);
+    draw_text(fb, "build failed, exit 1 (3 min 12 s)", x, y + 60, dim);
+    draw_text(fb, "/src/agnos $", x, y + 80, ink);
+    if (P_LAUNCHER == 1) { box(fb, x + 13 * 9, y + 80, 9, 16, c_mute()); }
+    if (P_LAUNCHER == 0) { fill_rect(fb, x + 13 * 9, y + 80, 9, 16, c_keys()); }
+    return 0;
+}
+fn desk(fb): i64 {
+    fill_rect(fb, 0, 0, P_W, P_H, c_bg());
+    var th = rupa_theme_active();
+    pwin(fb, 0, 32, 1280, 1408, "puka", "agnos", "failed 1", c_alert(), 1, c_bg());
+    puka_body(fb, 14, 76, c_ink(), c_mute(), c_alert());
+    pwin(fb, 1280, 32, 1280, 704, "crab", "/iso", "copying 62%", 0, 0, c_panel());
+    var i = 0;
+    draw_text(fb, "/home/iso", 1300, 76, c_ink());
+    draw_text(fb, "/mnt/usb", 1940, 76, c_ink());
+    fill_rect(fb, 1280, 98, 1280, 1, c_line());
+    fill_rect(fb, 1920, 62, 1, 640, c_line());
+    draw_text(fb, "agnos.img            1.0 G   26 Dec 13:58", 1300, 110, c_ink());
+    draw_text(fb, "boot/                        26 Dec 13:40", 1300, 138, c_mute());
+    draw_text(fb, "notes.txt              2 K   25 Dec 21:06", 1300, 166, c_mute());
+    draw_text(fb, "agnos.img.part       634 M", 1940, 110, c_mute());
+    fill_rect(fb, 1281, 702, 1278, 33, c_widget());
+    draw_text(fb, "Copying agnos.img   634 MB of 1.0 GB   Esc stops", 1300, 711, c_ink());
+    pwin(fb, 1280, 736, 1280, 704, "thoth", "iso boot", "waiting 51m", c_held(), 0, c_panel());
+    draw_text(fb, "You     boot it under OVMF", 1300, 782, c_mute());
+    draw_text(fb, "thoth   changed 2 files", 1300, 814, c_ink());
+    draw_text(fb, "          scripts/src/iso.cyr     +14 -3", 1300, 836, c_mute());
+    draw_text(fb, "          tests/iso.tcyr          +31", 1300, 858, c_mute());
+    draw_text(fb, "        4 of 4 tests pass", 1300, 880, c_mute());
+    fill_rect(fb, 1300, 922, 4, 92, c_held());
+    draw_text(fb, "Write agnos.img (1.0 GB) to the USB disk?", 1316, 926, c_ink());
+    draw_text(fb, "Everything on that disk will be lost.", 1316, 948, c_mute());
+    box(fb, 1316, 978, 130, 32, c_mute());
+    draw_text(fb, "Do not write", 1327, 986, c_ink());
+    box(fb, 1460, 978, 80, 32, c_mute());
+    draw_text(fb, "Write", 1477, 986, c_ink());
+    fill_rect(fb, 1281, 1398, 1278, 1, c_line());
+    draw_text(fb, "> tell thoth something", 1300, 1411, c_mute());
+    bar(fb);
+    return 0;
+}
+fn lrow(fb, y, sel, act, src, key): i64 {
+    if (sel == 1) { fill_rect(fb, 801, y, 958, 36, c_ink()); }
+    var a = c_ink(); var m = c_mute();
+    if (sel == 1) { a = c_bg(); m = c_bg(); }
+    draw_text(fb, act, 820, y + 10, a);
+    draw_text(fb, src, 1330, y + 10, m);
+    draw_text(fb, key, 1740 - tw(key), y + 10, m);
+    return 0;
+}
+fn launcher2(fb): i64 {
+    fill_rect(fb, 800, 160, 960, 324, c_panel());
+    box(fb, 800, 160, 960, 324, c_mute());
+    draw_text(fb, "p", 820, 176, c_ink());
+    fill_rect(fb, 820 + 9, 176, 9, 16, c_accent());
+    fill_rect(fb, 801, 207, 958, 1, c_line());
+    lrow(fb, 212, 1, "puka  agnos", "open window, failed 1", "Enter");
+    lrow(fb, 248, 0, "2:puka  klug", "open window, done 40m", "");
+    lrow(fb, 284, 0, "Open puka", "program", "Super+T");
+    lrow(fb, 320, 0, "Previous window", "desktop", "Super+Tab");
+    lrow(fb, 356, 0, "Put this window away", "desktop", "Super+M");
+    lrow(fb, 392, 0, "Power off", "desktop, asks first: 5 programs running", "");
+    fill_rect(fb, 801, 448, 958, 1, c_line());
+    draw_text(fb, "Enter runs    Tab fills in    Esc closes", 820, 459, c_mute());
+    return 0;
+}
+fn record2(fb): i64 {
+    var x = 40; var y = 640;
+    fill_rect(fb, x, y, 700, 330, c_panel());
+    box(fb, x, y, 700, 330, c_mute());
+    draw_text(fb, "What the desktop knows about this window", x + 20, y + 16, c_mute());
+    draw_text(fb, "Program    /bin/puka", x + 20, y + 52, c_ink());
+    draw_text(fb, "Signature  not from a package, built here", x + 20, y + 78, c_ink());
+    draw_text(fb, "Started    09:14, by you, from Run or find", x + 20, y + 104, c_ink());
+    draw_text(fb, "Runs       agnsh, sh, cycc", x + 20, y + 130, c_ink());
+    fill_rect(fb, x + 20, y + 164, 660, 1, c_line());
+    draw_text(fb, "What it says about itself", x + 20, y + 180, c_mute());
+    draw_text(fb, "Title      agnos", x + 20, y + 212, c_ink());
+    draw_text(fb, "State      failed 1", x + 20, y + 238, c_ink());
+    draw_text(fb, "Recorded, not protected: any program can still read this one's pixels.", x + 20, y + 288, c_held());
+    return 0;
+}
+# Today's desktop through the real render_desktop: the shipped cascade, chrome, panel and welcome card.
+fn today(maxed, path): i64 {
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(P_W, P_H);
+    ae_theme_select(0);
+    desktop_initialize(d, 0);
+    ae_gpu_frame_ok = 0;
+    var th = rupa_theme_active();
+    var a = comp_create_window(c, 30, 50, 640, 384, "puka");
+    win_set_pix(a, seed(640, 384, 0xFF000000));
+    var b = comp_create_window(c, 30 + P_W / 6, 50 + P_H / 6, 960, 540, "crab");
+    win_set_pix(b, seed(960, 540, c_panel()));
+    var t = comp_create_window(c, 30 + 2 * (P_W / 6), 50 + 2 * (P_H / 6), 960, 540, "thoth");
+    win_set_pix(t, seed(960, 540, c_panel()));
+    comp_focus(c, comp_find_by_id(c, win_id(t)));
+    if (maxed == 1) {
+        input_apply(c, InputAction.IA_MAXIMIZE_FOCUSED, P_W, P_H - TITLEBAR_H);
+        win_set_pix(t, seed(P_W, P_H - TITLEBAR_H, c_panel()));
+    }
+    render_desktop(d, fb);
+    render_desktop(d, fb);
+    dump(fb, path);
+    return 0;
+}
+fn main() {
+    alloc_init();
+    var fb = bhumi_fb_new(P_W, P_H);
+    today(0, "out/today.raw"); today(1, "out/today_max.raw");
+    ae_theme_select(0); desk(fb); dump(fb, "out/p_mudra_dark.raw");
+    P_LAUNCHER = 1; desk(fb); launcher2(fb); record2(fb); dump(fb, "out/p_overlays.raw");
+    P_LAUNCHER = 0;
+    ae_theme_select(3); desk(fb); dump(fb, "out/p_shanta_light.raw");
+    return 0;
+}
+var r = main();
+sys_exit_group(r);

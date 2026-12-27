@@ -312,7 +312,7 @@ fn main() {
     assert_eq(win_buf_covers(wbig), 0, "maximized past the buffer: NOT backed");
     assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 0, "  ...and REFUSED, so the blit never runs");
     # ⚠ The refusal must lift once the client re-attaches at the size CONFIGURE asked for.
-    win_set_client_buf(wbig, 9, 2560, 1440 - TITLEBAR_H);
+    win_set_client_buf(wbig, 9, win_w(wbig), win_h(wbig));
     assert_eq(win_buf_covers(wbig), 1, "client re-attached at the new size: backed again");
     assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 1, "  ...and admitted again");
     # ⚠ A window with no client buffer is unaffected — chrome-only windows must never be refused.

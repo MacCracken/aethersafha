@@ -93,9 +93,9 @@ fn t_state(): i64 {
     var gid = win_id(g);
     comp_set_window_state(c2, gid, WinState.WS_MAXIMIZED, 800, 570);
     assert_eq(win_x(g), 0, "full_cycle: maximized x 0");
-    assert_eq(win_y(g), 0, "  ...maximized y 0");
+    assert_eq(win_y(g), work_y(), "  ...maximized y: below the panel (Rust: 0, under it — ADR 0003)");
     assert_eq(win_w(g), 800, "  ...maximized fills the bound width");
-    assert_eq(win_h(g), 570, "  ...and the content height");
+    assert_eq(win_h(g), 570 - work_y(), "  ...and the content height the panel leaves");
     assert_eq(comp_set_window_state(c2, gid, WinState.WS_FULLSCREEN, 800, 570), 0 - 1, "  fullscreen refused");
     comp_set_window_state(c2, gid, WinState.WS_MINIMIZED, 800, 570);
     assert_eq(win_state(g), WinState.WS_MINIMIZED, "  ...minimized");
@@ -382,11 +382,11 @@ fn t_focus(): i64 {
     var r = comp_create_window(c4, 50, 50, 400, 300, "4K");
     comp_set_window_state(c4, win_id(r), WinState.WS_MAXIMIZED, 3840, 2160 - TITLEBAR_H);
     assert_eq(win_w(r), 3840, "custom_resolution: maximized to the 3840 width");
-    assert_eq(win_total_h(r), 2160, "  ...and, chrome included, the 2160 height");
+    assert_eq(win_bottom_y(r), 2160, "  ...and down to the last of the 2160 rows");
     comp_set_window_state(c4, win_id(r), WinState.WS_NORMAL, 3840, 2160 - TITLEBAR_H);
     comp_set_window_state(c4, win_id(r), WinState.WS_MAXIMIZED, 800, 600 - TITLEBAR_H);
     assert_eq(win_w(r), 800, "with_resolution: 800 wide");
-    assert_eq(win_total_h(r), 600, "  ...600 high");
+    assert_eq(win_bottom_y(r), 600, "  ...ending on row 600");
     assert_eq(comp_close_window(c4, win_id(r)), 0, "  ...and it closes");
 
     # compositor_integration.rs input_routing_click_on_empty_is_none (partly): nothing is hit there.
@@ -409,7 +409,7 @@ fn t_headless(): i64 {
     assert_eq(comp_set_window_state(c, win_id(brow), WinState.WS_MAXIMIZED, 1920, 1080 - TITLEBAR_H), 0,
         "  maximize the browser");
     assert_eq(win_w(brow), 1920, "  ...it spans the width");
-    assert_eq(win_total_h(brow), 1080, "  ...and the height");
+    assert_eq(win_bottom_y(brow), 1080, "  ...and ends on the last row");
     assert_eq(win_x(term), 50, "  ...the terminal has not moved");
     var act = comp_active_windows(c);
     assert_eq(vec_len(act), 3, "  all three are active");

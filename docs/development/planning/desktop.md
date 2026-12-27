@@ -775,5 +775,6 @@ make: the log said `launched setu client #1` / `#2 (crab)` and then nothing, whi
 - **Next-session handoff** → agnosticos [`planning/desktop-arc-handoff.md`](https://github.com/MacCracken/agnosticos/blob/main/docs/development/planning/desktop-arc-handoff.md)
 - **Protocol design** → agnosticos [`planning/native-display-protocol.md`](https://github.com/MacCracken/agnosticos/blob/main/docs/development/planning/native-display-protocol.md), this repo's ADR 0001
 - **Theme system** → `designs/desktop_consolidated/theme-system.html`
+- **Design brief and the 2026-12-26 proposal** → [`desktop-design-ideas.md`](desktop-design-ideas.md) · research → [`../prior-art/desktop-design-prior-art.md`](../prior-art/desktop-design-prior-art.md)
 - **Burns** → agnosticos [`iron-log.md`](https://github.com/MacCracken/agnosticos/blob/main/docs/development/iron-log.md)
 - **Per-cut narrative** → this repo's `CHANGELOG.md`

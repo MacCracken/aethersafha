@@ -234,7 +234,14 @@ fn win_rect_changed(p): i64 {
 # how five consumers drifted into three conventions in the first place.
 enum WinGeom {
     TITLEBAR_H = 30;
+    PANEL_H    = 26;   # the shell panel's rows, along the top edge (shell_render.cyr draws it)
 }
+
+# ⭐ THE WORK AREA — the screen less the rows the shell panel keeps. `work_y()` is its first row.
+# ⛔ THE PANEL IS PAINTED AFTER EVERY WINDOW, so a titlebar in its rows is hidden. Maximize used to put one
+# there (y = 0), and the hidden buttons still answered: a click on the panel's rightmost gauge closed the window.
+# ⇒ Maximize and the mover keep windows below it, and `route_window_at` keeps clicks on it away from windows.
+fn work_y(): i64 { return PANEL_H; }
 
 # The window's full on-screen height: chrome plus content.
 fn win_total_h(p): i64 { return TITLEBAR_H + load64(p + W_H); }
@@ -424,21 +431,19 @@ fn win_restore_y(p) { return load64(p + W_RY); }
 fn win_restore_w(p) { return load64(p + W_RW); }
 fn win_restore_h(p) { return load64(p + W_RH); }
 
-# Fill the work area. `sw` / `content_h` are the SAME bounds the window MOVER is already clamped to —
-# `ae_geom_w` and `ae_geom_h - TITLEBAR_H`, derived from the geometry the kernel reports. Taking the
-# content height directly, rather than a screen height this function re-adjusts, keeps ONE subtraction
-# in the whole path: three conversions to express one fact is where an off-by-one lives.
-# ⚠ `win_h` is the CONTENT height and chrome sits ABOVE it, so a window at `content_h` occupies exactly
-# the screen. Maximizing to the full screen height instead would push the titlebar off the top AND make
-# the total extent exceed the back buffer — and `#88`/`#87` REJECT an out-of-range rect rather than
-# clipping it, so the GPU would refuse the whole frame rather than draw a slightly-too-tall window.
-fn win_maximize(p, sw, content_h): i64 {
+# Fill the work area. `sw` / `bound_h` are the SAME bounds the window MOVER is already clamped to —
+# `ae_geom_w` and `ae_geom_h - TITLEBAR_H`, derived from the geometry the kernel reports: `y + win_h` may
+# reach `bound_h` and no further. So the content is `bound_h` less the panel's rows.
+# ⚠ `win_h` is the CONTENT height and chrome sits ABOVE it, so this window ends exactly on the screen's last
+# row. One row more and `#88`/`#87` REJECT the rect rather than clipping it, so the GPU would refuse the
+# whole frame rather than draw a slightly-too-tall window.
+fn win_maximize(p, sw, bound_h): i64 {
     if (win_state(p) == WinState.WS_MAXIMIZED) { return 0; }
     win_restore_rect_save(p);
     store64(p + W_X, 0);
-    store64(p + W_Y, 0);
+    store64(p + W_Y, work_y());
     store64(p + W_W, sw);
-    store64(p + W_H, content_h);
+    store64(p + W_H, bound_h - work_y());
     win_set_state(p, WinState.WS_MAXIMIZED);
     return 1;
 }

@@ -80,6 +80,7 @@ are left-button only; the other buttons are forwarded and do nothing else.
 
 - **PTR_BTN and PTR_SCROLL carry no position,** so a client reads the position from the PTR_MOVE before them. The
   compositor sends one first whenever the window or the point changed since the last it told that client.
+- **The panel's rows belong to no client** (after 0.18.3). A press, a motion or a wheel step there is sent to nobody.
 - **A release goes to the window that got the press,** with its point clamped into that window's content, even if the
   pointer has left it. A client whose press went elsewhere gets no release.
 
@@ -100,6 +101,8 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
   survives its own maximize. § 5 says what a refused ATTACH costs the client.
 - The compositor sends **no initial `SETU_CONFIGURE`** stating a cap. It sends `SETU_CONFIGURE(id, w, h, state)` when
   it resizes a window (maximize, a grip drag); a client that cannot allocate the new size keeps presenting its old one.
+  Maximized, that is the screen's width and its height less 56: the panel's 26 rows and the title bar's 30 (after 0.18.3;
+  before, less 30).
 
 ## 5. What ends a client
 

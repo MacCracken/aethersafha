@@ -223,6 +223,15 @@ fn route_begin(win, grip, px, py): i64 {
     return 0;
 }
 
+# The window under (px, py), or 0. The one hit test a pointer event goes through.
+# ⛔ THE PANEL FIRST. It is painted over every window, so its rows are its own whatever lies under them.
+# `comp_window_at` knows only windows: it answered with the maximized window beneath, and `deco_hit` with that
+# window's hidden close button.
+fn route_window_at(comp, px, py): i64 {
+    if (py < PANEL_H) { return 0; }
+    return comp_window_at(comp, px, py);
+}
+
 # The window whose CLIENT SURFACE is under (px, py), or 0. The point relative to it is
 # (px - win_x, py - win_body_y).
 # ⛔⛔ CHROME IS NOT THE CLIENT'S SURFACE. `comp_window_at` hit-tests from `win_y` so the TITLEBAR is inside
@@ -232,7 +241,7 @@ fn route_begin(win, grip, px, py): i64 {
 # i64 so nothing corrupts them — the number arrives intact and wrong. ⇒ A point outside the content rect is
 # not a client's event.
 fn route_client_at(comp, px, py): i64 {
-    var win = comp_window_at(comp, px, py);
+    var win = route_window_at(comp, px, py);
     if (win == 0) { return 0; }
     var rx = px - win_x(win);
     var ry = py - win_body_y(win);
@@ -424,7 +433,7 @@ fn route_left_press(comp, sw, sh): i64 {
     ae_ptr_chrome = 0;
     var px = input_ptr_x();
     var py = input_ptr_y();
-    var win = comp_window_at(comp, px, py);
+    var win = route_window_at(comp, px, py);
     if (win == 0) {
         route_out_push(RouteAct.RA_NONE, 0, 0, 0, INPUT_BTN_LEFT, 1);
         return 0;

@@ -118,13 +118,15 @@ fn main() {
     win_move(xw, 37, 41);
     win_resize(xw, 120, 90);
     input_apply(c, InputAction.IA_MAXIMIZE_FOCUSED, 800, 600);
-    assert_eq(win_x(xw), 0, "maximize moves the window to the origin");
-    assert_eq(win_y(xw), 0, "  ...top edge too");
+    assert_eq(win_x(xw), 0, "maximize moves the window to the left edge");
+    # ⛔ BELOW THE PANEL, not at y = 0. The panel is painted after every window, so a maximized window at the
+    # screen's top had its title and buttons hidden under it, and the buttons still answered clicks.
+    assert_eq(win_y(xw), work_y(), "  ...and to the first row below the panel");
     assert_eq(win_w(xw), 800, "  ...and fills the work area's width");
-    assert_eq(win_h(xw), 600, "  ...and its CONTENT height (chrome sits above it)");
-    # ⚠ The total on-screen extent must not exceed the screen, or `#88`/`#87` REJECT the rect and the
-    # GPU refuses the whole frame rather than drawing a too-tall window.
-    assert_eq(win_total_h(xw), 600 + TITLEBAR_H, "  ...total extent = content + chrome");
+    assert_eq(win_h(xw), 600 - work_y(), "  ...and its CONTENT height (chrome sits above it)");
+    # ⚠ The last row must not pass the screen's, or `#88`/`#87` REJECT the rect and the GPU refuses the whole
+    # frame rather than drawing a too-tall window.
+    assert_eq(win_bottom_y(xw), 600 + TITLEBAR_H, "  ...ending exactly on the screen's last row");
     input_apply(c, InputAction.IA_MAXIMIZE_FOCUSED, 800, 600);
     assert_eq(win_x(xw), 37, "un-maximize RESTORES the previous x");
     assert_eq(win_y(xw), 41, "  ...y");
@@ -211,9 +213,10 @@ fn main() {
     assert_eq(win_x(mw), 0, "left clamps at the origin, not past it");
     assert_eq(input_apply(m, InputAction.IA_MOVE_LEFT, 800, 600), 0, "already at the left edge: no move");
     assert_eq(win_x(mw), 0, "and it stays at 0");
-    win_move(mw, 0, 20);
+    win_move(mw, 0, work_y() + 20);
     input_apply(m, InputAction.IA_MOVE_UP, 800, 600);
-    assert_eq(win_y(mw), 0, "up clamps at the origin");
+    assert_eq(win_y(mw), work_y(), "up clamps at the first row below the panel");
+    assert_eq(input_apply(m, InputAction.IA_MOVE_UP, 800, 600), 0, "already there: no move");
     win_move(mw, 690, 480);
     input_apply(m, InputAction.IA_MOVE_RIGHT, 800, 600);
     assert_eq(win_x(mw), 700, "right clamps so the window ends exactly at the bound");
@@ -233,6 +236,13 @@ fn main() {
     assert_eq(win_x(bw), 0, "a window wider than the screen pins at x=0, never negative");
     input_apply(big, InputAction.IA_MOVE_DOWN, 800, 600);
     assert_eq(win_y(bw), 0, "a window taller than the screen pins at y=0, never negative");
+    # ⭐ TALLER THAN THE WORK AREA, BUT NOT THAN THE SCREEN. Holding it below the panel would push its last rows
+    # off the screen, which is the rect the GPU refuses. So its bottom stays on the screen and it slides under
+    # the panel by only as much as it must.
+    win_resize(bw, 700, 590);
+    input_apply(big, InputAction.IA_MOVE_UP, 800, 600);
+    assert_eq(win_y(bw), 10, "a window that fits the screen but not the work area ends on the screen's last row");
+    assert_eq(win_bottom_y(bw), 600 + TITLEBAR_H, "  ...exactly");
 
     # An empty compositor: the move must be a no-op, not a null dereference.
     var none = comp_new();

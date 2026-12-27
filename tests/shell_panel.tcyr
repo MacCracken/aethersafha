@@ -179,7 +179,7 @@ fn main() {
     var card_x = 640 - PANEL_PAD - NOTE_W;
     var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
     var title_seen = 0;
-    var ty = PANEL_H + NOTE_GAP + 17;
+    var ty = panel_note_y() + 17;
     var tyy = ty;
     while (tyy < ty + 10) {
         if (t_row_has(fb, tyy, card_x + 10, card_x + NOTE_W - 10, ink) == 1) { title_seen = 1; }
@@ -215,7 +215,7 @@ fn main() {
     assert_eq(shell_notification_count(sh), 9, "nine are held");
     assert_eq(render_notifications(fb, sh), NOTE_MAX, "at most NOTE_MAX cards are drawn");
     # ⛔ AND THE REST ARE COUNTED ON SCREEN. The "+5" row sits below the last card.
-    var over_y = PANEL_H + NOTE_GAP + NOTE_MAX * (NOTE_H + NOTE_GAP);
+    var over_y = panel_note_y() + NOTE_MAX * (NOTE_H + NOTE_GAP);
     var mute = ae_bhumi(rupa_theme_mute(rupa_theme_active()));
     var over_seen = 0;
     var oy = over_y;
@@ -301,8 +301,8 @@ fn main() {
     var link = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
     var lin_card = 0;
     var past = 0;
-    var ly = PANEL_H + NOTE_GAP;
-    while (ly < PANEL_H + NOTE_GAP + NOTE_H) {
+    var ly = panel_note_y();
+    while (ly < panel_note_y() + NOTE_H) {
         if (t_row_has(lfb, ly, lcx + 10, lcx + NOTE_W - 10, link) == 1) { lin_card = 1; }
         if (t_row_has(lfb, ly, lcx + NOTE_W - 10, lcx + NOTE_W, lmute) == 1) { past = 1; }
         if (t_row_has(lfb, ly, lcx + NOTE_W - 10, lcx + NOTE_W, link) == 1) { past = 1; }
@@ -313,8 +313,8 @@ fn main() {
     var rx_seen = 0;
     var rx = lcx + NOTE_W;
     while (rx < 1280) {
-        ly = PANEL_H + NOTE_GAP;
-        while (ly < PANEL_H + NOTE_GAP + NOTE_H) {
+        ly = panel_note_y();
+        while (ly < panel_note_y() + NOTE_H) {
             if (bhumi_fb_get(lfb, rx, ly) != 0) { rx_seen = 1; }
             ly = ly + 1;
         }

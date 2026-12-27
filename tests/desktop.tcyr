@@ -155,6 +155,37 @@ fn main() {
     render_desktop(zd, zfb);
     assert_eq(bhumi_fb_get(zfb, zx, zy), 0x0022BB22, "focusing B raises it back — it follows focus");
 
+    # ----- ⭐⭐ A MAXIMIZED WINDOW'S TITLEBAR IS ON THE SCREEN ----------------------------------------
+    # ⛔ PIXELS, THROUGH THE REAL FRAME, because the geometry alone cannot see this. The panel and the notification
+    # cards are both painted after the windows: the panel once covered the whole titlebar, and with the window
+    # moved below it the welcome card still covered the buttons.
+    test_group("desktop — a maximized window's titlebar and buttons are visible (composited pixels)");
+    var md = desktop_new();
+    var mc = desk_comp(md);
+    var mfb = bhumi_fb_new(800, 600);
+    desktop_initialize(md, 0);
+    var mw = comp_create_window(mc, 100, 100, 300, 200, "M");
+    input_apply(mc, InputAction.IA_MAXIMIZE_FOCUSED, 800, 600 - TITLEBAR_H);
+    render_desktop(md, mfb);
+    var mth = rupa_theme_active();
+    var mby = deco_btn_y(mw) + BTN_H / 2;
+    assert_eq(bhumi_fb_get(mfb, deco_close_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_alert(mth)), "the close button shows");
+    assert_eq(bhumi_fb_get(mfb, deco_max_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_held(mth)), "  ...maximize too");
+    assert_eq(bhumi_fb_get(mfb, deco_min_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_faint(mth)), "  ...and minimize");
+    var mcov = 0;
+    var my = win_y(mw);
+    while (my < win_body_y(mw) - 2) {                 # every titlebar row above the 2 px focus strip
+        var mx = 200;                                  # past the title, up to the first button
+        while (mx < deco_min_x(mw)) {
+            if (bhumi_fb_get(mfb, mx, my) != ae_bhumi(rupa_theme_widget(mth))) { mcov = mcov + 1; }
+            mx = mx + 1;
+        }
+        my = my + 1;
+    }
+    assert_eq(mcov, 0, "nothing is painted over the titlebar");
+    assert_eq(bhumi_fb_get(mfb, 400, PANEL_H - 1), ae_bhumi(rupa_theme_panel(mth)), "the panel's last row is still the panel's");
+    assert_eq(bhumi_fb_get(mfb, 400, 599), ae_bhumi(rupa_theme_widget(mth)), "and the window reaches the screen's last row");
+
     # ----- ⭐⭐ THE LAUNCHER PANEL REACHES THE FRAMEBUFFER -----------------------------------------
     # ⚠ `tests/launcher.tcyr` gates the registry, keys and geometry — all pure. NONE of that proves the
     # panel is DRAWN: `render_launcher` could be unhooked from `render_desktop` and every one of those

@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [Unreleased] — a maximized window's title bar is on the screen
+
+### Fixed — the panel covered a maximized window's title bar
+
+- **A click on the panel's rightmost gauge closed the window.** Maximize put a window at `y = 0` and the panel is painted after
+  the windows, so the title and the three buttons were hidden and still answered clicks. A maximized window now starts at the
+  first row below the panel and ends on the screen's last row, and dragging or moving a window up stops at that same row.
+  Un-maximize still restores the rectangle it had.
+- **The panel's rows are the panel's.** No press, motion or wheel step over it reaches a window underneath. A client that got a
+  press still gets its release there.
+- **Notification cards start one title bar lower,** so the welcome card no longer covers a maximized window's buttons.
+- A maximized client is told 26 rows fewer than before (`SETU_CONFIGURE`). A client that follows that message needs no change.
+- ADR 0003 records it: Rust maximized to the whole output, under its panel.
+
+### Tests
+
+- 39 suites, 5,597 assertions. `tests/route.tcyr` presses every pixel of the panel over a window whose close button lies there;
+  `tests/desktop.tcyr` reads the buttons back off a composited frame. Six mutants, at least one for each rule, are all caught.
+- **`scripts/qemu-linux-input.sh panel`**, a new scenario: Ctrl+F5, a click on the gauge, a click on the close button, judged from
+  QEMU's own screendumps. 0.18.3's binary fails four of its seven checks. The other six scenarios pass.
+- Not run on agnos, in QEMU or on iron. The GPU path draws the same rectangles from the same geometry.
+
 ## [0.18.3] - 2026-12-22 — a window whose client has gone says so, and Cyrius 6.7.24
 
 > A window outlives its client. Its title bar now ends in `(gone)` when that happens, and the client contract says how a

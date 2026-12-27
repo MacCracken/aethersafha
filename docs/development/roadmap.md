@@ -13,7 +13,7 @@
 - [x] Runs on agnos via bhumi, iron-proven: `--selftest` exits 95, keyboard and pointer work, every frame layer
       is on the GPU
 - [x] CHANGELOG complete from v0.1.0: every tag has an entry
-- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (925 of 1,320 fns); CI's floor is `--min 69`. See 0.22.x
+- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (925 of 1,320 fns); CI's floor is `--min 69`. See 0.23.x
 - [ ] Security audit pass. The first ran at 0.18.2 ([`2026-11-06-audit.md`](../audit/2026-11-06-audit.md)); it is
       closed when 0.18.x's iron checks pass and no finding above LOW stays open
 
@@ -22,12 +22,16 @@
 | Line | Theme | Owner | Gate |
 |---|---|---|---|
 | **0.18.x** | Hardening: prove 0.18.2 on iron, read the phase line, clear the cleanup list | here, burn | a burn |
-| **0.19.x** | Input: the Super key, and who may take focus | here, setu, puka, dhancha | 0.18.x |
-| **0.20.x** | Present and pacing: damage, band present, a Linux frame clock | setu, bhumi, here | D1's answer |
-| **0.21.x** | Protocol depth and client identity | setu, here, clients | 0.19.x |
-| **0.22.x** | Library code wired, and coverage to 80% | here | the arc above |
-| **0.23.x** | The foreign-app lane | mehman, here | 0.21.x |
+| **0.19.x** | The shell, a desktop you can see: window list, clock, launcher, readable controls, settings that last | here, rupa, dhancha, crab, zugot | 0.18.x |
+| **0.20.x** | Input: the Super key, and who may take focus | here, setu, puka, dhancha | 0.18.x |
+| **0.21.x** | Present and pacing: damage, band present, a Linux frame clock | setu, bhumi, here | D1's answer |
+| **0.22.x** | Protocol depth and client identity | setu, here, clients | 0.20.x |
+| **0.23.x** | Library code wired, and coverage to 80% | here | the arc above |
+| **0.24.x** | The foreign-app lane | mehman, here | 0.22.x |
 | **1.0.0** | Every v1.0 criterion ticked | | |
+
+Input and every line after it moved up one on 2026-12-26, when the shell took 0.19.x. Older text that says 0.19.x for
+input, or 0.23.x for the foreign-app lane, means the numbers before that.
 
 Reactive repairs interleave as patches on the current line. A pin bump happens only when the operator asks for it or
 the work needs it.
@@ -41,9 +45,10 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 
 | # | Item | State |
 |---|---|---|
-| D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22, and the clear is exonerated. | needs iron |
+| D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; the fill itself is D16. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
-| D8 | **`#86` slot ceiling.** The leak's cause is fixed (setu 0.8.6, crab 0.4.12), but the 16-per-boot ceiling has not been re-measured. Also on the same burn: does a Keychron media key move the cursor? Declare one keypress in advance. | open |
+| D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
+| D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
 | B1 | **0.18.2's GPU branches have never run.** Quit puka from its own shell and read the `frame path` log line: the GPU path must survive a client's exit, and puka's title bar must say `(gone)`. Resize a client on SMP, because setu frees the old slot right after ATTACH. | needs iron |
 
 ### Here
@@ -53,7 +58,9 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | D3 | **A client cannot close its own window.** When it exits, the window stays, marked `(gone)`, until the operator closes it or a new client needs the room; and a client's own `SETU_CLOSE` is rejected (`setu_hs_action`, state 3). | open |
 | D7 | **A wedged compositor writes no log.** The `/klug.txt` spill covers a crash and a quit, but not a hang. | open |
 | D13 | **A window changed during a gesture snaps back.** A drag or resize rebuilds the rect from the press-time anchor (`src/route.cyr`), so a keyboard chord that maximizes or moves the window while the button is held is undone by the next motion, and a maximized window keeps WS_MAXIMIZED with the anchored rect. End the gesture when the window changes under it. | open |
-| B3 | **agnos client rows are append-only and spawned children are never reaped** (CL-9, STATE-5). The ninth launch of a session is refused, and each exited child pins 1 of 16 process slots. Needs the kernel's `waitpid` read first, and a burn, because a blocking wait would freeze the desktop. | after a burn |
+| B3 | **agnos client rows are append-only and spawned children are never reaped** (CL-9, STATE-5). The ninth launch of a session is refused, and each exited child pins 1 of 48 process slots (16 before agnos 1.58.0). Nothing blocks it: `waitpid`#4 is a non-blocking poll. Keep the pid `ae_client_spawn` throws away, reap by that pid and never by wait-any, close the compositor's own end of the channel, then reuse the row. | open |
+| D16 | **A GPU frame clears the screen one row at a time.** `#88` sends one packet per pixel row and waits for each, so the full-screen clear is 1,440 waits. `#85` does it in one, and `src/gpu.cyr:329` says it is the right call once the chrome is on the GPU, which it has been since 2026-08-08. Use it for a solid background; do not fill a window body that an opaque client then covers; log the rows sent per frame. One 640×384 terminal comes to about 3,290 rows today and 1,466 after. ⚠ **Found by reading, not measured, and it reopens part of what 2026-08-22 closed:** the `--bandbg` run hosted two clients against the first run's one, so it did not isolate the clear. It does not explain the frame time doubling while typing. Land it before the next flash with the old clear behind a flag, so one boot compares both. On the phase line, chrome fills are `present` minus `client blit` minus `#84 flip`. | open, then iron |
+| D17 | **A buffer smaller than its window sends the whole desktop to the CPU.** `ae_gpu_window_admissible` refuses the window and the plan is all-or-nothing. puka rounds down to whole 8×16 cells, so a maximized puka is asked for 1,384 rows, attaches 1,376, and does this every time (the real check, run 2026-12-26). Blit the buffer at its own size and let the body show around it; a buffer larger than its window keeps the CPU path. Any snapping needs this first. | open |
 
 ### Cleanup
 
@@ -68,8 +75,27 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 - **`--aarch64` does not build** (`SYS_UNLINK`, `src/setu_dispatch.cyr:55`), so the asm rows' fallback arms are compiled
   by nothing. Nothing ships for aarch64 yet.
 - CI could add `cyrius deps --locked`: a stale lock passes today, because `cyrius deps` rewrites it.
+- **`src/daimon_client.cyr` gives two reasons for doing nothing on agnos, and neither holds.** A connect can return at once
+  (`sys_sock_connect_dl`, agnos 1.57.18), and a SYN to a closed port draws a reset. The agent count can work there.
 
-## 0.19.x — input
+## 0.19.x — the shell
+
+Its own line, and its number, by operator decision (2026-12-26). Most of it needs neither the Super key nor a faster frame. The case for each
+row, the evidence and the pictures are in [`planning/desktop-design-ideas.md`](planning/desktop-design-ideas.md).
+
+**It opens with one ADR.** `CLAUDE.md` allows a divergence from Rust only with one, and this is new design: the panel, the
+launcher, the welcome card, Ctrl+Tab and where windows open all stop matching the port.
+
+| # | Item | Owner | Gate |
+|---|---|---|---|
+| SH1 | **A window list, and a previous-window key.** One labelled entry per window on the panel, in opening order. An entry never moves, never merges, and stays when its window is minimized; a click goes to the window. Ctrl+Tab goes back to the *last* window; today it takes the one raised longest ago. The list needs an order of its own, because `comp_windows` is the stacking order. Draw the panel into one buffer that is redrawn only when a word on it changes: 16 titles and 16 entries pass the 48 text runs a GPU frame allows, and a full-width strip at `x = 0` is a single `#87` packet. That buffer takes one of the 16 `#86` slots. *Done when* the entries equal the open windows after 1,000 random steps, and changing focus never changes their order. | here | none |
+| SH2 | **A clock, named status, and a way to leave.** The time is already read on every tick and never drawn. Name the gauges, and draw nothing that is not measured: the network dot is never fed, and agnos has no idle count for cpu. A Leave panel lists what is still running, then offers quit, restart and power off (`sys_reboot` is vendored and has no caller). agnos has no time zone, so the offset is a setting (SH5). | here | SH5 for the offset |
+| SH3 | **A launcher you can search and click.** Programs, open windows and desktop acts, from one table of acts that also feeds the keys and the tests. One written matching rule: exact, alias, prefix, start of a word, anywhere. Enter always runs the highlighted row. Three things come first: a key-to-character table in a shared library (puka, thoth and jalwa each carry their own, and ADR 0002 lists the keymap as owed); draw order for overlays, because the GPU path draws all their rects and then all their text; and moving the harnesses that pick a launcher row onto `--spawn NAME`, since 19 scripts mention Ctrl+F2. A small file per program replaces the rows in `main()`; zugot already writes a `.desktop` for jalwa at that point. jalwa and cyrius-doom ignore `SETU_CONFIGURE`, so listing them waits for D17. The 14-entry registry in `src/shell.cyr:351` has no reader; retiring it is a row in ADR 0004. | here, zugot, and the library that gets the table | D17 |
+| SH4 | **Controls you can read.** Shapes on the title-bar buttons, which carry only colour today: close against maximize is 1.04:1 in SHANTA light. A selected launcher row that shows; its fill is 1.04–1.08:1. Text on accent in crab's pane header and dhancha's grid, 1.28:1 in MUDRA dark. Two values in SHANTA light: `mute` is 3.87:1 on the panel, and `held` against `mute` is 1.05:1, so "waiting" reads as ordinary text. A rupa test that fails under 4.5:1. **The accent means where the keys go, and nothing else** (operator, 2026-12-26): the active window, its panel entry, the caret, the focused control. Opening the launcher moves it there. So the gauges, the HIGH notice stripe and crab's marked entries stop using it, and SHANTA light needs a darker one: `A57C24` is 3.81:1 on the title bar, where today's is 2.73:1. *Done when* a test finds the accent only on the thing that has the keys. | rupa, here, dhancha, crab | none |
+| SH5 | **The desktop remembers.** Theme, wallpaper, clock offset and where each program's window was, in one small text file a person can edit and a second file for places. Write a new file, then rename it over the old one. A bad file keeps the last good settings and names the line. Fixed buffers, because the heap never frees. Position only: a remembered *size* waits for size facts on the wire (D9). | here | none |
+| SH6 | **An empty desktop that helps.** With no window open, a few clickable lines: open the launcher, open a terminal, list the keys, leave. They go when a window opens and come back when the desktop is empty, so there is no first-run state to keep. The welcome card goes. | here | SH2, SH3 |
+
+## 0.20.x — input
 
 ### The Super key replaces Ctrl as the chrome modifier (planned; operator, 2026-10-09)
 
@@ -95,7 +121,7 @@ yet been seen on iron.
   `create_window` focus and is not an ADR 0003 divergence, so changing it is a decision: focus only a window the operator
   launched, and map the rest unfocused. It needs an ADR.
 
-## 0.20.x — present and pacing
+## 0.21.x — present and pacing
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
@@ -105,25 +131,24 @@ yet been seen on iron.
 | P3 | **Skip an unchanged window.** Measured 561 → 24 µs on an idle frame, but focus, title and z-order changes are not in the damage model, so it would draw stale. Do it after P2, or it only spins faster. | here | P2 and D2 |
 | P4 | **Mixed GPU and CPU frames (LC-4).** The plan is all-or-nothing, so one client on a slot the GPU cannot read keeps every window on the CPU while it is on screen. That beats the permanent demotion it replaced, but the cost falls on the other clients. | here | after D1 |
 
-## 0.21.x — protocol depth and client identity
+## 0.22.x — protocol depth and client identity
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
 | D9 | **Protocol depth owed by ADR 0002:** title and app_id, fullscreen and other client state requests, size hints, dialogs, popups, clipboard and drag-and-drop, IME, output info and scale, pointer leave and horizontal scroll, and a version handshake. | setu, then here | SK2 |
-| D4 | **Per-PTY window size.** There is no TIOCSWINSZ on the `#97` band, so `ls` lays out columns for the console grid instead of puka's window. | agnos, puka | open |
 | D6 | **crab has no maximize view.** | crab | open |
 | I2 | **A buffer id is not bound to the client naming it (CL-10).** One client can show another's pixels in its own window, on screen only. On Linux compare the file's owner with `SO_PEERCRED`; agnos needs a kernel grant. | here, agnos | open |
 | I3 | **The default rendezvous is `/tmp/setu-display.sock` (CL-11),** with no mode or peer check, so another uid can squat it. Move the default under `$XDG_RUNTIME_DIR`, mode 0600, and refuse a foreign node loudly. | setu, then here and every client | open |
 
-## 0.22.x — library code wired, and coverage
+## 0.23.x — library code wired, and coverage
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
-| D10 | **Wiring library code (new work, not parity):** a system screenshot through `screen_capture` (it doubles as the `--ppm` pixel oracle), agent capture requests (new setu kinds), a recording consumer, and gestures once touch exists. On iron a screenshot needs the CPU path for that frame or a kernel read-back. Each wiring owes its caps: suggestions, active apps, agent permissions, gesture lists, requires-action notifications and stopped recording sessions all grow without one today. | here | none |
+| D10 | **Wiring library code (new work, not parity):** a system screenshot through `screen_capture` (it doubles as the `--ppm` pixel oracle), a recording consumer, and gestures once touch exists. On iron a screenshot needs the CPU path for that frame or a kernel read-back. Each wiring owes its caps: suggestions, active apps, agent permissions, gesture lists, requires-action notifications and stopped recording sessions all grow without one today. ⛔ Agent capture is not part of this: setu carries nothing agent-shaped (`setu/src/proto.cyr`), so it goes through daimon's screen API, which daimon has on file. | here | none |
 | D14 | **Per-window opacity (PX-2).** `win_set_opacity` has no caller, so the coverage slot uploads its 3.69 MB once per run. Wiring it makes that per frame: track a high-water mark and upload only that, first. | here | none |
 | T1 | **Coverage to 80%.** Raise `--min` as it climbs, and never lower it to make a red run green. | here | none |
 
-## 0.23.x — the foreign-app lane
+## 0.24.x — the foreign-app lane
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
@@ -132,12 +157,12 @@ yet been seen on iron.
 ## On hold, and owned elsewhere
 
 **Owned by agnos, tracked here because the desktop feels them:**
-- The `VFS_CHAN` close leak, still open on agnos 1.57.10's roadmap.
+- `#87` and `#88` wait once per pixel row (D16 is this repo's half). On agnos's roadmap, under GPU.
 - Keystrokes lost at holds of about 100 ms (1.56.41). The recorded cause is contradicted by the code, and agnos's open
   list no longer carries it, so nobody owns it.
 - `#72` and `#73` have no owner gate, so a client can read or write the compositor's glyph and wallpaper slots directly.
 - `scripts/burn/stage-tools.sh`'s exit list should gain 77, the selftest's "far check never completed" (0.18.2).
-- The aarch64 build is broken.
+- agnos's aarch64 build compiles and links since 1.57.13 and has never booted.
 
 **On hold by operator ruling (2026-08-17): M6-B, Linux as a display target.** Two items are left for when it resumes:
 - B2, a pixel oracle CI can diff; D10's screenshot provides it.

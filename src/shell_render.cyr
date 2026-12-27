@@ -9,8 +9,8 @@
 # SH_NetStatus, shell_notification_count).
 
 # --- shell panel (top status bar) --------------------------------------------
+# The panel's height, PANEL_H, is a window-geometry fact: windows keep out of its rows (window.cyr).
 enum PanelK {
-    PANEL_H   = 26;
     PANEL_PAD = 6;
     IND_W     = 40;   # status-indicator bar width
     IND_H     = 12;
@@ -139,7 +139,12 @@ fn panel_note_caption(dst, s): i64 {
 # ⚠ This is the same shape as `WS_MAXIMIZED`, `DECO_RESIZE_*` and dhancha's client layer: state that
 # exists, is maintained correctly, and has no consumer. The fix is never a new model.
 #
-# Draws up to NOTE_MAX cards below the panel, newest first. -> the number drawn.
+# The top of the first card: one titlebar below the work area's top.
+# ⛔ THE GAP IS A MAXIMIZED WINDOW'S TITLEBAR. Cards are painted over windows and sit at the right, where that
+# window's close, maximize and minimize buttons are; a card at the work area's top hid all three.
+fn panel_note_y(): i64 { return work_y() + TITLEBAR_H + NOTE_GAP; }
+
+# Draws up to NOTE_MAX cards below that, newest first. -> the number drawn.
 fn render_notifications(fb, shell): i64 {
     var line[AE_TEXT_CAP_B];             # function-local => AE_TEXT_CAP_B BYTES; one card line
     var more[16];
@@ -151,7 +156,7 @@ fn render_notifications(fb, shell): i64 {
     var shown = n;
     if (shown > NOTE_MAX) { shown = NOTE_MAX; }
     var x = fw - PANEL_PAD - NOTE_W;
-    var y = PANEL_H + NOTE_GAP;
+    var y = panel_note_y();
     var i = 0;
     while (i < shown) {
         # ⚠ NEWEST FIRST. The vec appends, so index (n-1) is the most recent; drawing in vec order
