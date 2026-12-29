@@ -1,0 +1,164 @@
+# aethersafha — a client that follows the desktop's theme, through the real dispatch.
+#
+# setu carries the name, and what the program makes of it is the program's. What is judged here is when the compositor says it:
+# before the client draws, at every change, once each, and to nobody who did not ask. ⭐ THE CLIENTS ARE setu'S OWN over real
+# sockets, and the messages they get, in their order, are the oracle.
+#
+# Stdlib + [deps.*] auto-included via cyrius.cyml.
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/setu_server.cyr"
+include "src/setu_dispatch.cyr"
+include "src/setu_clients.cyr"
+
+var th_now = 1000;
+var th_comp = 0;
+var th_c: i64[4];              # the clients, and how many themes each was told
+var th_told: i64[4];
+var th_other = 0;              # messages of another kind than a theme
+
+fn th_frame() {
+    th_now = th_now + 16;
+    setu_clip_frame(th_comp, th_now);
+    setu_theme_frame(th_comp);
+    var i = 0;
+    while (i < chan_n) { ae_client_serve(th_comp, i, 10, 10, th_now); i = i + 1; }
+    var m[80];
+    i = 0;
+    while (i < 4) {
+        if (th_c[i] != 0 && setu_client_sid(th_c[i]) != 0) {
+            while (setu_client_poll_input(th_c[i], &m) == 1) {
+                if (setu_msg_kind(&m) == SETU_THEME) {
+                    th_told[i] = th_told[i] + 1;
+                    if (setu_msg_arg(&m, 0) != setu_client_sid(th_c[i])) { th_told[i] = 1000; }
+                } else { th_other = th_other + 1; }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn th_frames(n) { while (n > 0) { th_frame(); n = n - 1; } return 0; }
+
+# Client `i` asks for a surface. -> 1 when the theme came ahead of the answer, 0 when the answer came alone.
+fn th_open(i, follows) {
+    var fds[8];
+    if (sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds) != 0) { return 0 - 1; }
+    fd_set_nonblocking(load32(&fds));
+    ae_client_accept(load32(&fds), th_now, 60000);
+    var c = alloc(SETU_C_SZ);
+    memset(c, 0, SETU_C_SZ);
+    var fd = load32(&fds + 4);
+    store64(c + SETU_C_FD, fd);
+    if (follows == 1) { setu_client_request_theme(c); }
+    th_c[i] = c;
+    th_told[i] = 0;
+    setu_send(fd, setu_create_surface(64, 32, load64(c + SETU_C_FLAGS)));
+    th_frame();
+    var m = setu_msg_new();
+    var first = 0;
+    setu_read_msg_ms(fd, m, 1000);
+    if (setu_msg_kind(m) == SETU_THEME) {
+        first = 1;
+        setu_theme_name(m, setu_client_theme(c));
+        setu_read_msg_ms(fd, m, 1000);
+    }
+    if (setu_msg_kind(m) != SETU_SURFACE_CREATED) { return 0 - 2; }
+    store64(c + SETU_C_SID, setu_msg_arg(m, 0));
+    return first;
+}
+fn th_draw(i) {
+    var c = th_c[i];
+    var id = setu_client_sid(c);
+    var buf = setu_buf_create(64 * 32 * 4);
+    store64(c + SETU_C_BUFID, buf);
+    setu_buf_write(buf, alloc(64 * 32 * 4), 64 * 32 * 4);
+    setu_send(setu_client_fd(c), setu_attach_buf(id, 64, 32, 256, 1, buf));
+    setu_send(setu_client_fd(c), setu_commit(id));
+    return th_frames(2);
+}
+fn th_has(i, name) { return streq(setu_client_theme(th_c[i]), name); }
+
+fn main() {
+    alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    th_comp = comp_new();
+    ae_theme_select(3);
+
+    test_group("setu theme — a program that follows it knows it before it draws");
+    assert_eq(th_open(0, 1), 1, "the theme comes ahead of the answer to CREATE_SURFACE");
+    assert_eq(th_has(0, "shanta-light"), 1, "  the one the desktop shows");
+    assert_eq(th_open(1, 0), 0, "a program that does not ask gets the answer alone");
+    th_draw(0);
+    th_draw(1);
+    th_frames(5);
+    assert_eq(th_told[0], 0, "drawn, it is not told the same again");
+    assert_eq(vec_len(comp_windows(th_comp)), 2, "  (and both windows are there)");
+
+    test_group("setu theme — a change goes to everybody who asked, once");
+    ae_theme_cycle();
+    th_frames(4);
+    assert_eq(th_told[0], 1, "one message");
+    assert_eq(th_has(0, "mudra-dark"), 1, "  with the new theme");
+    assert_eq(th_told[1], 0, "and none to the one that did not ask");
+    # Between two frames nobody sees a theme, and only the last is told.
+    ae_theme_cycle();
+    ae_theme_cycle();
+    th_frames(3);
+    assert_eq(th_told[0], 2, "two changes in one frame are one message");
+    assert_eq(th_has(0, "mudra-light"), 1, "  about the last");
+
+    test_group("setu theme — a change while a program is about to draw is not lost");
+    assert_eq(th_open(2, 1), 1, "it is told at first");
+    assert_eq(th_has(2, "mudra-light"), 1, "  what is shown then");
+    ae_theme_select(1);
+    th_frames(2);
+    th_draw(2);
+    th_frames(2);
+    assert_eq(th_has(2, "shanta-dark"), 1, "and with its window on the screen the new one");
+
+    test_group("setu theme — a client that reads nothing holds up nobody, and one that is gone is nobody");
+    # Fill the pipe to client 0, without letting it read.
+    var held = th_c[0];
+    th_c[0] = 0;
+    var id = setu_client_sid(held);
+    var win = comp_find_by_id(th_comp, id);
+    var wv = vec_get(comp_windows(th_comp), win);
+    var m[80];
+    var sent = 0;
+    while (setu_send_now(win_cfd(wv), setu_theme_into(&m, id, "filler")) == 1) { sent = sent + 1; if (sent > 100000) { break; } }
+    assert_gt(sent, 10, "its socket is full");
+    var before = win_theme(wv);
+    ae_theme_select(2);
+    var t0 = clock_now_ms();
+    th_frames(5);
+    assert_lt(clock_now_ms() - t0, 1000, "five frames take no time");
+    assert_eq(win_theme(wv), before, "it is owed the change");
+    assert_eq(th_has(2, "mudra-light"), 1, "  which the others have");
+    while (setu_client_poll_input(held, &m) == 1) { }
+    th_c[0] = held;
+    th_frames(2);
+    assert_eq(th_has(0, "mudra-light"), 1, "and it gets it once it reads again");
+    setu_client_close(th_c[2]);
+    th_c[2] = 0;
+    ae_theme_select(0);
+    th_frames(5);
+    assert_eq(th_has(0, "mudra-dark"), 1, "the end of one is not the others'");
+    assert_eq(win_gone(vec_get(comp_windows(th_comp), 2)) > 0, 1, "  (its window says that it is gone)");
+
+    test_group("setu theme — a window from the pool asks for itself");
+    var w = win_new(900, 0, 0, 10, 10, "x");
+    win_set_theme(w, WinTheme.WIN_THEME_UNTOLD);
+    win_recycle(w);
+    var again = win_new(901, 0, 0, 10, 10, "y");
+    assert_eq(again, w, "the same record");
+    assert_eq(win_theme(again), 0, "  follows nothing until its client asks");
+    #endif
+    return assert_summary();
+}
+var exit_code = main();
+sys_exit_group(exit_code);

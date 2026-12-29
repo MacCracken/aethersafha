@@ -1244,6 +1244,7 @@ fn main(): i64 {
         # served, because what they say of it is judged by that. Without a clock it goes on, and only a message
         # that got lost is not asked for again.
         setu_clip_frame(comp, hc_now);
+        setu_theme_frame(comp);
         # ⭐ Linux: TAKE A WAITING CONNECTION AND REGISTER IT, NOTHING MORE. Its handshake is the serve
         # loop's job, as every client's is, over as many frames as it needs.
         # ⛔⛔ THIS BLOCK USED TO SERVE THE CLIENT TO COMPLETION (`setu_srv_serve_accepted_at`), whose reads

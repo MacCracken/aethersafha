@@ -107,6 +107,7 @@ fn setu_srv_commit_from_create(m, cfd, comp, out4): i64 {
     if ((setu_msg_arg(m, 2) & SETU_SURF_PREMULTIPLIED) != 0) { pmul = 1; }
     win_set_premul(win, pmul);
     setu_clip_flag(win, setu_msg_arg(m, 2));
+    setu_theme_flag(win, setu_msg_arg(m, 2), cfd);
     if (setu_srv_write_frame(cfd, setu_surface_created(win_id(win))) < 0) { return 0 - 7; }
 
     var am = setu_msg_new();
@@ -587,6 +588,44 @@ fn setu_clip_gone(fd): i64 {
     return takhti_desk_gone(setu_clip, fd);
 }
 
+# ============================================================================================
+# THE THEME (setu 0.11.0) — a program that follows the desktop is told which theme that shows
+# ============================================================================================
+# CREATE_SURFACE's flags: does this window follow the theme? Then it is told at once, ahead of the answer, so that its first
+# frame is drawn in it.
+fn setu_theme_flag(win, flags, cfd): i64 {
+    win_set_theme(win, 0);
+    if ((flags & SETU_SURF_THEME) == 0) { return 0; }
+    win_set_theme(win, WinTheme.WIN_THEME_UNTOLD);
+    return setu_theme_tell(win, cfd);
+}
+
+# ⛔ WITHOUT WAITING, and what could not be sent is owed: a client that hangs holds up nobody, and one that is only slow gets it
+# with a later frame.
+fn setu_theme_tell(win, cfd): i64 {
+    var m[80];
+    var t = rupa_theme_active();
+    if (setu_send_now(cfd, setu_theme_into(&m, win_id(win), rupa_theme_name(t))) != 1) { return 0; }
+    win_set_theme(win, t);
+    return 1;
+}
+
+# @public — once a frame: tells every window that follows the theme and has not heard of this one. -> how many it told.
+# ⭐ BY WHAT EACH WAS TOLD, and not at the key that changes it: however the theme comes to change, nobody is left out.
+fn setu_theme_frame(comp): i64 {
+    var v = comp_windows(comp);
+    var n = 0;
+    var i = 0;
+    while (i < vec_len(v)) {
+        var win = vec_get(v, i);
+        if (win_theme(win) != 0 && win_theme(win) != rupa_theme_active() && win_cfd(win) != 0) {
+            n = n + setu_theme_tell(win, win_cfd(win));
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
 # Take ONE record off `cfd` and advance `st`. Reads no buffer and maps nothing: an ATTACH becomes the
 # pending attach, a COMMIT commits it (HS_ST_DUE), and `setu__hs_apply` does the rest.
 # -> 0, or a negative handshake code. `setu_hs_consumed` says whether a record was taken.
@@ -647,6 +686,7 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
         if ((setu_msg_arg(m, 2) & SETU_SURF_PREMULTIPLIED) != 0) { pmul = 1; }
         win_set_premul(win, pmul);
         setu_clip_flag(win, setu_msg_arg(m, 2));
+        setu_theme_flag(win, setu_msg_arg(m, 2), cfd);
         # ⚠ RECORDED BEFORE THE REPLY (0.17.6). A reply that cannot be written (-7: the client hung up after
         # sending CREATE_SURFACE) still leaves this window minted, and a caller that disconnects the client
         # must be able to find it to release it. The state stays 0 until the reply is out.

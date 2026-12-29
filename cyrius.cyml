@@ -86,7 +86,7 @@ modules = ["dist/chitra.cyr"]
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
 # path = "../setu"
-tag = "0.10.0"
+tag = "0.11.0"
 modules = ["dist/setu.cyr"]
 
 # The clipboard: the desktop's end keeps what is copied, and says which keys are its (src/setu_dispatch.cyr, route.cyr).

@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.0**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.10.0. Written because a client could not find
+> **As of 0.19.1**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -82,6 +82,11 @@ are left-button only; the other buttons are forwarded and do nothing else.
 A client that was created with `SETU_SURF_CLIPBOARD` (CREATE_SURFACE flag `4`, setu 0.10.0; `setu_client_request_clipboard`
 sets it and `SETU_SURF_FULL_KEYS`) has a clipboard. **Use [takhti](https://github.com/MacCracken/takhti)** for it, which has
 the client's end and the one used here (`setu_clip_*`, `src/setu_dispatch.cyr`).
+
+A client that was created with `SETU_SURF_THEME` (CREATE_SURFACE flag `8`, setu 0.11.0; `setu_client_request_theme`) is told which
+theme the desktop shows, by its name in rupa: once ahead of the `SURFACE_CREATED` that answers it, and again at every change. One that makes
+its surface with `setu_client_open`, before it draws, has its first frame in that theme. The name may be one it does not know, and
+then its own colours are the better choice than none.
 
 - **Its four keys.** Ctrl with C, X, V and A is delivered to it, press and release, with `SETU_KEY_CTRL` (`2`) beside
   `SETU_KEY_DOWN` (`1`) in `mods`: `3` is pressed, `2` let go. Test the bit and not for `1`. Every other chord is the

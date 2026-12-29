@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.1] - 2026-12-29 — programs are told the theme
+
+### Added
+
+- **A program that asks for it follows the desktop's theme** (setu 0.11.0, `SETU_SURF_THEME`): it is told the name ahead of the answer to
+  `CREATE_SURFACE`, so its first frame is in it, and once more at every change. abacus is the first. Whoever does not ask is told nothing.
+- Each window remembers what it was told, and once a frame whoever has not heard of the theme that is shown is told: a client that reads
+  nothing holds up nobody, and gets it when it reads again. `tests/setu_theme.tcyr` (22).
+- Seen on agnos 1.59.0 in QEMU on 2026-12-29: abacus through all four themes with Ctrl+F3.
+
+### Changed
+
+- setu 0.10.0 → 0.11.0.
+
+### Documentation
+
+- The roadmap has a settings app, SH7 (operator, 2026-12-29).
+
 ## [0.19.0] - 2026-12-29 — controls you can read
 
 > The first of the new look (roadmap 0.19.x, SH4): the buttons on a title bar are shapes, the launcher shows which row Enter starts, and
