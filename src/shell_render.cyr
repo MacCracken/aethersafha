@@ -106,12 +106,13 @@ fn panel_net_dot_color(net, track): i64 {
 }
 
 # Colour for a notification's priority stripe. CRITICAL takes the theme's alert token; the rest are
-# progressively quieter, so a stack of notices reads by urgency without being read.
+# progressively quieter, so a stack of notices reads by urgency without being read. ⛔ Not the accent: a notice takes no
+# keys. ⚠ NORMAL and LOW were the other way round, the hairline above the brighter `mute`.
 fn panel_prio_color(prio, th): i64 {
     if (prio == SH_NotifPriority.SH_PRIO_CRITICAL) { return ae_bhumi(rupa_theme_alert(th)); }
-    if (prio == SH_NotifPriority.SH_PRIO_HIGH)     { return ae_bhumi(rupa_theme_accent(th)); }
-    if (prio == SH_NotifPriority.SH_PRIO_NORMAL)   { return ae_bhumi(rupa_theme_line(th)); }
-    return ae_bhumi(rupa_theme_mute(th));
+    if (prio == SH_NotifPriority.SH_PRIO_HIGH)     { return ae_bhumi(rupa_theme_ink(th)); }
+    if (prio == SH_NotifPriority.SH_PRIO_NORMAL)   { return ae_bhumi(rupa_theme_mute(th)); }
+    return ae_bhumi(rupa_theme_line(th));
 }
 
 # The px a card's text line may use: from its x+10 inset to 10 px short of the right edge, which is
@@ -260,18 +261,18 @@ fn render_shell_panel(fb, shell): i64 {
     var gi = 0;
     var x = panel_slot_x(fw, gi);
     # cpu
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_cpu(st)), ae_bhumi(rupa_theme_accent(th)), track, ink);
+    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_cpu(st)), mute, track, ink);
     gi = gi + 1; x = panel_slot_x(fw, gi);
     # mem
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_mem(st)), ae_bhumi(rupa_theme_accent(th)), track, ink);
+    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_mem(st)), mute, track, ink);
     gi = gi + 1; x = panel_slot_x(fw, gi);
     # ⭐ DISK — modelled since the port, never drawn until 0.16.4. `shell_status_disk` had ZERO
     # readers outside shell.cyr, which is why a full disk was invisible to the operator.
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_disk(st)), ae_bhumi(rupa_theme_accent(th)), track, ink);
+    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_disk(st)), mute, track, ink);
     gi = gi + 1; x = panel_slot_x(fw, gi);
     # battery (only when present)
     if (shell_status_battery_is_none(st) == 0) {
-        panel_gauge(fb, x, y, shell_status_battery(st), ae_bhumi(rupa_theme_accent(th)), track, ink);
+        panel_gauge(fb, x, y, shell_status_battery(st), mute, track, ink);
         gi = gi + 1; x = panel_slot_x(fw, gi);
     }
     # net-status dot to the left of the bars

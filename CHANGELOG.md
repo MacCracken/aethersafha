@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.0] - 2026-12-29 — controls you can read
+
+> The first of the new look (roadmap 0.19.x, SH4): the buttons on a title bar are shapes, the launcher shows which row Enter starts, and
+> the accent colour is on whatever has the keyboard and on nothing else. jalwa and DOOM are in the launcher.
+
+### Changed — controls you can read (ADR 0005)
+
+- **Minimize, maximize and close are a line, a box and a cross**, in the ink of the title. They were three filled squares told apart by
+  colour alone, and close against maximize was 1.04:1 in SHANTA light. Where they are and how large a target they make is as before.
+- **The launcher's selected row is inverted**: a bar of ink with the name in the panel's colour. The fill it had was 1.04 to 1.08:1.
+- **The accent is where the keys go** (operator, 2026-12-26). While the launcher is open its top edge has it and the window under it does
+  not. The panel's gauges and the stripe of an important notice no longer use it.
+- **Notice stripes get quieter by priority**: alert, ink, mute, hairline. Normal had the hairline and low the brighter mute.
+- **Every text colour can be read** (rupa 0.2.2 → 0.2.3). In SHANTA light the secondary text, the alert, the waiting colour and the gold are
+  darker, and in MUDRA light the waiting colour is.
+- **A title ends where the buttons begin**, at any width. In a window narrower than 108 px, which only a client can ask for, it ran on under
+  them.
+- On a GPU frame a window's three buttons are one bitmap (`#92` op 0x03) where they were three fills of 18 rows. ⚠ Not timed: that takes
+  iron.
+
+### Added
+
+- **The launcher lists [jalwa](https://github.com/MacCracken/jalwa)**, the media player, when `/bin/jalwa` is on the disk, **and
+  [DOOM](https://github.com/MacCracken/cyrius-doom)** when `/bin/doom` and its game data `/DOOM1.WAD` both are. They come behind
+  abacus, and `--spawn jalwa` and `--spawn doom` start them at boot. DOOM without its data ends before it has a window, so it gets
+  no row. ⚠ It takes jalwa 1.6.1 and cyrius-doom 0.37.2: older ones keep their first size when the window is maximized.
+
+### Tests
+
+- **40 suites, 5,768 assertions.** New: the three shapes against a drawing of them, and each of their pixels on the button it stands for;
+  the accent counted over the whole screen in all four themes, with two windows, full gauges and a notice of each priority, and with
+  the launcher open and closed; the repaint when it moves.
+- **The GPU path ran on Linux**, with the kernel's GPU calls played in the same program: 80 random desktops match the CPU's picture pixel for
+  pixel. With the buttons' bitmap refused, its batch failed, its slot not writable or no slot at all, the next frame has titles
+  and buttons. That program is not in the tree. ⚠ No real GPU has drawn the new title bar.
+- All eight scenarios of `scripts/qemu-linux-input.sh` pass. `panel` knows a close button by the ends of its cross, where it looked for red.
+- Three AGNOS desktops in QEMU on 2026-12-29 (agnos 1.59.0 as released, the programs built from their release tags): with everything
+  on the disk six rows, and jalwa and DOOM each opened from its row; without the game data `doom` has no row and `--spawn doom` is refused by
+  name; with neither, the two rows of before. Not on iron.
+
 ## [0.18.7] - 2026-12-28 — abacus in the launcher
 
 ### Added

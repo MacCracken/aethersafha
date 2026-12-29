@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.18.7**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.10.0. Written because a client could not find
+> **As of 0.19.0**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.10.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -13,7 +13,7 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 
 | way | what it does | where |
 |---|---|---|
-| **The launcher** | **Ctrl+F2** opens it; Up / Down select, Enter launches, Esc closes. Rows, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`) and `abacus` (`/bin/abacus`), each **only when its file in `/bin` exists** | the `lnch_register` block in `main()` |
+| **The launcher** | **Ctrl+F2** opens it; Up / Down select, Enter launches, Esc closes. Rows, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`) and `doom` (`/bin/doom`), each **only when its file in `/bin` exists**. `doom` needs its game data, `/DOOM1.WAD`, as well | the `lnch_register` block in `main()` |
 | **`--spawn NAME`** (repeatable) | starts a registered app at boot, by its launcher name. No exit verdict — the desktop runs normally. An unknown name is logged and nothing starts | same block; `lnch_find` |
 | **`--clients`** | pre-spawns puka and crab and runs a bounded probe with an exit verdict. For harnesses; its shape is fixed | same block |
 
@@ -160,7 +160,7 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
 `<title> (gone)`. That is in its next frame, or in the one after if the client had only just made its first present or, on
 Linux, left input unread; records still waiting are read first (below). The title is cut to make room for the mark, and a
 window too narrow for both shows `(gone)`, or `gone` (`rend_gone_caption`, `src/render.cyr`; 0.18.3). Below 108 px, which
-only a client can ask for, the buttons cover some of the word. A client does not have to draw the mark itself.
+only a client can ask for, the word is cut where the buttons begin. A client does not have to draw the mark itself.
 
 **A client that wants its last frame to stay** has to let the compositor read it:
 

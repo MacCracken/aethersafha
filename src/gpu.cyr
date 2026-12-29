@@ -1259,6 +1259,43 @@ fn ae_gpu_emit_text_range(ae_text_lo, ae_text_hi): i64 {
 
 fn ae_gpu_emit_text(): i64 { return ae_gpu_emit_text_range(0, ae_text_count()); }
 
+# The buttons of the windows `lo` to `hi` - 1 of the queue, one bitmap each. -> how many were painted, or -2 when the
+# kernel failed the batch and this frame must not be presented, as `ae_gpu_emit_text_range` has it.
+fn ae_gpu_emit_buttons_range(lo, hi): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (hi <= lo) { return 0; }
+    # ⚠ Without a slot these are missing for this one frame: the pointer finds none either, and takes the next to the CPU.
+    if (ae_gpu_glyph_ensure_slot() == 0) { return 0; }
+    var vis: i64[4];
+    var emitted = 0;
+    var i = lo;
+    while (i < hi) {
+        var bx = ae_btn_get_x(i);
+        var by = ae_btn_get_y(i);
+        if (deco_shape_visible(bx, by, ae_gpu_bb_w, ae_gpu_bb_h, &vis) == 1) {
+            var nb = deco_shape_pack(ae_gpu_glyph_buf, bx, by, &vis);
+            var rc = sys_shm_write(ae_gpu_glyph_slot, ae_gpu_glyph_buf, nb);
+            if (rc == 0) {
+                rc = ae_gpu_glyph_rect(ae_gpu_glyph_slot, (load64(&vis + 24) << 16) | load64(&vis + 16),
+                  (load64(&vis + 8) << 16) | load64(&vis), ae_btn_get_col(i));
+                if (ae_gpu_err_is_batch(rc) == 1) { ae_text_gpu_disable(); return 0 - 2; }
+            }
+            if (rc != 0) {
+                ae_text_gpu_disable();
+                println("aethersafha: the window buttons were refused -- titles and buttons return to the CPU");
+                return emitted;
+            }
+            emitted = emitted + 1;
+        }
+        i = i + 1;
+    }
+    return emitted;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+}
+
 var ae_gpu_cursor_seen = 0;     # first-occurrence log latch
 # Visible-rect scratch for the cursor emit. MODULE scope => 4 x u64 = 32 bytes, reused every frame.
 var ae_cur_vr[4];
@@ -1612,6 +1649,10 @@ fn ae_gpu_present_frame(comp, fb): i64 {
         # its own surface, before the next window's chrome.
         if (i < ae_mark_count()) {
             if (ae_gpu_emit_text_range(ae_text_mark_at(i - 1), ae_text_mark_at(i)) == 0 - 2) {
+                ae_gpu_batch_recover();
+                return 0;
+            }
+            if (ae_gpu_emit_buttons_range(ae_btn_mark_at(i - 1), ae_btn_mark_at(i)) == 0 - 2) {
                 ae_gpu_batch_recover();
                 return 0;
             }

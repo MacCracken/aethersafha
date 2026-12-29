@@ -52,7 +52,7 @@ LEFT_DX = -60            # ...and its drag of the window's left edge, outwards
 HOME = -4000             # a relative move this far left and up parks the cursor on (0, 0): it clamps there
 TITLEBAR_H = 30          # src/window.cyr: the titlebar is the rows ABOVE a window's content rect
 PANEL_H = 26             # src/window.cyr: the shell panel's rows, which no window may use
-ALERT = b"\xff\x4d\x4d"  # rupa's MUDRA dark `alert`: the close button's colour
+INK = b"\xe7\xe9\xef"    # rupa's MUDRA dark `ink`: the colour of the close button's cross
 BUDGET_MS = 10000        # src/setu_clients.cyr AE_HS_BUDGET_MS: an accepted client's handshake budget
 # The compositor's disconnect lines at that budget, by how far the handshake got (ae_client_accepted_say).
 BUDGET_SILENT = "accepted client: sent nothing within the handshake budget -- disconnected, ms since accept:"
@@ -552,14 +552,15 @@ def main():
         img = [read_ppm(p) if p else None for p in shots]
         if len(img) == 4 and all(img):
             w = img[0][0]
-            close = (PANEL_H + TITLEBAR_H // 2) * w + w - 15
+            # The four ends of a maximized window's cross, 3 px inside its 18 x 18 button, which is 6 px off the edge.
+            ends = [(PANEL_H + 6 + dy) * w + w - 24 + dx for dx in (3, 14) for dy in (3, 14)]
 
             def close_shows(i):
-                return img[i][2][3 * close:3 * close + 3] == ALERT
+                return all(img[i][2][3 * e:3 * e + 3] == INK for e in ends)
 
             box = [bbox(i, BRIGHT) for i in img]
             check(box[0] is not None, "start: the focused client is on screen, told it has focus (bright)")
-            check(not close_shows(0), "  ...and nothing red is where a maximized window's close button goes")
+            check(not close_shows(0), "  ...and no cross is where a maximized window's close button goes")
             check(box[1] is not None and box[1][:2] == (0, PANEL_H + TITLEBAR_H),
                   "Ctrl+F5: its content starts below the panel and the titlebar, at (0, %d) (%s)"
                   % (PANEL_H + TITLEBAR_H, box[1]))

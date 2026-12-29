@@ -875,6 +875,13 @@ fn main(): i64 {
     if (file_exists("/bin/thoth") == 1) { lnch_register("/bin/thoth gui", 14, "thoth"); }
     # abacus, the calculator (0.18.7): listed when it is staged and behind the others, as thoth is and for the same reasons.
     if (file_exists("/bin/abacus") == 1) { lnch_register("/bin/abacus", 11, "abacus"); }
+    # jalwa, the media player, and DOOM (0.19.0), behind those. Both take the size the desktop gives them since jalwa 1.6.1 and
+    # cyrius-doom 0.37.2. ⚠ DOOM needs its game data as well: with no `/DOOM1.WAD`, the file it opens when it is given
+    # no other, it ends before it has a window, so the row would eat an Enter just as one for a missing program does.
+    if (file_exists("/bin/jalwa") == 1) { lnch_register("/bin/jalwa gui", 14, "jalwa"); }
+    if (file_exists("/bin/doom") == 1) {
+        if (file_exists("/DOOM1.WAD") == 1) { lnch_register("/bin/doom", 9, "doom"); }
+    }
     if (ae_probe == 1) {
         ae_client_spawn("/bin/puka", 9, "puka");
         ae_client_spawn("/bin/crab", 9, "crab");

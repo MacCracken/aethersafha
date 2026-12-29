@@ -1004,6 +1004,99 @@ fn deco_max_x(win)   { return deco_close_x(win) - BTN_GAP - BTN_W; }
 fn deco_min_x(win)   { return deco_max_x(win) - BTN_GAP - BTN_W; }
 fn deco_btn_y(win)   { return win_y(win) + (TITLEBAR_H - BTN_H) / 2; }
 
+# ⭐ THE BUTTONS ARE SHAPES, NOT COLOURS (ADR 0005): a line, a box with a thick top and a cross, all in the ink of the
+# title. They were three filled squares told apart by colour alone, and close against maximize was 1.04:1 in SHANTA light.
+# One bitmap holds all three, because `#92` op 0x03 paints a whole mask in one step where a fill is a step per row.
+enum DecoShape {
+    DS_W    = 62;    # 3 * BTN_W + 2 * BTN_GAP: minimize, maximize, close, each in its own 18 x 18 box
+    DS_H    = 18;    # BTN_H
+    DS_SIZE = 12;    # a shape's side
+    DS_IN   = 3;     # and how far inside its box it starts: (BTN_W - DS_SIZE) / 2
+}
+
+# Is pixel (`x`, `y`) of the three-button bitmap part of a shape?
+fn deco_shape_at(x, y): i64 {
+    if ((x < 0) || (y < 0) || (x >= DecoShape.DS_W) || (y >= DecoShape.DS_H)) { return 0; }
+    var b = x / (BTN_W + BTN_GAP);
+    var sx = x - b * (BTN_W + BTN_GAP) - DecoShape.DS_IN;
+    var sy = y - DecoShape.DS_IN;
+    if ((sx < 0) || (sy < 0) || (sx >= DecoShape.DS_SIZE) || (sy >= DecoShape.DS_SIZE)) { return 0; }
+    if (b == 0) { if ((sy == 9) || (sy == 10)) { return 1; } return 0; }
+    if (b == 1) {
+        if ((sy < 2) || (sy == DecoShape.DS_SIZE - 1)) { return 1; }
+        if ((sx == 0) || (sx == DecoShape.DS_SIZE - 1)) { return 1; }
+        return 0;
+    }
+    # The cross: each stroke two pixels wide, and the lower half the upper one mirrored.
+    if (sy > 5) { sy = DecoShape.DS_SIZE - 1 - sy; }
+    if (sx > 5) { sx = DecoShape.DS_SIZE - 1 - sx; }
+    if ((sx == sy) || (sx == sy + 1)) { return 1; }
+    return 0;
+}
+
+# The part of the bitmap at (`bx`, `by`) that is on a `fw` x `fh` surface, as x, y, w, h into `out4`. -> 0 when none is.
+# ⛔ CUT TO THE SURFACE, because op 0x03 refuses a rectangle that leaves it, and one refusal retires the glyph path.
+fn deco_shape_visible(bx, by, fw, fh, out4): i64 {
+    var x0 = bx;
+    var y0 = by;
+    var x1 = bx + DecoShape.DS_W;
+    var y1 = by + DecoShape.DS_H;
+    if (x0 < 0) { x0 = 0; }
+    if (y0 < 0) { y0 = 0; }
+    if (x1 > fw) { x1 = fw; }
+    if (y1 > fh) { y1 = fh; }
+    if ((x1 <= x0) || (y1 <= y0)) { return 0; }
+    store64(out4, x0);
+    store64(out4 + 8, y0);
+    store64(out4 + 16, x1 - x0);
+    store64(out4 + 24, y1 - y0);
+    return 1;
+}
+
+# That part as a 1bpp bitmap, the leftmost pixel in bit 7, each row in whole bytes. -> its size in bytes.
+fn deco_shape_pack(dst, bx, by, vis): i64 {
+    var vx = load64(vis);
+    var vy = load64(vis + 8);
+    var vw = load64(vis + 16);
+    var vh = load64(vis + 24);
+    var stride = (vw + 7) / 8;
+    var z = 0;
+    while (z < stride * vh) { store8(dst + z, 0); z = z + 1; }
+    var r = 0;
+    while (r < vh) {
+        var c = 0;
+        while (c < vw) {
+            if (deco_shape_at(vx + c - bx, vy + r - by) == 1) {
+                var at = dst + r * stride + c / 8;
+                store8(at, load8(at) | (1 << (7 - c % 8)));
+            }
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    return stride * vh;
+}
+fn deco_shape_bytes(): i64 { return (DecoShape.DS_W + 7) / 8 * DecoShape.DS_H; }
+
+fn render_buttons(fb, win, color): i64 {
+    var bx = deco_min_x(win);
+    var by = deco_btn_y(win);
+    # ⚠ Queued exactly when `draw_text` queues: the two share one path and one retirement.
+    if ((ae_gpu_frame_ok == 1) && (ae_text_gpu_ok == 1)) {
+        if (ae_btn_enqueue(bx, by, color) == 1) { return 0; }
+    }
+    var y = 0;
+    while (y < DecoShape.DS_H) {
+        var x = 0;
+        while (x < DecoShape.DS_W) {
+            if (deco_shape_at(x, y) == 1) { bhumi_fb_set(fb, bx + x, by + y, color); }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return 0;
+}
+
 # The title's box (parity: renderer.rs:544, `rect.width.saturating_sub(80) // Leave room for buttons`).
 # ⚠ Rust's 80 is ITS geometry — the title at x+8, a 50 px cluster of 12 px buttons, 22 px of slack — so the
 # box is derived, not copied: it runs from TITLE_PAD inside the left edge to TITLE_PAD short of the minimize
@@ -1325,6 +1418,10 @@ fn render_title(fb, win, color): i64 {
     if (tx < 0) { k = (FONT_ADV - 1 - tx) / FONT_ADV; }
     var e = (bhumi_fb_width(fb) - tx) / FONT_ADV;   # the cells that end by the right edge
     if (e > n) { e = n; }
+    # ⛔ AND THOSE THAT END BEFORE THE BUTTONS. A window too narrow for its caption had the rest of it hidden by three filled
+    # squares; under three open shapes it would show through and spoil both. The 2 is a glyph's blank last column and its gap.
+    var fit = (deco_min_x(win) - tx + 2) / FONT_ADV;
+    if (e > fit) { e = fit; }
     if (e <= k) { return 0; }
     # ⚠ `k` and `e` are CELL indices, and a cell is 1..4 bytes of the caption: cut and start at their BYTE
     # offsets. Indexing the caption by cell number starts on the wrong scalar, or splits one into U+FFFD.
@@ -1355,6 +1452,11 @@ fn rend_body_hidden(win): i64 {
     return 1;
 }
 
+# ⭐ THE ACCENT SAYS WHERE THE KEYS GO, AND NOTHING ELSE (operator, 2026-12-26; ADR 0005). 1 = to the focused window. 0 = the
+# desktop itself takes them, as it does while the launcher is open, and then that window gives the accent up.
+# `render_desktop` sets it for each frame, before the windows are drawn.
+var rend_keys_in_window = 1;
+
 fn render_window(fb, win, focused): i64 {
     # ⛔ A MINIMIZED WINDOW IS NOT DRAWN — said by the drawing site itself (0.17.4). `render_desktop` skips one and
     # so does the GPU present loop; this guard means no caller draws one by forgetting to. Rust dropped a hidden
@@ -1378,21 +1480,20 @@ fn render_window(fb, win, focused): i64 {
     var tb = ae_bhumi(rupa_theme_panel(th));
     if (focused == 1) { tb = ae_bhumi(rupa_theme_widget(th)); }
     fill_rect_a(fb, x, y, w, TITLEBAR_H, tb, wa);
-    # a focused window gets a 2px accent seal-strip along the titlebar's lower edge
-    # (the theme's ONE bold hue = "this window is active/verified")
-    if (focused == 1) { fill_rect_a(fb, x, win_body_y(win) - 2, w, 2, ae_bhumi(rupa_theme_accent(th)), wa); }
+    # the window the keys go to gets a 2px accent strip along the titlebar's lower edge
+    if ((focused == 1) && (rend_keys_in_window == 1)) {
+        fill_rect_a(fb, x, win_body_y(win) - 2, w, 2, ae_bhumi(rupa_theme_accent(th)), wa);
+    }
     # title text — primary ink when focused, muted otherwise
     var tc = ae_bhumi(rupa_theme_mute(th));
     if (focused == 1) { tc = ae_bhumi(rupa_theme_ink(th)); }
     render_title(fb, win, tc);
-    # decoration buttons: close = alert, maximize = held, minimize = faint
-    var by = deco_btn_y(win);
-    fill_rect(fb, deco_close_x(win), by, BTN_W, BTN_H, ae_bhumi(rupa_theme_alert(th)));
-    fill_rect(fb, deco_max_x(win), by, BTN_W, BTN_H, ae_bhumi(rupa_theme_held(th)));
-    fill_rect(fb, deco_min_x(win), by, BTN_W, BTN_H, ae_bhumi(rupa_theme_faint(th)));
     # the border, last of the chrome as in Rust (renderer.rs:602-603) — the theme's hairline, at the window's
     # opacity like the rest of its chrome. ⛔ After the body, never before it: see render_border.
     render_border(fb, win, ae_bhumi(rupa_theme_line(th)), wa);
+    # The buttons are in full ink on every window: they work on one that is not focused, too. After the border, as on a GPU
+    # frame, which paints a window's bitmaps after all its rectangles.
+    render_buttons(fb, win, ae_bhumi(rupa_theme_ink(th)));
     # Composite the client's PRESENTED surface (setu shared-buffer pixels), if any, into the
     # window body below the titlebar. Re-run EVERY frame from the cached buffer so the surface
     # persists on screen — the desktop redraw above would otherwise overwrite it (it did: the
@@ -1737,6 +1838,7 @@ var ae_rect_dropped = 0;
 var AE_MARK_MAX = 64;
 var ae_rect_mark[64];
 var ae_text_mark[64];
+var ae_btn_mark[64];
 var ae_mark_n = 0;
 var ae_rect_prelude = 0;      # rects queued BEFORE the first window: the clear / wallpaper band
 var ae_text_prelude = 0;
@@ -1749,12 +1851,14 @@ fn ae_mark_window(): i64 {
     if (ae_mark_n >= AE_MARK_MAX) { return 0; }
     store64(&ae_rect_mark + ae_mark_n * 8, ae_rect_n);
     store64(&ae_text_mark + ae_mark_n * 8, ae_text_n);
+    store64(&ae_btn_mark + ae_mark_n * 8, ae_btn_n);
     ae_mark_n = ae_mark_n + 1;
     return 1;
 }
 fn ae_mark_count(): i64 { return ae_mark_n; }
 fn ae_rect_mark_at(i): i64 { if (i < 0) { return ae_rect_prelude; } return load64(&ae_rect_mark + i * 8); }
 fn ae_text_mark_at(i): i64 { if (i < 0) { return ae_text_prelude; } return load64(&ae_text_mark + i * 8); }
+fn ae_btn_mark_at(i): i64 { if (i < 0) { return 0; } return load64(&ae_btn_mark + i * 8); }
 fn ae_rect_prelude_n(): i64 { return ae_rect_prelude; }
 fn ae_text_prelude_n(): i64 { return ae_text_prelude; }
 
@@ -1900,7 +2004,26 @@ var ae_text_gpu_ok = 1;
 fn ae_text_gpu_ok_get(): i64 { return ae_text_gpu_ok; }
 fn ae_text_gpu_disable(): i64 { ae_text_gpu_ok = 0; return 0; }
 
-fn ae_text_reset(): i64 { ae_text_n = 0; ae_text_used = 0; return 0; }
+fn ae_text_reset(): i64 { ae_text_n = 0; ae_text_used = 0; ae_btn_n = 0; return 0; }
+
+# ⭐ THE WINDOWS' BUTTONS, queued beside the text because op 0x03 paints both, and emptied with it. A queue of its own: a
+# frame has room for 48 runs of text, and a window's buttons should not take one from a title.
+var ae_btn_n = 0;
+var ae_btn_x[64];              # AE_MARK_MAX: one for each window a frame can mark
+var ae_btn_y[64];
+var ae_btn_col[64];
+fn ae_btn_count(): i64 { return ae_btn_n; }
+fn ae_btn_get_x(i): i64 { return load64(&ae_btn_x + i * 8); }
+fn ae_btn_get_y(i): i64 { return load64(&ae_btn_y + i * 8); }
+fn ae_btn_get_col(i): i64 { return load64(&ae_btn_col + i * 8); }
+fn ae_btn_enqueue(x, y, color): i64 {
+    if (ae_btn_n >= AE_MARK_MAX) { return 0; }
+    store64(&ae_btn_x + ae_btn_n * 8, x);
+    store64(&ae_btn_y + ae_btn_n * 8, y);
+    store64(&ae_btn_col + ae_btn_n * 8, color);
+    ae_btn_n = ae_btn_n + 1;
+    return 1;
+}
 fn ae_text_count(): i64 { return ae_text_n; }
 fn ae_text_run_x(i): i64 { return load64(&ae_text_x + i * 8); }
 fn ae_text_run_y(i): i64 { return load64(&ae_text_y + i * 8); }

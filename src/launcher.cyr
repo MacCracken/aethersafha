@@ -237,19 +237,19 @@ fn render_launcher(fb): i64 {
     var py = lnch_panel_y(sh);
     var pw = lnch_panel_w();
     var ph = lnch_panel_h();
-    # The panel body, then a 2 px accent seal along the top — the same "this is active" language the
-    # focused window's titlebar uses, so the chrome reads as one system rather than two.
+    # The panel body, then a 2 px accent strip along the top: the keys go here now. The focused window gives its own up
+    # for as long as the panel is open (`rend_keys_in_window`), so the accent is in one place.
     fill_rect(fb, px, py, pw, ph, ae_bhumi(rupa_theme_panel(th)));
     fill_rect(fb, px, py, pw, 2, ae_bhumi(rupa_theme_accent(th)));
     var i = 0;
     while (i < lnch_count()) {
         var ry = lnch_row_y(sh, i);
-        var ink = ae_bhumi(rupa_theme_mute(th));
-        # ⚠ THE SELECTED ROW IS A FILL, NOT JUST BRIGHTER TEXT. A colour-only highlight is invisible
-        # under the high-contrast a11y theme, where ink and mute converge.
+        var ink = ae_bhumi(rupa_theme_ink(th));
+        # ⛔ THE SELECTED ROW IS INVERTED: a bar of ink with the panel's colour as its text. It was a fill of `widget`, which
+        # is 1.04 to 1.08:1 on the panel, so what Enter would start could hardly be seen.
         if (i == lnch_selected()) {
-            fill_rect(fb, px + 4, ry - 3, pw - 8, LNCH_ROW_H, ae_bhumi(rupa_theme_widget(th)));
-            ink = ae_bhumi(rupa_theme_ink(th));
+            fill_rect(fb, px + 4, ry - 3, pw - 8, LNCH_ROW_H, ink);
+            ink = ae_bhumi(rupa_theme_panel(th));
         }
         draw_text(fb, lnch_name_at(i), px + LNCH_PAD, ry, ink);
         i = i + 1;

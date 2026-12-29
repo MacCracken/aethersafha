@@ -220,10 +220,17 @@ fn main() {
     # ⚠ And abacus's (0.18.7), behind it.
     assert_eq(lnch_register("/bin/abacus", 11, "abacus"), 3, "abacus appends after thoth");
     assert_eq(lnch_plen_at(3), strlen("/bin/abacus"), "  ...and its stored length is the path's");
+    # ⚠ And jalwa's and DOOM's, behind those.
+    assert_eq(lnch_register("/bin/jalwa gui", 14, "jalwa"), 4, "jalwa appends after abacus");
+    assert_eq(lnch_plen_at(4), strlen("/bin/jalwa gui"), "  ...and its stored length is the line's real length");
+    assert_eq(lnch_register("/bin/doom", 9, "doom"), 5, "DOOM appends after jalwa");
+    assert_eq(lnch_plen_at(5), strlen("/bin/doom"), "  ...and its stored length is the path's");
     assert_eq(lnch_find("puka"), 0, "puka is row 0");
     assert_eq(lnch_find("crab"), 1, "crab is row 1 — the harnesses' open, Down, Enter");
     assert_eq(lnch_find("thoth"), 2, "thoth is found by name");
     assert_eq(lnch_find("abacus"), 3, "and so is abacus");
+    assert_eq(lnch_find("jalwa"), 4, "and jalwa");
+    assert_eq(lnch_find("doom"), 5, "and DOOM");
     assert_eq(lnch_find("nope"), 0 - 1, "an unregistered name is -1");
     assert_eq(lnch_find(0), 0 - 1, "a null name is -1");
     assert_eq(lnch_find("thot"), 0 - 1, "a prefix is not a match");

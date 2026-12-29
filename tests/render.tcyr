@@ -928,6 +928,100 @@ fn t_grp_overlap_r(): i64 {
 }
 
 # ---- a minimized window ------------------------------------------------------------------------------------------
+# ---- the title-bar buttons ----------------------------------------------------------------------------------------
+# Row `y` of the three-button bitmap must read `want`: '#' in a shape, '.' outside it, '|' where a button's box begins.
+fn t_shape_row_r(y, want): i64 {
+    var i = 0;
+    var x = 0;
+    while (load8(want + i) != 0) {
+        var ch = load8(want + i);
+        if (ch == 124) {
+            if (x % (BTN_W + BTN_GAP) != 0) { return 0; }
+        } else {
+            var on = 0;
+            if (ch == 35) { on = 1; }
+            if (deco_shape_at(x, y) != on) { return 0; }
+            x = x + 1;
+        }
+        i = i + 1;
+    }
+    if (x == DecoShape.DS_W) { return 1; }
+    return 0;
+}
+
+fn t_grp_buttons_r(): i64 {
+    test_group("render — the title-bar buttons are a line, a box and a cross");
+    var none = "|......................|......................|..................";
+    assert_eq(DecoShape.DS_W, 3 * BTN_W + 2 * BTN_GAP, "the bitmap is as wide as the three buttons and their gaps");
+    assert_eq(DecoShape.DS_H, BTN_H, "  and as high as one");
+    assert_eq(DecoShape.DS_IN * 2 + DecoShape.DS_SIZE, BTN_W, "  each shape in the middle of its box");
+    var ok = 0;
+    ok = ok + t_shape_row_r(0, none) + t_shape_row_r(1, none) + t_shape_row_r(2, none);
+    ok = ok + t_shape_row_r(3, "|......................|...############.......|...##........##...");
+    ok = ok + t_shape_row_r(4, "|......................|...############.......|....##......##....");
+    ok = ok + t_shape_row_r(5, "|......................|...#..........#.......|.....##....##.....");
+    ok = ok + t_shape_row_r(6, "|......................|...#..........#.......|......##..##......");
+    ok = ok + t_shape_row_r(7, "|......................|...#..........#.......|.......####.......");
+    ok = ok + t_shape_row_r(8, "|......................|...#..........#.......|........##........");
+    ok = ok + t_shape_row_r(9, "|......................|...#..........#.......|........##........");
+    ok = ok + t_shape_row_r(10, "|......................|...#..........#.......|.......####.......");
+    ok = ok + t_shape_row_r(11, "|......................|...#..........#.......|......##..##......");
+    ok = ok + t_shape_row_r(12, "|...############.......|...#..........#.......|.....##....##.....");
+    ok = ok + t_shape_row_r(13, "|...############.......|...#..........#.......|....##......##....");
+    ok = ok + t_shape_row_r(14, "|......................|...############.......|...##........##...");
+    ok = ok + t_shape_row_r(15, none) + t_shape_row_r(16, none) + t_shape_row_r(17, none);
+    assert_eq(ok, 18, "all 18 rows are the drawing");
+    assert_eq(deco_shape_at(0 - 1, 12) + deco_shape_at(62, 3) + deco_shape_at(3, 18) + deco_shape_at(25, 0 - 1), 0,
+      "  and nothing is outside them");
+
+    # What is drawn is what a click there does.
+    ae_gpu_frame_ok = 0;
+    var win = win_new(91, 40, 20, 300, 120, "b");
+    var fb = bhumi_fb_new(400, 200);
+    bhumi_fb_clear(fb, 0);
+    render_buttons(fb, win, 0x00FFFFFF);
+    var seen: i64[3];
+    var bad = 0;
+    seen[0] = 0; seen[1] = 0; seen[2] = 0;
+    var y = 0;
+    while (y < 200) {
+        var x = 0;
+        while (x < 400) {
+            if (bhumi_fb_get(fb, x, y) != 0) {
+                var h = deco_hit(win, x, y);
+                if (h == Deco.DECO_MIN) { seen[0] = seen[0] + 1; }
+                elif (h == Deco.DECO_MAX) { seen[1] = seen[1] + 1; }
+                elif (h == Deco.DECO_CLOSE) { seen[2] = seen[2] + 1; }
+                else { bad = bad + 1; }
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    assert_eq(bad, 0, "every pixel of a shape is on its button");
+    assert_eq(seen[0], 24, "  24 of them minimize");
+    assert_eq(seen[1], 54, "  54 maximize");
+    assert_eq(seen[2], 44, "  44 close");
+
+    # The bitmap goes through the slot of the text.
+    assert_eq(t_gt_r(deco_shape_bytes(), ae_text_bytes(AE_TEXT_CHARS)), 0, "the bitmap fits the slot it borrows from the text");
+    var vis: i64[4];
+    assert_eq(deco_shape_visible(400, 5, 400, 200, &vis), 0, "past the right edge there is nothing to send");
+    assert_eq(deco_shape_visible(0 - 62, 5, 400, 200, &vis), 0, "  nor past the left one");
+    assert_eq(deco_shape_visible(5, 200, 400, 200, &vis), 0, "  nor under the bottom one");
+    assert_eq(deco_shape_visible(5, 0 - 18, 400, 200, &vis), 0, "  nor over the top one");
+
+    # A window past the 64 a frame can mark falls to the CPU, as its caption does.
+    ae_text_reset();
+    var q = 0;
+    while (q < AE_MARK_MAX) { ae_btn_enqueue(q, 0, 0); q = q + 1; }
+    assert_eq(ae_btn_enqueue(0, 0, 0), 0, "the queue takes a window for each mark, and no more");
+    assert_eq(ae_btn_get_x(AE_MARK_MAX - 1), AE_MARK_MAX - 1, "  and keeps the last");
+    ae_text_reset();
+    assert_eq(ae_btn_count(), 0, "it is emptied with the text");
+    return 0;
+}
+
 fn t_grp_minimized_r(): i64 {
     test_group("render — a minimized window is not drawn (renderer.rs test_scene_graph_hidden_surface)");
     var MBG = 0x00070809;
@@ -951,6 +1045,7 @@ fn t_grp_minimized_r(): i64 {
     render_window(fb, w, 1);
     assert_eq(ae_rect_count(), 0, "a GPU frame queues no rect for it");
     assert_eq(ae_text_count(), 0, "  and no caption");
+    assert_eq(ae_btn_count(), 0, "  and no buttons");
     # Non-vacuity: restored, the same calls draw it.
     win_unminimize(w);
     render_window(fb, w, 1);
@@ -1237,22 +1332,20 @@ fn t_fb_diff_r(a, b): i64 {
     return n;
 }
 
-# Ink pixels of `win`'s caption that the rest of its title bar covers. `fb` is scratch.
-fn t_cap_covered_r(fb, win): i64 {
+# Ink pixels of `win`'s caption that lie in the buttons' boxes, or right of them. `fb` is scratch.
+fn t_cap_in_buttons_r(fb, win): i64 {
     var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
     bhumi_fb_clear(fb, 0);
     render_title(fb, win, ink);
-    var n = t_cap_ink_r(fb, win, ink);
-    bhumi_fb_clear(fb, 0);
-    render_window(fb, win, 1);
-    return n - t_cap_ink_r(fb, win, ink);
+    return t_cap_ink_r(fb, win, ink, deco_min_x(win));
 }
-fn t_cap_ink_r(fb, win, ink): i64 {
+fn t_cap_ink_r(fb, win, ink, x0): i64 {
     var n = 0;
     var y = win_y(win) + (TITLEBAR_H - FONT_H) / 2;
     var y1 = y + FONT_H;
+    if (x0 < 0) { x0 = 0; }
     while (y < y1) {
-        var x = 0;
+        var x = x0;
         while (x < bhumi_fb_width(fb)) {
             if (bhumi_fb_get(fb, x, y) == ink) { n = n + 1; }
             x = x + 1;
@@ -1313,21 +1406,27 @@ fn t_grp_gone_win_r(): i64 {
     win_move(w, 250, 10);
     assert_eq(t_cap_cpu_gpu_diff_r(cgc, cgg, w, lit), 0, "  and cut by the right edge");
 
-    # ⛔ THE BUTTONS GO DOWN OVER THE CAPTION, and a client may ask for a window narrower than the operator can make.
-    # 108 px is the width contract 001 §6 promises the word at.
+    # ⛔ THE CAPTION ENDS AT THE BUTTONS, and a client may ask for a window narrower than the operator can make. 108 px is
+    # the width contract 001 §6 promises the whole word at.
     ae_gpu_frame_ok = 0;
     win_set_title(w, "setu-surface");
     win_move(w, 0, 10);
-    var covered = 0;
-    var nw = 108;
+    var under = 0;
+    var nw = 1;
     while (nw <= 400) {
         win_resize(w, nw, 60);
-        if (t_cap_covered_r(fb, w) != 0) { covered = covered + 1; }
+        if (t_cap_in_buttons_r(fb, w) != 0) { under = under + 1; }
         nw = nw + 1;
     }
-    assert_eq(covered, 0, "at every width from 108 to 400 px the buttons cover nothing of the marked caption");
+    assert_eq(under, 0, "at every width up to 400 px no ink of the caption is among the buttons");
+    ae_gpu_frame_ok = 1;
+    win_resize(w, 108, 60);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "gone"), 1, "  at 108 the whole word is there");
     win_resize(w, 107, 60);
-    assert_gt(t_cap_covered_r(fb, w), 0, "  and at 107 they cover some of it");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "gon"), 1, "  and at 107 it is cut");
+    ae_gpu_frame_ok = 0;
 
     # ⭐ A POOLED WINDOW STARTS CLEAN.
     var liv = win_new(81, 20, 10, 240, 60, "setu-surface");
@@ -2705,26 +2804,28 @@ fn main() {
       "  and none right of the window (uncut, it ran to x = 422)");
     ae_gpu_frame_ok = 1;
 
-    # ⭐ RUST'S NARROW-WINDOW RULE: a box of 2 cells or fewer draws the title WHOLE, not as a stub.
-    test_group("render — a very narrow window draws its whole title (Rust's max_chars <= 2)");
+    # ⭐ A VERY NARROW WINDOW. Rust draws the title whole when its box has 2 cells or fewer, so it ran on under the buttons
+    # and out of the window. Since ADR 0005 it ends where the buttons begin.
+    test_group("render — in a very narrow window the title ends at the buttons (Rust let it run on)");
     var tln = win_new(71, 20, 10, 106, 60, "Terminal emulator");   # box 26 px = 2 cells
     assert_eq(t_title_q_r(tlfb, tln), 1, "a 2-cell box queues the title");
-    assert_eq(ae_text_run_len(0), 17, "  WHOLE: all 17 characters, past the window's own edge");
+    assert_eq(ae_text_run_len(0), 3, "  the three characters there is room for");
+    assert_eq(t_run_prefix_r(0, "Ter", 3), 1, "  'Ter'");
     assert_eq(t_run_ell_r(0), 0, "  and no ellipsis");
     win_resize(tln, 107, 60);                                       # box 27 px = 3 cells
     t_title_q_r(tlfb, tln);
     assert_eq(ae_text_run_len(0), 3, "one pixel wider is 3 cells: cut, two of the title's and the ellipsis");
     assert_eq(t_run_prefix_r(0, "Te", 2), 1, "  'Te'");
     assert_eq(t_run_ell_r(0), 1, "  then '…' — the ASCII dots used to fill all three cells and leave no title");
-    # ⛔⛔ AND WHOLE CAN RUN OFF THE SCREEN WHILE THE WINDOW DOES NOT. Flush with the right edge of a 400 px
-    # framebuffer, the 17-character title runs to x = 459: `ae_text_fits` dropped it, every GPU frame.
+    # Flush with the right edge of a 400 px framebuffer. Uncut, the 17 characters ran to x = 459, and `ae_text_fits`
+    # dropped them on every GPU frame.
     var tlfbe = bhumi_fb_new(400, 120);
     win_resize(tln, 100, 60);
     win_move(tln, 300, 10);
     assert_eq(t_title_q_r(tlfbe, tln), 1, "a narrow window flush with the right edge still queues its title");
     assert_eq(ae_text_run_x(0), 306, "  at the title inset");
-    assert_eq(ae_text_run_len(0), 10, "  the 10 cells that end by x = 400");
-    assert_eq(t_run_prefix_r(0, "Terminal e", 10), 1, "  'Terminal e' — the screen cuts it, not an ellipsis");
+    assert_eq(ae_text_run_len(0), 3, "  as many characters as in the middle of the screen");
+    assert_eq(t_run_prefix_r(0, "Ter", 3), 1, "  the same ones");
 
     # ⛔⛔ THE RUN LIMIT. A 100-character title on a 1000 px window fits Rust's box (920 px = 102 cells), but
     # `ae_text_enqueue` refuses a run over AE_TEXT_CHARS and its CPU fallback is never presented on a GPU
@@ -2831,6 +2932,8 @@ fn main() {
                 var tle = tlk;
                 while (tle < tlcap) {
                     if (tltx + (tle + 1) * FONT_ADV > 1200) { break; }
+                    # and they end by the minimize button, 68 px short of the window's edge, but for two blank columns
+                    if (6 + (tle + 1) * FONT_ADV > tlsw - 68 + 2) { break; }
                     tle = tle + 1;
                 }
                 if (tle > tlk) {
@@ -3116,6 +3219,12 @@ fn main() {
     var abody = win_body_y(aw) + 5;
     assert_eq(ae_chrome_on_gpu(), 1, "an OPAQUE window on a GPU frame keeps chrome on the GPU");
     assert_eq(t_gt_r(ae_rect_count(), 0), 1, "  its chrome is QUEUED for #88");
+    var ro = 0;
+    while (ro < ae_rect_count()) {
+        if (ae_rect_get_a(ro) != 255) { break; }
+        ro = ro + 1;
+    }
+    assert_eq(ro, ae_rect_count(), "  each rect at 255, so an alpha below is the window's and not the queue's");
     assert_eq(bhumi_fb_get(afb, 12, abody), ACS, "  and NOTHING is written to the userland framebuffer");
 
     # --- route A STILL, for a TRANSLUCENT window: `fill_rect_a` now QUEUES (op 0x02) instead of
@@ -3142,15 +3251,9 @@ fn main() {
         rq = rq + 1;
     }
     assert_eq(t_gt_r(seen_a, 0), 1, "  at least one queued rect carries alpha 128, not 255");
-    # ⚠ NON-VACUITY: the deco buttons use plain `fill_rect` and MUST still be opaque. If every rect came
-    # out at 128 the assertion above would pass on a bug that made the whole queue translucent.
-    var seen_op = 0;
-    rq = 0;
-    while (rq < ae_rect_count()) {
-        if (ae_rect_get_a(rq) == 255) { seen_op = seen_op + 1; }
-        rq = rq + 1;
-    }
-    assert_eq(t_gt_r(seen_op, 0), 1, "  ...and the opaque deco buttons still carry 255");
+    # The buttons stay opaque: they are in the glyph queue, which has no alpha, in the title's ink.
+    assert_eq(ae_btn_count(), 1, "  ...and the buttons are queued, once");
+    assert_eq(ae_btn_get_col(0), ae_bhumi(rupa_theme_ink(rupa_theme_active())), "  ...in full ink");
 
     # --- route B: the FALLBACK, for a kernel with no op 0x02. `ae_gpu_alpha_chrome` is what the frame
     #     plan sets there, and it must still pull the whole layer to the CPU so the `#39` blit carries
@@ -3223,6 +3326,7 @@ fn main() {
     t_grp_outline_r();
     t_grp_border_r();
     t_grp_overlap_r();
+    t_grp_buttons_r();
     t_grp_minimized_r();
     t_grp_cache_r();
     t_grp_integ_r();

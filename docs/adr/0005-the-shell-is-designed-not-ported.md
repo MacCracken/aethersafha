@@ -1,0 +1,56 @@
+# 0005 — The shell is designed, not ported
+
+**Status**: Accepted
+**Date**: 2026-12-29
+
+## Context
+
+`CLAUDE.md` holds this repo to what the Rust original did, and a divergence needs an ADR. That fitted the 0.17.x arc, which
+closed the parity and deleted `rust-old/`. It does not fit the shell. **The Rust binary never created a window or drew a frame**
+(ADR 0004), so its panel, its welcome card and its window decorations are library code that no person ever used, and there is
+nothing in it to match for a window list, a searchable launcher or a settings file.
+
+On 2026-12-26 the operator gave the visible shell a line of its own, 0.19.x, and decided what the accent colour means. The roadmap
+asks for one ADR to open it. The case for each part, with its evidence, is in
+[`../development/planning/desktop-design-ideas.md`](../development/planning/desktop-design-ideas.md).
+
+## Decision
+
+**What a person sees and does in the desktop's own surfaces follows the design document and the roadmap, and no longer Rust.** Those
+surfaces are the panel, the launcher, notices, title bars, the empty desktop, the order in which keys go through the windows, and
+where a new window opens. Everything under them stays as it is: ADR 0003 keeps its record of the window, damage, input and
+security code, and a divergence there still needs an ADR of its own.
+
+What that supersedes, as each part ships:
+
+| Part | Was | Is | Roadmap |
+|---|---|---|---|
+| **The accent** | Rust: any highlight | Where the keys go, and nothing else (operator, 2026-12-26). While the launcher is open it is the launcher's, and the window under it has none | SH4 |
+| **Title-bar buttons** | Rust: three filled squares in red, amber and grey | A line, a box and a cross in the title's ink | SH4 |
+| **A title too long for a very narrow window** | Rust: drawn whole when its box has two cells or fewer, so under the buttons and past the window's edge | Ends where the buttons begin (ADR 0003, *Window captions*, no longer holds there) | SH4 |
+| **The launcher's selected row** | a slightly lighter fill | A bar of ink with the text in the panel's colour | SH4 |
+| **Notice stripes** | critical, high, normal, low in alert, accent, hairline, mute | in alert, ink, mute, hairline: each quieter than the one before | SH4 |
+| **The panel** | Rust: gauges without a name | A window list, a clock, named status, a way to leave | SH1, SH2 |
+| **Ctrl+Tab** | Rust: the window raised longest ago | The window you were in before | SH1 |
+| **The welcome card** | Rust: a notice at every start that never leaves | Gone. An empty desktop says how to start instead | SH6 |
+
+A row counts from the release that ships it. Until then the old behaviour stands and its tests hold it.
+
+## Consequences
+
+- **Positive** — the shell can be judged by whether it is good, and not by whether Rust had it. One ADR covers the line, so its items
+  need none each.
+- **Positive** — "the accent is on what has the keys" is a rule a test can hold (`tests/desktop.tcyr`), in all four themes.
+- **Negative** — for these surfaces the correctness bar is no longer a source to compare with. What replaces it is the roadmap's *done
+  when* lines and tests over composited pixels, and those have to be written.
+- **Negative** — a close button without red is one habit less for whoever comes from another desktop. `alert` keeps its single job:
+  something broke.
+- **Neutral** — clients draw their own accents. dhancha's and crab's come into line in their own releases.
+
+## Alternatives considered
+
+- **One ADR for each item.** Six records that all say "Rust had nothing here".
+- **Keep the parity bar and record divergences in ADR 0003.** That one is the record of a finished port. A list of new features in it
+  would hide what the port decided.
+- **Colour on the buttons beside the shapes.** It would keep the habit, and give `alert` and `held` a second meaning on every window
+  at all times.

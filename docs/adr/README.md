@@ -25,3 +25,4 @@ Decisions about aethersafha — what we chose, the context, and the consequences
 | [0002](0002-retire-the-rust-protocol-layer.md) | Retire the Rust protocol layer, and record what it carried | Accepted |
 | [0003](0003-the-ports-divergences-from-rust.md) | The port's divergences from Rust: substrate, representation, and accepted behaviour | Accepted |
 | [0004](0004-the-retired-surface.md) | The retired surface: what the port does not carry over from Rust | Accepted |
+| [0005](0005-the-shell-is-designed-not-ported.md) | The shell is designed, not ported | Accepted |

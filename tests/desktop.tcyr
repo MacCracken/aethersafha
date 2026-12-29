@@ -115,6 +115,105 @@ fn t_dserve(lfd, resp, rlen): i64 {
     return pid;
 }
 
+# How many pixels of `fb` have the colour `c`, in all and inside a rectangle.
+fn t_count_d(fb, c, x, y, w, h): i64 {
+    var n = 0;
+    var yy = y;
+    while (yy < y + h) {
+        var xx = x;
+        while (xx < x + w) {
+            if (bhumi_fb_get(fb, xx, yy) == c) { n = n + 1; }
+            xx = xx + 1;
+        }
+        yy = yy + 1;
+    }
+    return n;
+}
+
+# ⛔ THE ACCENT IS WHERE THE KEYS GO, AND NOWHERE ELSE (operator, 2026-12-26; ADR 0005), on a desktop with everything on it
+# that used to take it: two windows, three gauges with something in them, and a notice of each priority.
+fn t_grp_accent_d(): i64 {
+    test_group("desktop — the accent is on what has the keys, and on nothing else");
+    ae_gpu_frame_ok = 0;
+    lnch_reset();
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_register("/bin/crab", 9, "crab");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var name = rupa_theme_name(rupa_theme_active());
+        var ac = ae_bhumi(rupa_theme_accent(rupa_theme_active()));
+        var d = desktop_new();
+        var c = desk_comp(d);
+        var fb = bhumi_fb_new(900, 600);
+        var st = shell_status(desk_shell(d));
+        shell_status_set_cpu(st, 500);
+        shell_status_set_mem(st, 700);
+        shell_status_set_disk(st, 900);
+        var p = SH_NotifPriority.SH_PRIO_LOW;
+        while (p <= SH_NotifPriority.SH_PRIO_CRITICAL) {
+            shell_show_notification(desk_shell(d), shell_notif_new(p + 1, "app", "title", "body", p, 0, 0, 0));
+            p = p + 1;
+        }
+        render_desktop(d, fb);
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), 0, name);
+        var a = comp_create_window(c, 20, 60, 200, 100, "A");
+        var b = comp_create_window(c, 240, 260, 220, 100, "B");
+        render_desktop(d, fb);
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), 440, "  one window has it: two rows of its 220 pixels");
+        assert_eq(t_count_d(fb, ac, 240, win_body_y(b) - 2, 220, 2), 440, "  the focused one, under its title");
+        comp_focus(c, comp_find_by_id(c, win_id(a)));
+        render_desktop(d, fb);
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), t_count_d(fb, ac, 20, win_body_y(a) - 2, 200, 2), "  it goes with the focus");
+        lnch_openp();
+        render_desktop(d, fb);
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), lnch_panel_w() * 2, "  the open launcher takes it from the window");
+        assert_eq(t_count_d(fb, ac, lnch_panel_x(900), lnch_panel_y(600), lnch_panel_w(), 2), lnch_panel_w() * 2,
+          "  and shows it along its top");
+        # The row that Enter starts can be told from the others: the text's colour and the ground's have changed places.
+        var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
+        var pan = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
+        var rx = lnch_panel_x(900) + lnch_panel_w() - 20;
+        assert_eq(bhumi_fb_get(fb, rx, lnch_row_y(600, 0) + 4), ink, "  the selected row is a bar of ink");
+        assert_eq(bhumi_fb_get(fb, rx, lnch_row_y(600, 1) + 4), pan, "  the next one is not");
+        assert_eq(t_ne_d(t_count_d(fb, pan, lnch_panel_x(900) + LNCH_PAD, lnch_row_y(600, 0), 36, FONT_H), 0), 1,
+          "  with its name in the panel's colour");
+        lnch_close();
+        render_desktop(d, fb);
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), t_count_d(fb, ac, 20, win_body_y(a) - 2, 200, 2), "  closed, it goes back");
+        th = th + 1;
+    }
+    ae_theme_select(0);
+
+    # ⚠ AND THE FRAME THAT MOVES IT REPAINTS IT. Nothing moves when the launcher opens, so the rows of the window's strip
+    # are damaged by hand, with a pixel around them as every rectangle. The trackers are made here as `main.cyr` makes
+    # them: without them no frame is a band.
+    var keep_f = ae_frame_dmg;
+    var keep_p = ae_prev_dmg;
+    ae_frame_dmg = rend_dmg_new();
+    ae_prev_dmg = rend_dmg_new();
+    var bd = desktop_new();
+    var bfb = bhumi_fb_new(900, 600);
+    var bw = comp_create_window(desk_comp(bd), 20, 60, 200, 60, "A");
+    var i = 0;
+    while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
+    assert_eq(rend_band_valid(), 1, "an idle desktop paints a band");
+    assert_eq(rend_band_h(), 0, "  with nothing in it");
+    lnch_openp();
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y(), win_body_y(bw) - 2 - BORDER_W, "opening the launcher repaints from the window's strip on");
+    i = 0;
+    while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
+    assert_eq(rend_band_y(), lnch_panel_y(600) - BORDER_W, "  and after that the launcher alone");
+    lnch_close();
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y(), win_body_y(bw) - 2 - BORDER_W, "closing it repaints the strip again");
+    ae_frame_dmg = keep_f;
+    ae_prev_dmg = keep_p;
+    lnch_reset();
+    return 0;
+}
+
 fn main() {
     alloc_init();
     # ⛔ desktop_status_poll starts daimon's agent-list GET on every tick. Point it at a port of this
@@ -169,9 +268,11 @@ fn main() {
     render_desktop(md, mfb);
     var mth = rupa_theme_active();
     var mby = deco_btn_y(mw) + BTN_H / 2;
-    assert_eq(bhumi_fb_get(mfb, deco_close_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_alert(mth)), "the close button shows");
-    assert_eq(bhumi_fb_get(mfb, deco_max_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_held(mth)), "  ...maximize too");
-    assert_eq(bhumi_fb_get(mfb, deco_min_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_faint(mth)), "  ...and minimize");
+    var mink = ae_bhumi(rupa_theme_ink(mth));
+    assert_eq(bhumi_fb_get(mfb, deco_close_x(mw) + BTN_W / 2, mby), mink, "the close button shows: the middle of its cross");
+    assert_eq(bhumi_fb_get(mfb, deco_max_x(mw) + BTN_W / 2, mby - 6), mink, "  ...maximize too: the top of its box");
+    assert_eq(bhumi_fb_get(mfb, deco_max_x(mw) + BTN_W / 2, mby), ae_bhumi(rupa_theme_widget(mth)), "  ...which is hollow");
+    assert_eq(bhumi_fb_get(mfb, deco_min_x(mw) + BTN_W / 2, mby + 3), mink, "  ...and minimize: its line");
     var mcov = 0;
     var my = win_y(mw);
     while (my < win_body_y(mw) - 2) {                 # every titlebar row above the 2 px focus strip
@@ -267,6 +368,8 @@ fn main() {
     lnch_close();
     render_desktop(ld, lfb);
     assert_eq(bhumi_fb_get(lfb, lpx, lpy), closed_px, "closing it restores the pixels underneath");
+
+    t_grp_accent_d();
 
     test_group("desktop — aggregate instantiates every subsystem");
     var d = desktop_new();

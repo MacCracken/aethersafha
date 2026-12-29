@@ -161,6 +161,16 @@ fn render_desktop(d, fb): i64 {
             comp_retire_add(lnch_panel_x(bhumi_fb_width(fb)), lnch_panel_y(bhumi_fb_height(fb)),
               lnch_panel_w(), lnch_panel_h());
         } }
+    # ⭐ AND THE ACCENT MOVES WITH THE KEYS: the focused window's strip goes when the launcher opens and is back when it
+    # closes. No window moves for that either, so its rows are retired on the frame it changes.
+    rend_keys_in_window = 1 - lnch_now;
+    if (lnch_now != ae_lnch_was_open) {
+        var fi = comp_focused(comp);
+        if ((fi >= 0) && (fi < vec_len(comp_windows(comp)))) {
+            var fwin = vec_get(comp_windows(comp), fi);
+            comp_retire_add(win_x(fwin), win_body_y(fwin) - 2, win_w(fwin), 2);
+        }
+    }
     ae_lnch_was_open = lnch_now;
     rend_frame_damage(comp, fb, bg);
     # ⭐⭐ `AE-0a`: CLEAR THE BAND, NOT THE SCREEN. This was the single biggest cost in the frame —

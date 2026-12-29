@@ -153,6 +153,29 @@ fn gf_emit_frame(fb): i64 {
         }
         t = t + 1;
     }
+    # And the buttons, by `ae_gpu_emit_buttons_range`'s own steps: the visible part, packed, painted where a bit is set.
+    var vis: i64[4];
+    var b = 0;
+    while (b < ae_btn_count()) {
+        if (deco_shape_visible(ae_btn_get_x(b), ae_btn_get_y(b), bhumi_fb_width(fb), bhumi_fb_height(fb), &vis) == 1) {
+            deco_shape_pack(slot, ae_btn_get_x(b), ae_btn_get_y(b), &vis);
+            var bs = (vis[2] + 7) / 8;
+            var by = 0;
+            while (by < vis[3]) {
+                var bx = 0;
+                while (bx < vis[2]) {
+                    if ((load8(slot + by * bs + bx / 8) & (1 << (7 - (bx % 8)))) != 0) {
+                        # op 0x03 refuses a rectangle that leaves the surface, so a pixel outside is a failure here.
+                        if ((vis[0] + bx >= bhumi_fb_width(fb)) || (vis[1] + by >= bhumi_fb_height(fb))) { return 0 - 1; }
+                        bhumi_fb_set(fb, vis[0] + bx, vis[1] + by, ae_btn_get_col(b));
+                    }
+                    bx = bx + 1;
+                }
+                by = by + 1;
+            }
+        }
+        b = b + 1;
+    }
     return ae_rect_count();
 }
 

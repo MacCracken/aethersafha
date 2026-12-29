@@ -47,7 +47,7 @@ modules = ["dist/bhumi.cyr"]
 [deps.rupa]
 git = "https://github.com/MacCracken/rupa.git"
 # path = "../rupa"
-tag = "0.2.2"
+tag = "0.2.3"
 modules = ["dist/rupa.cyr"]
 
 # Bitmap console fonts. Only the freestanding glyph-data core (kashi_font_init, kashi_glyph_row):
