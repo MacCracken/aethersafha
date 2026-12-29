@@ -873,6 +873,8 @@ fn main(): i64 {
     # that has no thoth. ⚠ puka and crab stay UNGATED for the same reason: gating them would change
     # both on an image that lacks one.
     if (file_exists("/bin/thoth") == 1) { lnch_register("/bin/thoth gui", 14, "thoth"); }
+    # abacus, the calculator (0.18.7): listed when it is staged and behind the others, as thoth is and for the same reasons.
+    if (file_exists("/bin/abacus") == 1) { lnch_register("/bin/abacus", 11, "abacus"); }
     if (ae_probe == 1) {
         ae_client_spawn("/bin/puka", 9, "puka");
         ae_client_spawn("/bin/crab", 9, "crab");

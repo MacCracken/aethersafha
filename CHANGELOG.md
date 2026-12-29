@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.18.7] - 2026-12-28 — abacus in the launcher
+
+### Added
+
+- **The launcher lists [abacus](https://github.com/MacCracken/abacus)**, the calculator and unit converter, when `/bin/abacus`
+  is on the disk, behind puka, crab and thoth. `--spawn abacus` starts it at boot. Rows 0 and 1 stay puka and crab, and on an
+  image without abacus nothing changes. ⚠ With it the panel is one row taller.
+
 ## [0.18.6] - 2026-12-28 — a clipboard
 
 > Text copied in one program can be pasted in another, also when the first one has ended. A program has to ask for it when

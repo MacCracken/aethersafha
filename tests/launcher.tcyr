@@ -217,9 +217,13 @@ fn main() {
     # literal that miscounts "/bin/thoth gui" would spawn "/bin/thoth gu" or read past the argument.
     assert_eq(lnch_register("/bin/thoth gui", 14, "thoth"), 2, "thoth appends after puka and crab");
     assert_eq(lnch_plen_at(2), strlen("/bin/thoth gui"), "  ...and its stored length is the line's real length");
+    # ⚠ And abacus's (0.18.7), behind it.
+    assert_eq(lnch_register("/bin/abacus", 11, "abacus"), 3, "abacus appends after thoth");
+    assert_eq(lnch_plen_at(3), strlen("/bin/abacus"), "  ...and its stored length is the path's");
     assert_eq(lnch_find("puka"), 0, "puka is row 0");
     assert_eq(lnch_find("crab"), 1, "crab is row 1 — the harnesses' open, Down, Enter");
     assert_eq(lnch_find("thoth"), 2, "thoth is found by name");
+    assert_eq(lnch_find("abacus"), 3, "and so is abacus");
     assert_eq(lnch_find("nope"), 0 - 1, "an unregistered name is -1");
     assert_eq(lnch_find(0), 0 - 1, "a null name is -1");
     assert_eq(lnch_find("thot"), 0 - 1, "a prefix is not a match");

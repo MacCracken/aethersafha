@@ -34,7 +34,7 @@ when wanted, through the **mehman** swallow backend (kavach-sandboxed).
   announcements, high-contrast theme.
 - **Security UI** — permission dialogs, threat alerts, agent audit dashboard.
 - **Launcher** — Ctrl+F2 opens a launcher for windowed clients (puka, crab,
-  thoth). Every window on the desktop belongs to a real client process.
+  thoth, abacus). Every window on the desktop belongs to a real client process.
 
 ## Architecture
 
