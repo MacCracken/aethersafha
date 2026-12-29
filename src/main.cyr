@@ -1124,6 +1124,8 @@ fn main(): i64 {
                 # event reaches a client — not the press of a claimed key, not its release, and
                 # not an unclaimed Ctrl+X either. The wire carries no modifier state, so a
                 # forwarded `r` under Ctrl would be a bare `r` to the client: RENAME, in crab.
+                # The one exception is Ctrl with C, X, V and A for a window that uses the clipboard,
+                # and `route_key` has made that a key of the window's (win_takes_chord).
                 # The modifier keys' OWN edges still go through (`input_is_modifier`), which is
                 # how a client can learn Shift. `route_key` drew that line: RA_CHORD is exactly a
                 # non-modifier key under the chrome modifier.
@@ -1140,7 +1142,7 @@ fn main(): i64 {
                     kdone = 1;
                 }
                 if (kdone == 0) {
-                    var fk = setu_srv_forward_key(comp, ev);   # key-DOWN -> focused client
+                    var fk = setu_srv_forward_key_ctrl(comp, ev, ctrl);   # key-DOWN -> focused client
                     if (ae_inp_fwd == 0) {
                         if (fk > 0) {
                             ae_inp_fwd = 1;
@@ -1229,6 +1231,10 @@ fn main(): i64 {
         # provenance differs, a placed channel end (agnos) or an accepted socket (Linux).
         var hc_now = 0 - 1;                  # the frame's clock in ms, for the handshake budgets; -1 = none
         if (t_frame0 >= 0) { hc_now = t_frame0 / 1000; }
+        # The clipboard: who may use it in this frame is who has the keyboard now. ⛔ Before the clients are
+        # served, because what they say of it is judged by that. Without a clock it goes on, and only a message
+        # that got lost is not asked for again.
+        setu_clip_frame(comp, hc_now);
         # ⭐ Linux: TAKE A WAITING CONNECTION AND REGISTER IT, NOTHING MORE. Its handshake is the serve
         # loop's job, as every client's is, over as many frames as it needs.
         # ⛔⛔ THIS BLOCK USED TO SERVE THE CLIENT TO COMPLETION (`setu_srv_serve_accepted_at`), whose reads

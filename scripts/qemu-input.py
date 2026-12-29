@@ -3,8 +3,9 @@
 
 usage: qemu-input.py <bindir> <outdir> <scenario>
   <bindir> holds static `aethersafha`, `init` (programs/qemu_init.cyr), `focus_client`, and
-  `hostile_client`, `silent_client`, `stall_client` and `leave_client` (programs/focus_client.cyr built with
-  -D AE_HOSTILE, -D AE_SILENT, -D AE_STALL and -D AE_LEAVE). scripts/qemu-linux-input.sh builds them.
+  `hostile_client`, `silent_client`, `stall_client`, `leave_client` and `clip_client` (programs/focus_client.cyr
+  built with -D AE_HOSTILE, -D AE_SILENT, -D AE_STALL, -D AE_LEAVE and -D AE_CLIP). scripts/qemu-linux-input.sh
+  builds them.
   scenario `focus`   — two focus_clients; screendumps after: start, Ctrl+Tab, Ctrl+F6, Ctrl+Tab, Ctrl+Tab
   scenario `hostile` — a hostile_client (stride 4) and one focus_client; one screendump
   scenario `sigint`  — two focus_clients, then SIGINT from PID 1 instead of Ctrl+Q: the teardown must run
@@ -24,6 +25,8 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `panel`   — two focus_clients and a USB mouse; the focused window is maximized (Ctrl+F5), then the
     panel's rightmost gauge is clicked, then the window's close button. Through 0.18.3 the panel covered the
     titlebar and the click on the gauge closed the window.
+  scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
+    Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
 
 ⭐ THE ORACLES ARE OUTSIDE THE COMPOSITOR. QEMU's `screendump` reads the emulated VGA device, and each
@@ -73,7 +76,7 @@ def cpio_newc(entries):
 def build_initramfs(bindir, path):
     ents = [("proc", 0o40755, None), ("sys", 0o40755, None), ("dev", 0o40755, None)]
     for name in ("init", "aethersafha", "focus_client", "hostile_client", "silent_client", "stall_client",
-                 "leave_client"):
+                 "leave_client", "clip_client"):
         ents.append((name, 0o100755, open(os.path.join(bindir, name), "rb").read()))
     with gzip.open(path, "wb", compresslevel=1) as f:
         f.write(cpio_newc(ents))
@@ -256,6 +259,8 @@ def main():
         gargs = "--frames 0 --client /focus_client --client /silent_client --client /stall_client"
     elif scenario == "gone":
         gargs = "--frames 0 --client /leave_client --client /focus_client"
+    elif scenario == "clipboard":
+        gargs = "--frames 0 --client /clip_client --client /clip_client"
     else:
         print("unknown scenario", scenario)
         return 2
@@ -365,6 +370,39 @@ def main():
                 pass
             time.sleep(1.5)
             shot("4-ctrl-tab")
+        if scenario == "clipboard":
+            # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE: the window that was told last that it gained focus. Ctrl+Tab goes through three windows here, so it is pressed until the other one has it.
+            def holder():
+                # ⚠ By window, because the lines of two clients cross: "2 GAINED" can come after "3 GAINED" and before
+                # "2 lost".
+                last = dict(re.findall(r"focus_client: window (\d+) focus (GAINED|lost)", log().replace("\r", "")))
+                have = [w for w, what in last.items() if what == "GAINED"]
+                return have[0] if len(have) == 1 else None
+
+            def press(*keys):
+                qmp.chord(*keys)
+                time.sleep(1.2)
+
+            def to_the_other(this):
+                for _ in range(4):
+                    press("ctrl", "tab")
+                    if holder() not in (None, this):
+                        return holder()
+                return None
+
+            first = holder()
+            press("ctrl", "v")                        # nothing there yet
+            press("ctrl", "c")
+            press("ctrl", "z")
+            press("c")
+            second = to_the_other(first)
+            press("ctrl", "v")
+            press("ctrl", "c")
+            press("ctrl", "v")                        # its own
+            third = to_the_other(second)
+            press("ctrl", "v")
+            clip = (first, second, third)
+            shot("2-pasted")
         if scenario == "gone":
             # The client leaves on its own, 6 s after its present; the compositor says when it has seen it go.
             t1 = time.time()
@@ -607,6 +645,21 @@ def main():
         check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
               "Ctrl+Q ended it: the compositor quit and exited 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "clipboard":
+        flat = full.replace("\r", "")
+        a, b, c = clip
+        says = re.findall(r"focus_client: window (\d+) ((?:nothing|COPIED|PASTED|could|Ctrl|key)[^\n]*)", flat)
+        check(a is not None and b is not None and a != b and c == a, "the keyboard went from window %s to %s and back" % (a, b))
+        want = [(a, "Ctrl+key 25"), (a, "nothing to paste"), (a, "Ctrl+key 6"), (a, "COPIED"), (a, "key 6"),
+                (b, "Ctrl+key 25"), (b, "PASTED whole, from window %s" % a),
+                (b, "Ctrl+key 6"), (b, "COPIED"), (b, "Ctrl+key 25"), (b, "PASTED whole, from window %s" % b),
+                (a, "Ctrl+key 25"), (a, "PASTED whole, from window %s" % b)]
+        for i, (w, what) in enumerate(want):
+            got = says[i] if i < len(says) else ("-", "nothing")
+            check(got == (w, what), "window %s: %s%s" % (w, what, "" if got == (w, what) else "   (got window %s: %s)" % got))
+        check(len(says) == len(want), "and nothing else: Ctrl+Z and Ctrl+Tab reached no client")
+        check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+              "Ctrl+Q ended it: the compositor quit and exited 0")
     elif scenario == "gone":
         flat = full.replace("\r", "")
         check("LEAVING" not in deltas[0], "the first shot was taken with both clients still there")

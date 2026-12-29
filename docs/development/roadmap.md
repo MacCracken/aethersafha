@@ -101,8 +101,8 @@ launcher, the welcome card, Ctrl+Tab and where windows open all stop matching th
 
 Every chrome key today is a Ctrl chord (`input_map`, `src/input.cyr`; the claimed set is in
 [`001-setu-client-contract.md`](../architecture/001-setu-client-contract.md) §3). Any other key pressed while Ctrl is
-held is swallowed, because the wire carries no modifier state. So no client ever sees a Ctrl chord, and a terminal
-cannot receive Ctrl+C. Rust had no compositor shortcuts at all: every key went to the focused surface with its modifier
+held is swallowed, because the wire carries no modifier state. So no client sees a Ctrl chord but
+Ctrl+C, X, V and A when it asked for the clipboard (0.18.6), and a terminal cannot receive the others. Rust had no compositor shortcuts at all: every key went to the focused surface with its modifier
 mask. This is therefore desktop work, not parity. bhumi already emits Super as HID usages 0xE3 / 0xE7 on both targets.
 That is verified in QEMU for Linux (evdev 125 / 126); on agnos it comes from the boot report's modifier byte and has not
 yet been seen on iron.
@@ -135,7 +135,7 @@ yet been seen on iron.
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
-| D9 | **Protocol depth owed by ADR 0002:** title and app_id, fullscreen and other client state requests, size hints, dialogs, popups, clipboard and drag-and-drop, IME, output info and scale, pointer leave and horizontal scroll, and a version handshake. | setu, then here | SK2 |
+| D9 | **Protocol depth owed by ADR 0002:** title and app_id, fullscreen and other client state requests, size hints, dialogs, popups, drag-and-drop, IME, output info and scale, pointer leave and horizontal scroll, and a version handshake. ✅ The clipboard is done (0.18.6). | setu, then here | SK2 |
 | D6 | **crab has no maximize view.** | crab | open |
 | I2 | **A buffer id is not bound to the client naming it (CL-10).** One client can show another's pixels in its own window, on screen only. On Linux compare the file's owner with `SO_PEERCRED`; agnos needs a kernel grant. | here, agnos | open |
 | I3 | **The default rendezvous is `/tmp/setu-display.sock` (CL-11),** with no mode or peer check, so another uid can squat it. Move the default under `$XDG_RUNTIME_DIR`, mode 0600, and refuse a foreign node loudly. | setu, then here and every client | open |

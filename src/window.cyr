@@ -100,7 +100,9 @@ enum WinOff {
     # attach said so, and the rows are `W_BUF_W * 4` apart, or `W_W * 4` for a surface with no attach at all.
     W_BUF_STRIDE = 224;
     W_BUF_GEN = 232;    # counts changes of W_BUFID: a slot id that comes back is a new slot
-    W_SZ    = 240;
+    W_CLIPBOARD = 240;  # 1 = the client asked for the clipboard (SETU_SURF_CLIPBOARD, setu 0.10.0): it is told what
+    # there is when it gets the keyboard, and it gets Ctrl with C, X, V and A (win_takes_chord).
+    W_SZ    = 248;
 }
 
 enum WinPool { WIN_POOLED = -1; }
@@ -135,6 +137,7 @@ fn win_new(id, x, y, w, h, title): i64 {
     store64(p + W_BUF_GEN, 0);
     store64(p + W_CFD, 0);
     store64(p + W_KEYMODE, 0);
+    store64(p + W_CLIPBOARD, 0);
     # ⛔ W_PREMUL WAS MISSING HERE while every other slot was zeroed, and the allocator does not
     # cover for it: lib/alloc.cyr is a bump pointer with no memset, so an uninitialised field reads
     # whatever the previous tenant of that address left behind. A garbage premul flag routes an
@@ -407,6 +410,16 @@ fn win_translucent(win): i64 { if (win_opacity(win) < 255) { return 1; } return 
 fn win_premul(win): i64 { return load64(win + W_PREMUL); }
 fn win_set_premul(win, v): i64 { store64(win + W_PREMUL, v); return 0; }
 fn win_set_keymode(p, m) { store64(p + W_KEYMODE, m); return 0; }
+# @public — SETU_SURF_CLIPBOARD opt-in (see W_CLIPBOARD).
+fn win_clipboard(p): i64 { return load64(p + W_CLIPBOARD); }
+fn win_set_clipboard(p, v): i64 { store64(p + W_CLIPBOARD, v); return 0; }
+# @public — is Ctrl with this key the client's? 1 for a key of the clipboard (takhti says which) in a window that asked for
+# it. ⚠ The one exception to "a chord with Ctrl is the compositor's"; roadmap SK3 turns that rule round.
+fn win_takes_chord(p, usage): i64 {
+    if (win_clipboard(p) == 0) { return 0; }
+    if (takhti_key(usage) == 0) { return 0; }
+    return 1;
+}
 
 fn win_set_state(p, s) { store64(p + W_STATE, s); return 0; }
 fn win_set_agent(p, a) { store64(p + W_AGENT, a); return 0; }

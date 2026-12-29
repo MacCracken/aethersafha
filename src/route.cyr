@@ -125,6 +125,9 @@ fn route_mods(): i64 { return ae_mods; }
 # The wire carries no modifier state, so a forwarded `r` under Ctrl would be a bare `r` to the client:
 # RENAME, in crab. The modifier keys' OWN edges are not chords (`input_is_modifier`), which is how a client
 # learns Shift.
+# ⭐ ONE EXCEPTION, AND THE CLIENT HAS TO ASK FOR IT: Ctrl with C, X, V and A reaches a window that was created with
+# SETU_SURF_CLIPBOARD, as RA_KEY_TO_FOCUSED. There the key does carry that Ctrl is held (SETU_KEY_CTRL), so it is
+# not a bare letter to anybody. Every other window, and every other chord, is as it was.
 # ⚠ Rust had no compositor keys: every press went to the focused window with its modifier mask. The chord
 # set is desktop work (roadmap § "The Super key replaces Ctrl"), not parity.
 fn route_key(comp, ev): i64 {
@@ -133,13 +136,15 @@ fn route_key(comp, ev): i64 {
     if (bhumi_ev_is_key(ev) == 0) { return RouteAct.RA_NONE; }
     var usage = bhumi_key_usage(ev);
     var pressed = bhumi_key_pressed(ev);
+    var win = comp_focused_window(comp);
+    var is_clients = 0;
+    if (win != 0) { is_clients = win_takes_chord(win, usage); }
     if (route_chrome_mod() == 1) {
-        if (input_is_modifier(ev) == 0) {
+        if (input_is_modifier(ev) == 0 && is_clients == 0) {
             route_out_push(RouteAct.RA_CHORD, 0, usage, ae_mods, 0, pressed);
             return RouteAct.RA_CHORD;
         }
     }
-    var win = comp_focused_window(comp);
     if (win == 0) {
         route_out_push(RouteAct.RA_NONE, 0, usage, ae_mods, 0, pressed);
         return RouteAct.RA_NONE;

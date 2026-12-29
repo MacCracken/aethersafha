@@ -17,10 +17,11 @@
 #   ./scripts/qemu-linux-input.sh silent     # clients that connect and stop talking; the desktop runs on (D12)
 #   ./scripts/qemu-linux-input.sh gone       # a client presents and exits; its title bar says so, a live one's does not
 #   ./scripts/qemu-linux-input.sh panel      # a maximized window under the panel: its buttons show, the panel's clicks stay its own
+#   ./scripts/qemu-linux-input.sh clipboard  # Ctrl+C in one client, Ctrl+Tab, Ctrl+V in the other; Ctrl+Z reaches nobody
 #   AE_INPUT_COMPOSITOR=/path/to/aethersafha ./scripts/qemu-linux-input.sh   # judge a prebuilt binary (A/B)
 #
-# The clients are `programs/focus_client.cyr` and its `-D AE_HOSTILE`, `-D AE_SILENT`, `-D AE_STALL` and
-# `-D AE_LEAVE` builds. Screendumps, a montage and the serial log land in build/qemu-input/<scenario>/. Boot setup
+# The clients are `programs/focus_client.cyr` and its `-D AE_HOSTILE`, `-D AE_SILENT`, `-D AE_STALL`,
+# `-D AE_LEAVE` and `-D AE_CLIP` builds. Screendumps, a montage and the serial log land in build/qemu-input/<scenario>/. Boot setup
 # (OVMF, `console=tty0`, no `quiet`) is the desktop harness's, for the reasons recorded there.
 # Exit: 0 every scenario PASS · 1 at least one FAIL · 2 could not run.
 set -uo pipefail
@@ -29,7 +30,7 @@ cd "$(dirname "$0")/.."
 OUT=${AE_INPUT_OUT:-build/qemu-input}
 KERNEL=${AE_QEMU_KERNEL:-/boot/vmlinuz-linux}
 OVMF=${AE_QEMU_OVMF:-/usr/share/edk2/x64/OVMF.4m.fd}
-SCENARIOS=${*:-focus hostile sigint drag silent gone panel}
+SCENARIOS=${*:-focus hostile sigint drag silent gone panel clipboard}
 
 [ -r "$KERNEL" ] || { echo "no kernel at $KERNEL (set AE_QEMU_KERNEL)"; exit 2; }
 [ -r "$OVMF" ] || { echo "no OVMF firmware at $OVMF (set AE_QEMU_OVMF)"; exit 2; }
@@ -54,7 +55,9 @@ cyrius build -D AE_STALL programs/focus_client.cyr "$OUT/stall_client" >/dev/nul
     || { echo "stall_client build failed"; exit 2; }
 cyrius build -D AE_LEAVE programs/focus_client.cyr "$OUT/leave_client" >/dev/null 2>&1 \
     || { echo "leave_client build failed"; exit 2; }
-for b in aethersafha init focus_client hostile_client silent_client stall_client leave_client; do
+cyrius build -D AE_CLIP programs/focus_client.cyr "$OUT/clip_client" >/dev/null 2>&1 \
+    || { echo "clip_client build failed"; exit 2; }
+for b in aethersafha init focus_client hostile_client silent_client stall_client leave_client clip_client; do
     file "$OUT/$b" | grep -q 'statically linked' || { echo "$OUT/$b is NOT static — the initramfs has no loader"; exit 2; }
 done
 echo "   compositor sha256 $(sha256sum "$OUT/aethersafha" | cut -c1-16)…"

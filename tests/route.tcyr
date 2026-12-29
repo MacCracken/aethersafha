@@ -148,6 +148,34 @@ fn main(): i64 {
     assert_eq(route_mods(), 0, "  ...and lets it go");
 
     # -----------------------------------------------------------------------
+    test_group("route — the keys of the clipboard, in a window that asked for it and in no other");
+    var wn = comp_focused_window(ck);
+    assert_eq(win_clipboard(wn), 0, "a window has not asked until its client does");
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_CHORD, "Ctrl+C is a chord there");
+    win_set_clipboard(wn, 1);
+    var u = 0;
+    var passed = 0;
+    while (u < 0xE0) {
+        if (route_key(ck, bhumi_key_event(1, u)) == RouteAct.RA_KEY_TO_FOCUSED) { passed = passed + 1; }
+        u = u + 1;
+    }
+    assert_eq(passed, 4, "of all keys with Ctrl four are the window's");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x04)), RouteAct.RA_KEY_TO_FOCUSED, "  A");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_KEY_TO_FOCUSED, "  C");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x1B)), RouteAct.RA_KEY_TO_FOCUSED, "  X");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x19)), RouteAct.RA_KEY_TO_FOCUSED, "  V");
+    assert_eq(route_out_win(0), win_id(wn), "  ...to the focused window");
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x19)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and the release as well");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x14)), RouteAct.RA_CHORD, "Ctrl+Q stays the compositor's");
+    route_key(ck, bhumi_key_event(0, 0xE0));
+    # Another window in front: the asking is a window's own.
+    comp_create_window(ck, 10, 10, 200, 100, "plain");
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_CHORD, "in front of it one that did not ask");
+    route_key(ck, bhumi_key_event(0, 0xE0));
+
+    # -----------------------------------------------------------------------
     test_group("route — Rust's drag_workflow: the window follows the pointer, then stops");
     var cd = comp_new();
     var wd = comp_create_window(cd, 50, 50, 400, 300, "D");

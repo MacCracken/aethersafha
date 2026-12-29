@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.18.5**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.9.2. Written because a client could not find
+> **As of 0.18.6**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.10.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -56,7 +56,7 @@ with `SETU_SURF_FULL_KEYS` (CREATE_SURFACE flag `1`) gets presses (`mods = 1`) *
 | Ctrl+F3 | cycle the desktop theme |
 | Ctrl+F4 · Ctrl+F5 · Ctrl+F6 | close · maximize · minimize the focused window |
 | Ctrl+F7 … Ctrl+F10 | move the focused window ← → ↑ ↓ |
-| **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R |
+| **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
 | every key **press** while the launcher panel is open | the panel's own (Esc, Up, Down, Enter); releases still reach the client |
 
 **Delivered bare: everything else** — Esc, Tab, F1–F12, arrows, Enter, letters, digits.
@@ -70,11 +70,30 @@ an X. On agnos RCtrl arrives as `0xE0`, like LCtrl.
 FULL_KEYS client sees a release with no press. Every client shipped treats a stray release as a no-op.
 
 **Stability.** The claimed set changed twice: 0.16.25 put the window keys on Ctrl, 0.16.26 moved F2 and F3.
-No further change is planned, and any change will be marked ⛔ in `CHANGELOG.md`.
+No further change is planned, and any change will be marked ⛔ in `CHANGELOG.md`. (0.18.6 gave four chords to the clients that
+ask for them. For every other client the set is as it was.)
 
 **Pointer, briefly.** `SETU_INPUT_PTR_BTN` numbers buttons **1 = left, 2 = right, 3 = middle** — the kernel's bit
 order plus one, **not X11**. The wheel is its own kind (`SETU_INPUT_PTR_SCROLL`, 12). Focus, decorations and drags
 are left-button only; the other buttons are forwarded and do nothing else.
+
+## 3a. The clipboard (0.18.6)
+
+A client that was created with `SETU_SURF_CLIPBOARD` (CREATE_SURFACE flag `4`, setu 0.10.0; `setu_client_request_clipboard`
+sets it and `SETU_SURF_FULL_KEYS`) has a clipboard. **Use [takhti](https://github.com/MacCracken/takhti)** for it, which has
+the client's end and the one used here (`setu_clip_*`, `src/setu_dispatch.cyr`).
+
+- **Its four keys.** Ctrl with C, X, V and A is delivered to it, press and release, with `SETU_KEY_CTRL` (`2`) beside
+  `SETU_KEY_DOWN` (`1`) in `mods`: `3` is pressed, `2` let go. Test the bit and not for `1`. Every other chord is the
+  compositor's as before (`win_takes_chord`, `src/window.cyr`).
+- **It is told what there is** by a `SETU_CLIP_OFFER` whenever it gets the keyboard, and at every change while it has it. A
+  client that never hears one is on an older desktop, and there is no clipboard.
+- **Only the window with the keyboard** may copy or ask. From any other the messages are passed over without an answer. ⚠ A
+  new window takes the keyboard at its first present (roadmap I1), so this is no wall against a program that is up to
+  no good, only against one in the background.
+- **The desktop keeps the text**, UTF-8 of at most 65,536 bytes, after its client has gone. A client that ends right after a
+  copy calls `takhti_finish` first.
+- Without the flag nothing is sent, and the three messages are passed over. It is no reason to disconnect a client.
 
 ## Pointer
 

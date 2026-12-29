@@ -20,6 +20,10 @@
 # Built with `-D AE_LEAVE` it runs like any other for 6 s, then presents a last frame with an ORANGE border (0xFF8000),
 # leaves as docs/architecture/001-setu-client-contract.md asks a client to, and exits. Its window stays: the title
 # bar must say its client has gone, over that last frame.
+#
+# Built with `-D AE_CLIP` it asks for the clipboard (setu 0.10.0) and uses takhti as an application does: Ctrl+C copies
+# 3,000 bytes with this window's id in front, Ctrl+V pastes, and what came is judged here, byte by byte, and logged.
+# It logs every key that is no modifier as well, so the console shows which chords got through.
 
 fn fcl_say(s): i64 { return syscall(SYS_WRITE, 1, s, strlen(s)); }
 
@@ -97,6 +101,60 @@ fn fcl_report(id, what): i64 {
     return syscall(SYS_WRITE, 1, buf, n);
 }
 
+# AE_CLIP: the text of the window `id`: "window <id>: ", then a pattern up to FCL_TEXT bytes, into `buf`.
+var FCL_TEXT = 3000;
+fn fcl_text(id, buf): i64 {
+    memcpy(buf, "window ", 7);
+    var n = 7 + fmt_int_buf(id, buf + 7);
+    memcpy(buf + n, ": ", 2);
+    n = n + 2;
+    while (n < FCL_TEXT) { store8(buf + n, 33 + (n * 11 + n / 89) % 90); n = n + 1; }
+    return FCL_TEXT;
+}
+
+# The first number in `s`, and whether all of it is what fcl_text makes of that.
+fn fcl_judge(id, s, n, buf): i64 {
+    var from = 0;
+    var i = 7;
+    while (i < 12 && load8(s + i) >= 48 && load8(s + i) <= 57) { from = from * 10 + load8(s + i) - 48; i = i + 1; }
+    fcl_text(from, buf);
+    if (n != FCL_TEXT || memeq(s, buf, n) == 0) { return fcl_report(id, "PASTED something else"); }
+    var line[64];
+    memcpy(&line, "PASTED whole, from window ", 26);
+    store8(&line + 26 + fmt_int_buf(from, &line + 26), 0);
+    return fcl_report(id, &line);
+}
+
+# One record for a client with the clipboard: 1 when it was the clipboard's or a key.
+fn fcl_clip(c, t, id, m, buf): i64 {
+    var now = clock_now_ms();
+    var r = takhti_take(t, c, m, now);
+    if (r == TAKHTI_CAME) { fcl_judge(id, takhti_text(t), takhti_len(t), buf); }
+    if (r != TAKHTI_OTHER) { return 1; }
+    if (setu_msg_kind(m) != SETU_INPUT_KEY) { return 0; }
+    var usage = setu_msg_arg(m, 1);
+    var state = setu_msg_arg(m, 2);
+    if (usage >= 0xE0 || (state & SETU_KEY_DOWN) == 0) { return 1; }
+    var line[64];
+    var what = "key ";
+    if ((state & SETU_KEY_CTRL) != 0) { what = "Ctrl+key "; }
+    var k = strlen(what);
+    memcpy(&line, what, k);
+    store8(&line + k + fmt_int_buf(usage, &line + k), 0);
+    fcl_report(id, &line);
+    if ((state & SETU_KEY_CTRL) == 0) { return 1; }
+    if (takhti_key(usage) == TAKHTI_COPY) {
+        if (takhti_copy(t, c, buf, fcl_text(id, buf), now) == 1) { fcl_report(id, "COPIED"); }
+        else { fcl_report(id, "could not copy"); }
+    }
+    if (takhti_key(usage) == TAKHTI_PASTE) {
+        r = takhti_paste(t, c, now);
+        if (r == 0) { fcl_report(id, "nothing to paste"); }
+        if (r == TAKHTI_CAME) { fcl_judge(id, takhti_text(t), takhti_len(t), buf); }
+    }
+    return 1;
+}
+
 fn fcl_frame(pix, w, h, focused): i64 {
     if (focused != 0) { return fcl_draw(pix, w, h, 0x0000FF00); }    # bright green: focused
     return fcl_draw(pix, w, h, 0x00003000);                          # dim green: not focused
@@ -153,10 +211,17 @@ fn main(): i64 {
     if (buf_id < 0) { fcl_say("focus_client: buf_create failed\n"); return 1; }
     fcl_frame(pix, w, h, 0);
     setu_buf_write(buf_id, pix, nbytes);
-    if (setu_send(fd, setu_create_surface(w, h, 0)) < 0) { return 1; }
+    var flags = 0;
+    #ifdef AE_CLIP
+    flags = SETU_SURF_FULL_KEYS | SETU_SURF_CLIPBOARD;
+    var clip = takhti_new();
+    var text = alloc(FCL_TEXT + 64);
+    #endif
+    if (setu_send(fd, setu_create_surface(w, h, flags)) < 0) { return 1; }
     var reply = setu_msg_new();
     if (setu_read_msg(fd, reply) < 0) { return 1; }
     var sid = setu_msg_arg(reply, 0);
+    store64(c + SETU_C_SID, sid);
     var stride = w * 4;
     #ifdef AE_HOSTILE
     stride = 4;
@@ -180,9 +245,15 @@ fn main(): i64 {
                 if (focused != 0) { fcl_report(sid, "focus GAINED"); } else { fcl_report(sid, "focus lost"); }
             }
             if (k == SETU_CLOSE) { live = 0; }
+            #ifdef AE_CLIP
+            fcl_clip(c, clip, sid, m, text);
+            #endif
             p = setu_poll_input(fd, m);
         }
         if (p < 0) { live = 0; }                  # the compositor is gone
+        #ifdef AE_CLIP
+        takhti_tick(clip, c, clock_now_ms());
+        #endif
         fcl_frame(pix, w, h, focused);
         setu_buf_write(buf_id, pix, nbytes);
         sleep_ms(20);

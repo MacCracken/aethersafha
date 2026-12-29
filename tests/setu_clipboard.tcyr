@@ -1,0 +1,221 @@
+# aethersafha — copy in one client, paste in another, through the real dispatch.
+#
+# takhti has suites of its own for how a text travels; what is judged here is that the compositor gives it what it needs:
+# the clients' messages at any time after CREATE_SURFACE, the window with the keyboard and no other, the end of a
+# connection, and Ctrl with the four keys. ⭐ THE CLIENTS ARE takhti'S OWN END over real sockets, and what they hold in the
+# end is the oracle.
+#
+# Stdlib + [deps.*] auto-included via cyrius.cyml.
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/setu_server.cyr"
+include "src/setu_dispatch.cyr"
+include "src/setu_clients.cyr"
+
+var cb_now = 1000;
+var cb_comp = 0;
+var cb_c: i64[3];              # the clients: connection, clipboard, row in the compositor's table, texts that came
+var cb_t: i64[3];
+var cb_row: i64[3];
+var cb_came: i64[3];
+var cb_key = 0;                # the last key a client got, and its state
+var cb_state = 0;
+var cb_closed = 0;             # connections that the compositor ended
+var cb_offers = 0;
+
+# Client `i` connects and presents, with the clipboard or without.
+fn cb_connect(i, uses_it) {
+    var fds[8];
+    if (sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds) != 0) { return 0 - 1; }
+    fd_set_nonblocking(load32(&fds));
+    cb_row[i] = ae_client_accept(load32(&fds), cb_now, 60000);
+    var c = alloc(SETU_C_SZ);
+    memset(c, 0, SETU_C_SZ);
+    store64(c + SETU_C_FD, load32(&fds + 4));
+    if (uses_it == 1) { setu_client_request_clipboard(c); }
+    cb_c[i] = c;
+    cb_t[i] = takhti_new();
+    cb_came[i] = 0;
+    # As setu_client_present does it, but not waiting for the answer in between: both sides are this process.
+    setu_send(load32(&fds + 4), setu_create_surface(64, 32, load64(c + SETU_C_FLAGS)));
+    cb_frame();
+    var m = setu_msg_new();
+    setu_read_msg_ms(load32(&fds + 4), m, 1000);
+    store64(c + SETU_C_SID, setu_msg_arg(m, 0));
+    var buf = setu_buf_create(64 * 32 * 4);
+    store64(c + SETU_C_BUFID, buf);
+    var px = alloc(64 * 32 * 4);
+    setu_buf_write(buf, px, 64 * 32 * 4);
+    setu_send(load32(&fds + 4), setu_attach_buf(setu_msg_arg(m, 0), 64, 32, 256, 1, buf));
+    setu_send(load32(&fds + 4), setu_commit(setu_msg_arg(m, 0)));
+    cb_frame();
+    return setu_client_sid(c);
+}
+
+# One frame of the compositor, in main.cyr's order, and then what the clients make of it.
+var cb_prev = 0 - 1;
+fn cb_frame() {
+    cb_now = cb_now + 16;
+    setu_clip_frame(cb_comp, cb_now);
+    var i = 0;
+    while (i < chan_n) {
+        var id = ae_client_serve(cb_comp, i, 10, 10, cb_now);
+        if (id > 0) { ae_client_focus_new(cb_comp, id); }
+        i = i + 1;
+    }
+    cb_prev = setu_srv_focus_sync(cb_comp, cb_prev);
+    var m[80];
+    i = 0;
+    while (i < 3) {
+        if (cb_c[i] != 0 && setu_client_sid(cb_c[i]) != 0) {
+            loop {
+                var r = setu_client_poll_input(cb_c[i], &m);
+                if (r < 0) { cb_closed = cb_closed + 1; }
+                if (r != 1) { break; }
+                if (setu_msg_kind(&m) == SETU_CLIP_OFFER) { cb_offers = cb_offers + 1; }
+                if (setu_msg_kind(&m) == SETU_INPUT_KEY) { cb_key = setu_msg_arg(&m, 1); cb_state = setu_msg_arg(&m, 2); }
+                if (takhti_take(cb_t[i], cb_c[i], &m, cb_now) == TAKHTI_CAME) { cb_came[i] = cb_came[i] + 1; }
+            }
+            takhti_tick(cb_t[i], cb_c[i], cb_now);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn cb_frames(n) { while (n > 0) { cb_frame(); n = n - 1; } return 0; }
+fn cb_focus(i) { return comp_focus(cb_comp, comp_find_by_id(cb_comp, setu_client_sid(cb_c[i]))); }
+fn cb_holds(i, text, n) {
+    if (takhti_len(cb_t[i]) != n) { return 0; }
+    return memeq(takhti_text(cb_t[i]), text, n);
+}
+
+fn main() {
+    alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    cb_comp = comp_new();
+    var text = alloc(20001);
+    var i = 0;
+    while (i < 20000) { store8(text + i, 33 + (i * 7 + i / 90) % 90); i = i + 1; }
+
+    test_group("setu clipboard — a desktop without a client that uses it has none");
+    assert_gte(cb_connect(2, 0), 1, "a client that does not ask");
+    cb_frames(3);
+    assert_eq(setu_clip, 0, "costs nothing");
+    # What it says of a clipboard all the same is no reason to disconnect it.
+    var m[80];
+    setu_send_now(setu_client_fd(cb_c[2]), setu_clip_ask_into(&m, setu_client_sid(cb_c[2]), 1, 0, 32));
+    cb_frames(3);
+    assert_eq(cb_closed, 0, "nor is it disconnected for asking");
+    assert_eq(cb_offers, 0, "and it is told nothing");
+
+    test_group("setu clipboard — copied in one client, pasted in another");
+    assert_gte(cb_connect(0, 1), 1, "a client that asks");
+    cb_frame();
+    assert_eq(takhti_there(cb_t[0]), 1, "is told what there is, when it gets the keyboard");
+    assert_gte(cb_connect(1, 1), 1, "and another one");
+    cb_focus(0);
+    cb_frames(2);
+    assert_eq(takhti_copy(cb_t[0], cb_c[0], text, 20000, cb_now), 1, "copied");
+    i = 0;
+    while (takhti_is_kept(cb_t[0]) == 0 && i < 400) { cb_frame(); i = i + 1; }
+    assert_eq(takhti_desk_bytes(setu_clip), 20000, "the desktop has it");
+    assert_lt(i, 80, "within a second or so");
+    cb_focus(1);
+    cb_frames(2);
+    assert_eq(takhti_bytes(cb_t[1]), 20000, "the other is told");
+    takhti_paste(cb_t[1], cb_c[1], cb_now);
+    i = 0;
+    while (cb_came[1] == 0 && i < 400) { cb_frame(); i = i + 1; }
+    assert_eq(cb_holds(1, text, 20000), 1, "and has it, byte for byte");
+    # Presents go on beside it: the messages of a clipboard do not disturb the handshake.
+    setu_send(setu_client_fd(cb_c[1]), setu_attach_buf(setu_client_sid(cb_c[1]), 64, 32, 256, 1, load64(cb_c[1] + SETU_C_BUFID)));
+    takhti_paste(cb_t[1], cb_c[1], cb_now);
+    cb_frame();
+    setu_send(setu_client_fd(cb_c[1]), setu_commit(setu_client_sid(cb_c[1])));
+    cb_frames(80);
+    assert_eq(cb_came[1], 2, "a paste between an attach and its commit");
+    assert_eq(cb_closed, 0, "and every client is still there");
+
+    test_group("setu clipboard — only the window with the keyboard");
+    cb_focus(2);
+    cb_frames(2);
+    takhti_paste(cb_t[1], cb_c[1], cb_now);
+    cb_frames(200);
+    assert_eq(cb_came[1], 2, "a client behind reads nothing");
+    takhti_copy(cb_t[1], cb_c[1], "from behind", 11, cb_now);
+    cb_frames(200);
+    assert_eq(takhti_desk_bytes(setu_clip), 20000, "and changes nothing");
+    assert_eq(cb_offers > 0, 1, "those that asked were told");
+    var before = cb_offers;
+    cb_focus(2);
+    cb_frames(5);
+    assert_eq(cb_offers, before, "the one that did not is not");
+
+    test_group("setu clipboard — Ctrl with a key of the clipboard, on the wire");
+    cb_focus(0);
+    cb_frames(2);
+    assert_eq(setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 1), 1, "Ctrl+C goes to the client");
+    cb_frame();
+    assert_eq(cb_key, 0x06, "by its usage");
+    assert_eq(cb_state, SETU_KEY_DOWN | SETU_KEY_CTRL, "pressed, with Ctrl");
+    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(0, 0x06), 1);
+    cb_frame();
+    assert_eq(cb_state, SETU_KEY_CTRL, "let go, with Ctrl");
+    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 0);
+    cb_frame();
+    assert_eq(cb_state, SETU_KEY_DOWN, "without Ctrl it is a key like any other");
+    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0xE1), 1);
+    cb_frame();
+    assert_eq(cb_state, SETU_KEY_DOWN, "and Shift beside Ctrl is Shift");
+    cb_focus(2);
+    cb_frame();
+    cb_key = 0;
+    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 1);
+    cb_frame();
+    assert_eq(cb_state, 0, "a client that did not ask gets what it always got");
+
+    test_group("setu clipboard — a copy outlives its client");
+    cb_focus(0);
+    cb_frames(2);
+    takhti_copy(cb_t[0], cb_c[0], "the last word", 13, cb_now);
+    i = 0;
+    while (takhti_is_kept(cb_t[0]) == 0 && i < 100) { cb_frame(); i = i + 1; }
+    setu_client_close(cb_c[0]);
+    cb_c[0] = 0;
+    cb_frames(5);
+    assert_eq(takhti_desk_bytes(setu_clip), 13, "it is there after the end");
+    assert_eq(load64(setu_clip + _TD_FROM_FD), 0, "and nothing points to the closed connection");
+    cb_focus(1);
+    cb_frames(2);
+    takhti_paste(cb_t[1], cb_c[1], cb_now);
+    cb_frames(10);
+    assert_eq(cb_holds(1, "the last word", 13), 1, "for the next one");
+    # The next client gets the number of the closed connection. It is not taken for the old one.
+    assert_gte(cb_connect(0, 0), 1, "a new client that does not ask");
+    cb_focus(0);
+    before = cb_offers;
+    cb_frames(5);
+    assert_eq(cb_offers, before, "is told nothing");
+
+    test_group("setu clipboard — a frame costs the heap nothing");
+    cb_focus(1);
+    cb_frames(3);
+    var used = alloc_used();
+    i = 0;
+    while (i < 20) {
+        takhti_copy(cb_t[1], cb_c[1], text, 3000 + i, cb_now);
+        cb_frames(12);
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - used, 0, "twenty copies, and the frames they take: 0 B");
+    assert_eq(takhti_desk_bytes(setu_clip), 3019, "and the last copy is there");
+    #endif
+    var f = assert_summary();
+    if (f != 0) { return 1; }
+    return 0;
+}
+var r = main();
+sys_exit_group(r);

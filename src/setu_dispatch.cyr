@@ -106,6 +106,7 @@ fn setu_srv_commit_from_create(m, cfd, comp, out4): i64 {
     var pmul = 0;
     if ((setu_msg_arg(m, 2) & SETU_SURF_PREMULTIPLIED) != 0) { pmul = 1; }
     win_set_premul(win, pmul);
+    setu_clip_flag(win, setu_msg_arg(m, 2));
     if (setu_srv_write_frame(cfd, setu_surface_created(win_id(win))) < 0) { return 0 - 7; }
 
     var am = setu_msg_new();
@@ -541,6 +542,51 @@ var setu_hs_stale = 0;         # one-shot: a resync happened, i.e. the ring real
 # (a stack buffer) a take allocates nothing.
 var setu_hs_msg = 0;
 
+# ============================================================================================
+# THE CLIPBOARD (setu 0.10.0, takhti) — the desktop keeps what is copied, so it is there when its program is not
+# ============================================================================================
+# takhti has the desktop's end: what is kept, how it is fetched and handed out, and who may. What is here is only the
+# wire to it. A client that did not ask for the clipboard is told nothing, and what it says of one is passed over.
+# ⚠ MADE WITH THE FIRST CLIENT THAT ASKS: two buffers of 64 KB that a desktop without one never needs.
+var setu_clip = 0;
+var setu_clip_now = 0;         # the clock of the frame that is served, for what a message sets a time for
+
+# CREATE_SURFACE's flags: does this window use the clipboard?
+fn setu_clip_flag(win, flags): i64 {
+    win_set_clipboard(win, 0);
+    if ((flags & SETU_SURF_CLIPBOARD) == 0) { return 0; }
+    if (setu_clip == 0) { setu_clip = takhti_desk_new(); }
+    if (setu_clip != 0) { win_set_clipboard(win, 1); }
+    return 0;
+}
+
+# A record from `cfd`: 1 when it is one of the clipboard's, also one that is refused, else 0.
+fn setu_clip_take(cfd, m): i64 {
+    if (setu_clip != 0) { return takhti_desk_take(setu_clip, cfd, m, setu_clip_now); }
+    var kind = setu_msg_kind(m);
+    if (kind == SETU_CLIP_OFFER || kind == SETU_CLIP_ASK || kind == SETU_CLIP_TEXT) { return 1; }
+    return 0;
+}
+
+# @public — once a frame: who has the keyboard now, and what the clock brings. Before the clients are served.
+fn setu_clip_frame(comp, now): i64 {
+    setu_clip_now = now;
+    if (setu_clip == 0) { return 0; }
+    var win = comp_focused_window(comp);
+    var fd = 0;
+    var id = 0;
+    if (win != 0) { if (win_clipboard(win) == 1) { fd = win_cfd(win); id = win_id(win); } }
+    if (fd == 0) { id = 0; }
+    takhti_desk_focus(setu_clip, fd, id);
+    return takhti_desk_tick(setu_clip, now);
+}
+
+# @public — the connection `fd` is about to be closed. ⛔ Before it is: the next client gets the same number.
+fn setu_clip_gone(fd): i64 {
+    if (setu_clip == 0) { return 0; }
+    return takhti_desk_gone(setu_clip, fd);
+}
+
 # Take ONE record off `cfd` and advance `st`. Reads no buffer and maps nothing: an ATTACH becomes the
 # pending attach, a COMMIT commits it (HS_ST_DUE), and `setu__hs_apply` does the rest.
 # -> 0, or a negative handshake code. `setu_hs_consumed` says whether a record was taken.
@@ -555,6 +601,9 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
     # disappears into the diagnostic. A read is not a peek on a record transport.
     if (p < 0) { return 0 - 6; }
     setu_hs_consumed = 1;
+    # ⛔ BEFORE THE STATE IS ASKED. The clipboard's messages are no part of the handshake, come at any time, and in state 3
+    # would read as HS_BAD, for which an accepted client is disconnected.
+    if (setu_clip_take(cfd, m) == 1) { return 0; }
     var state = load64(st + HS_ST_STATE);
     var act = setu_hs_action(state, setu_msg_kind(m));
 
@@ -597,6 +646,7 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
         var pmul = 0;
         if ((setu_msg_arg(m, 2) & SETU_SURF_PREMULTIPLIED) != 0) { pmul = 1; }
         win_set_premul(win, pmul);
+        setu_clip_flag(win, setu_msg_arg(m, 2));
         # ⚠ RECORDED BEFORE THE REPLY (0.17.6). A reply that cannot be written (-7: the client hung up after
         # sending CREATE_SURFACE) still leaves this window minted, and a caller that disconnects the client
         # must be able to find it to release it. The state stays 0 until the reply is out.
@@ -876,7 +926,11 @@ fn setu_srv_serve_accepted_at(cfd, comp, fb, dstx, dsty): i64 {
 # byte-identical to the pre-0.5.0 behaviour. No-op if the focused window has no
 # client (win_cfd == 0) or nothing is focused. keysym = the bhumi HID
 # usage. Returns 1 if a key was forwarded, else 0. This is the S->C leg of setu input.
-fn setu_srv_forward_key(comp, ev): i64 {
+fn setu_srv_forward_key(comp, ev): i64 { return setu_srv_forward_key_ctrl(comp, ev, 0); }
+
+# The same with whether Ctrl is held, which a key of the clipboard says in a window that asked for that (SETU_KEY_CTRL
+# beside SETU_KEY_DOWN). For every other key and window the argument changes nothing.
+fn setu_srv_forward_key_ctrl(comp, ev, ctrl): i64 {
     var win = comp_focused_window(comp);
     if (win == 0) { return 0; }
     var cfd = win_cfd(win);
@@ -887,6 +941,7 @@ fn setu_srv_forward_key(comp, ev): i64 {
     var usage = bhumi_key_usage(ev);
     var val = 0;                                         # press-only surface: mods stays 0
     if (win_keymode(win) == 1) { val = pressed; }        # FULL_KEYS: mods = make/break (1/0)
+    if (ctrl == 1) { if (win_takes_chord(win, usage) == 1) { val = val | SETU_KEY_CTRL; } }
     ae_send(cfd, SETU_INPUT_KEY, win_id(win), usage, val, 0);
     return 1;
 }

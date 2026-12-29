@@ -532,6 +532,7 @@ fn ae_client_retire(comp, i, why, now_ms): i64 {
         if (win_cfd(win) == fd) { win_set_cfd(win, 0); }
         ae_client_orphan(comp, win);
     }
+    setu_clip_gone(fd);
     sys_close(fd);
     store64(&chan_fd + i * 8, 0 - 1);
     return 0;

@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.18.6] - 2026-12-28 — a clipboard
+
+> Text copied in one program can be pasted in another, also when the first one has ended. A program has to ask for it when
+> it makes its window, and none does yet. For those that do not, nothing changes. Cyrius stays at 6.7.24.
+
+### Added — the desktop keeps what is copied
+
+- **The desktop's end of [takhti](https://github.com/MacCracken/takhti) 0.1.0**, over the clipboard messages of setu 0.10.0:
+  `setu_clip_flag`, `setu_clip_take`, `setu_clip_frame` and `setu_clip_gone` in `src/setu_dispatch.cyr`. Only the window with
+  the keyboard can copy or ask, a text is kept only when all of it is there and is UTF-8, and a client that hangs holds up
+  nothing. It costs a desktop without such a client nothing, and with one two buffers of 64 KB, once.
+- **Ctrl with C, X, V and A reaches a client that asked for the clipboard**, press and release, and says that Ctrl is held
+  (`SETU_KEY_CTRL`). This is the one exception to "a chord is swallowed whole" and a window's own choice; roadmap SK1 to SK4,
+  which turn that rule round for everybody, are as open as before. `win_takes_chord` in `src/window.cyr` is where it is made,
+  `route_key` and `setu_srv_forward_key_ctrl` ask it.
+- ⚠ **A new window still takes the keyboard at its first present** (roadmap I1), so a program that opens one can read what was
+  copied. The rule keeps out those in the background.
+
+### Changed — setu 0.9.2 to 0.10.0, and takhti 0.1.0 is new
+
+- setu's three clipboard messages decode now, where they were skipped as garbled. They are taken before the handshake looks at
+  a record: in its last state it disconnects an accepted client for a kind it does not expect.
+
+### Tests
+
+- `tests/setu_clipboard.tcyr` (32): two clients and a third that does not ask, over sockets and through the real dispatch: a
+  copy of 20,000 bytes, a paste between an attach and its commit, what a client in the background tries, the end of a client,
+  and its connection's number given to the next one.
+- `route`: of all keys with Ctrl, four are the window's that asked, and none in front of a window that did not.
+- **`scripts/qemu-linux-input.sh clipboard`**: Ctrl+C in one client, Ctrl+Tab, Ctrl+V in the other, by real keys on the real
+  desktop, and Ctrl+Z, which reaches nobody. The seven older scenarios pass as well.
+
 ## [0.18.5] - 2026-12-26 — six deps to their latest tags, and "—" is drawn
 
 > Titles, notifications and the launcher can show about 135 characters that used to be a blank, "—", "→", "•", "✓" and curly
