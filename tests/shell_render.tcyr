@@ -68,7 +68,7 @@ fn main() {
     var fb = bhumi_fb_new(200, 40);
     assert(fb != 0, "framebuffer allocated");
     bhumi_fb_clear(fb, 0);
-    render_shell_panel(fb, shell);
+    render_shell_panel(fb, shell, 0);
     # ⛔ THE ACTIVE THEME'S TOKEN, NOT A LITERAL (0.16.4). This read `bhumi_xrgb(28, 30, 38)` — the
     # colour the panel used to hardcode — and that literal was the test-side half of the defect M7-F
     # closed: the panel was the ONE surface M7-E's runtime theme switching could not repaint, so

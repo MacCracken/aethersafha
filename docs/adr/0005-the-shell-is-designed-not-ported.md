@@ -31,7 +31,8 @@ What that supersedes, as each part ships:
 | **The launcher's selected row** | a slightly lighter fill | A bar of ink with the text in the panel's colour | SH4 |
 | **Notice stripes** | critical, high, normal, low in alert, accent, hairline, mute | in alert, ink, mute, hairline: each quieter than the one before | SH4 |
 | **The panel** | Rust: gauges without a name | A window list, a clock, named status, a way to leave | SH1, SH2 |
-| **Ctrl+Tab** | Rust: the window raised longest ago | The window you were in before | SH1 |
+| **Ctrl+Tab** | Rust: the window raised longest ago | The window you were in before; again with Ctrl held, the one before that | SH1 |
+| **Two windows of one title** | Rust: the same caption | The second one is "puka 2", on its title bar and in the list | SH1 |
 | **The welcome card** | Rust: a notice at every start that never leaves | Gone. An empty desktop says how to start instead | SH6 |
 
 A row counts from the release that ships it. Until then the old behaviour stands and its tests hold it.

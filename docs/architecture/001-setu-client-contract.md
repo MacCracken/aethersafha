@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.2**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
+> **As of 0.19.3**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -53,7 +53,7 @@ them. Without them a program shows no caret and no accent, and lets go of every 
 | keys | does |
 |---|---|
 | Ctrl+Q | quit the desktop |
-| Ctrl+Tab | focus the next window |
+| Ctrl+Tab | focus the window used before this one; again with Ctrl held, the one before that |
 | Ctrl+F2 | open the application launcher |
 | Ctrl+F3 | cycle the desktop theme |
 | Ctrl+F4 · Ctrl+F5 · Ctrl+F6 | close · maximize · minimize the focused window |

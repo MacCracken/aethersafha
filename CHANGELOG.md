@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.3] - 2026-12-29 — every window has a name on the panel
+
+> SH1 of the 0.19.x line: a list of the windows that are open, and a key back to the last one.
+
+### Added
+
+- **The panel lists every window**, by name, in the order they were opened. A click on a name goes to its window. The one that has the
+  keyboard stands on another ground, with the accent under it. Changing the focus moves nothing in the list.
+- **A window that is put away stays in it**, as `[crab]`, and a click brings it back. One whose program has gone says `(gone)`. Until now
+  Ctrl+Tab was the only way back to a minimized window.
+- **Two windows of one program are told apart**: `puka` and `puka 2`, in the list and on their title bars. A window keeps its number while it
+  is open.
+- When the names need more room than there is, the short ones stay whole and the long ones share the rest: `a very lo…`.
+
+### Changed
+
+- ⚠ **Ctrl+Tab goes back to the window you were in before**, so pressed twice it returns. It took the one that was raised longest ago, and with
+  three windows open two presses ended in the third. Hold Ctrl and press Tab again to go further back. A window that is only passed is left
+  as it was, put away if it was.
+- **The panel is a picture of its own**, drawn again only when something on it changes. On a GPU frame `#87` copies it as one packet, from one `#86`
+  slot, and it takes no fill and no run of text. A frame has room for 48 runs, and 16 windows with four notices and the launcher would have needed 50 and more.
+  Without a slot, or after a refusal, it goes through the queues as before.
+- The number of agents stands left of the net dot, and all text on the panel is on one line. The percentages were 4 px lower.
+
+### Tests
+
+`tests/winlist.tcyr` is new, 240 assertions. After each of 1,000 random steps the entries are the windows that are open, in the order they were opened,
+no change of focus has moved one, and Ctrl+Tab and the clicks go where a history of the suite's own says. The picture is compared with a panel drawn
+afresh after each thing on it changes. 49 faults put in on purpose each make a test fail.
+`scripts/qemu-linux-input.sh list` is new: clicks on the list with a real mouse, judged by what the clients are told. All nine scenarios pass.
+
+The GPU path was compiled for Linux with stand-ins for the kernel's calls: 80 random desktops are the CPU's picture in both flip buffers, and a refused copy,
+a refused upload and a missing slot each recover. ⚠ It has not run on a GPU. Seen on agnos 1.59.0 in QEMU on 2026-12-29, with three crabs and a puka.
+
 ## [0.19.2] - 2026-12-29 — a program is told when the launcher has the keys
 
 ### Fixed

@@ -804,6 +804,15 @@ var ae_gpu_plan_n = 0;             # window count the plan was computed against 
 var ae_gpu_alpha_chrome = 0;
 fn ae_gpu_alpha_chrome_on(): i64 { return ae_gpu_alpha_chrome; }
 
+# ⭐ THE SHELL PANEL IS A PICTURE OF ITS OWN, drawn again only when something on it changes (shell_render.cyr), and put on
+# the frame whole. ⛔ A list of 16 windows beside 16 titles, four notices and the launcher is more than the 48 runs of
+# text a GPU frame has room for. As a picture the panel takes none, and `#87` copies its rows as one packet.
+# The state is here for the reason `ae_gpu_frame_ok` is: gpu.cyr sends it and shell_render.cyr draws it.
+var ae_pan_fb = 0;          # the picture, PANEL_H rows as wide as the screen; 0 until the first one
+var ae_pan_serial = 0;      # counts the pictures drawn, so that gpu.cyr uploads each once
+var ae_pan_gpu = 0;         # per frame, from the plan: 1 = `#87` can put it there
+var ae_pan_due = 0;         # per frame: 1 = it is left to `#87`, and nothing else has drawn the panel
+
 # Damage tracker — a per-frame dirty-rect bounding box (parity: DamageTracker).
 enum DmgOff {
     D_VALID = 0;
@@ -1387,6 +1396,32 @@ fn rend_gone_caption(dst, title, box_w): i64 {
     return 4;
 }
 
+# The number a window has beside others of its title: " 2", or "" for the first one. -> bytes.
+fn rend_nth_into(dst, win): i64 {
+    store8(dst, 0);
+    var n = win_nth(win);
+    if (n < 2) { return 0; }
+    var d[24];
+    var k = 0;
+    while (n > 0) { store8(&d + k, 48 + n % 10); n = n / 10; k = k + 1; }
+    store8(dst, 32);
+    var i = 0;
+    while (i < k) { store8(dst + 1 + i, load8(&d + k - 1 - i)); i = i + 1; }
+    store8(dst + 1 + k, 0);
+    return k + 1;
+}
+
+# What a window is called: its title, and its number if it has one ("puka 2"). Into `dst` (AE_NAME_CAP_B bytes). -> `dst`
+# ⭐ The title bar and the panel's list say the same, or nobody could tell which entry is which window.
+# ⚠ Of a longer title the first AE_TEXT_CHARS cells, which is as many as a caption shows.
+fn rend_name_into(dst, win): i64 {
+    var t = win_title(win);
+    var n = 0;
+    if (t != 0) { n = utf8_offset(t, AE_TEXT_CHARS); memcpy(dst, t, n); }
+    rend_nth_into(dst + n, win);
+    return dst;
+}
+
 # render_title(fb, win, color): draw the window's caption in its titlebar. -> width drawn, px.
 #
 # ⭐ A WINDOW WHOSE CLIENT HAS GONE SAYS SO (ADR 0003). Same run, same colour, same grid as a live title, so a CPU frame
@@ -1404,15 +1439,18 @@ fn rend_gone_caption(dst, title, box_w): i64 {
 # lose rows without per-run stride surgery — and neither the mover nor the spawn cascade puts one there.
 fn render_title(fb, win, color): i64 {
     var cap[AE_TEXT_CAP_B];                         # function-local => AE_TEXT_CAP_B BYTES
+    var named[AE_NAME_CAP_B];
     var tx = deco_title_x(win);
     var n = 0;
+    var title = win_title(win);
+    if (win_nth(win) > 1) { title = rend_name_into(&named, win); }
     if (win_gone(win) > 0) {
         var bw = deco_title_w(win);
         var vis = bhumi_fb_width(fb) - tx - 1;      # -1: only a cell WHOLLY on the framebuffer is drawn, gap and all
         if (vis < bw) { bw = vis; }
-        n = rend_gone_caption(&cap, win_title(win), bw);
+        n = rend_gone_caption(&cap, title, bw);
     } else {
-        n = rend_title_caption(&cap, win_title(win), deco_title_w(win));
+        n = rend_title_caption(&cap, title, deco_title_w(win));
     }
     var k = 0;                                      # the first cell wholly right of x = 0
     if (tx < 0) { k = (FONT_ADV - 1 - tx) / FONT_ADV; }
@@ -1650,6 +1688,7 @@ fn rend_frame_damage(comp, fb, bg): i64 {
     # every title on top of the next one.
     ae_text_reset();
     ae_rect_reset();
+    ae_pan_due = 0;
     # ⚠ Cleared with the queues they index, in the same place and for the same reason: a mark that
     # outlived its queue would slice this frame's rects at last frame's window boundaries.
     ae_marks_reset();
@@ -1973,6 +2012,8 @@ enum AeText {
     AE_TEXT_CAP_B    = 264;
     AE_TEXT_ELLIPSIS = 0x2026;   # U+2026 HORIZONTAL ELLIPSIS — a cut caption's last cell
     AE_GONE_CELLS    = 7;        # " (gone)", the end of a caption whose window has lost its client
+    # Bytes of what a window is called: AE_TEXT_CHARS cells of its title, and room for what stands around it.
+    AE_NAME_CAP_B    = 304;
 }
 var ae_text_n = 0;
 var ae_text_x[48];

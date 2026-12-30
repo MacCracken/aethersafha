@@ -23,6 +23,8 @@
 # ⚠ Bounds are PARAMETERS, as in input.cyr: the screen geometry is a main.cyr global declared after this
 # file is included, and Cyrius resolves forward references to functions but not to variables.
 
+include "src/winlist.cyr"
+
 # What the router decided, and the payload each kind carries in the outcome's fields (win, x, y, btn, val).
 # A button transition always names its wire button in `btn` and 1 down / 0 up in `val`.
 enum RouteAct {
@@ -52,6 +54,8 @@ enum RouteAct {
     # A key while the chrome modifier is held — the compositor's, never a client's (0.16.25):
     # x = usage; y = held modifiers; val = pressed.
     RA_CHORD           = 12;
+    # A press on the panel's window list, already applied: win has the focus.
+    RA_LIST            = 13;
 }
 
 # One outcome record. ⚠ MODULE SCOPE: `var X[N]` is N x u64 here, so 48 slots = 8 records of RO_SZ bytes.
@@ -133,6 +137,8 @@ fn route_mods(): i64 { return ae_mods; }
 fn route_key(comp, ev): i64 {
     route_out_clear();
     ae_mods = input_mod_track(ae_mods, ev);
+    # ⭐ LETTING GO OF Ctrl IS WHAT ENDS A WALK OF Ctrl+Tab: the next one starts from the window that has the focus now.
+    if (route_chrome_mod() == 0) { comp_walk_end(comp); }
     if (bhumi_ev_is_key(ev) == 0) { return RouteAct.RA_NONE; }
     var usage = bhumi_key_usage(ev);
     var pressed = bhumi_key_pressed(ev);
@@ -438,6 +444,17 @@ fn route_left_press(comp, sw, sh): i64 {
     ae_ptr_chrome = 0;
     var px = input_ptr_x();
     var py = input_ptr_y();
+    # ⭐ AN ENTRY OF THE WINDOW LIST: go to its window. A minimized one comes back; the one that has the focus keeps it.
+    # ⚠ The list is where the last frame drew it, so a window that closed since is not there to be found.
+    if (py < PANEL_H) {
+        var lid = wl_at(px);
+        var li = 0 - 1;
+        if (lid != 0) { li = comp_find_by_id(comp, lid); }
+        if (li >= 0) {
+            comp_focus(comp, li);
+            return route_window_action(RouteAct.RA_LIST, lid);
+        }
+    }
     var win = route_window_at(comp, px, py);
     if (win == 0) {
         route_out_push(RouteAct.RA_NONE, 0, 0, 0, INPUT_BTN_LEFT, 1);

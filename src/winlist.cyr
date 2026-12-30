@@ -1,0 +1,149 @@
+# aethersafha — the window list: one labelled entry on the shell panel for every window, in opening order (SH1).
+#
+# ⭐ AN ENTRY STAYS WHERE IT IS. The order is the one the windows were opened in (`comp_order`), so changing the focus,
+# raising, minimizing and losing a client move nothing. An entry leaves with its window, and those after it close up.
+# Nothing is merged: two windows of one program are two entries, "puka" and "puka 2".
+#
+# ⛔ WHERE THE ENTRIES ARE IS SETTLED ONCE, BY `wl_layout`, when the panel is drawn. The click asks the same numbers
+# (`wl_at`), and works nothing out for itself: two answers to "which entry is here" are free to disagree, and the
+# disagreement is a click that goes to the wrong window.
+#
+# Its own file, after render.cyr and before route.cyr: the router asks where the entries are, and shell_render.cyr draws
+# them.
+
+enum WinListK {
+    WL_MAX    = 64;   # entries drawn at most: AE_MARK_MAX, the windows a GPU frame can mark
+    WL_PAD    = 10;   # px left and right of a label
+    WL_PAD_S  = 4;    # the same where the panel is crowded
+    WL_LINE   = 1;    # the hairline after each entry
+}
+
+var ae_wl_n = 0;
+var ae_wl_id[64];
+var ae_wl_x[64];
+var ae_wl_w[64];
+
+fn wl_count(): i64 { return ae_wl_n; }
+fn wl_id(i): i64 { return load64(&ae_wl_id + i * 8); }
+fn wl_x(i): i64 { return load64(&ae_wl_x + i * 8); }
+fn wl_w(i): i64 { return load64(&ae_wl_w + i * 8); }
+
+# The label of `win` in at most `cells` cells, into `dst` (AE_NAME_CAP_B bytes). -> its length in cells.
+#   puka 2        a window
+#   [puka 2]      a minimized one
+#   puka (gone)   one whose client has gone
+# ⛔ THE TITLE GIVES WAY FIRST, with a '…' for what is missing: "pu… 2" is still the second one, and "puka…" is not. Where
+# not even two cells are left for it, the label is cut off at its end.
+fn wl_label(dst, win, cells): i64 {
+    var end[40];
+    var away = win_state(win) == WinState.WS_MINIMIZED;
+    var e = rend_nth_into(&end, win);
+    if (win_gone(win) > 0) { memcpy(&end + e, " (gone)", 8); e = e + 7; }
+    if (away == 1) { memcpy(&end + e, "]", 2); e = e + 1; }
+    var t = win_title(win);
+    if (t == 0) { t = ""; }
+    if (cells > AE_TEXT_CHARS) { cells = AE_TEXT_CHARS; }
+    var have = utf8_count(t);
+    var room = cells - e - away;
+    var keep = have;
+    if ((have > room) && (room >= 2)) { keep = room - 1; }
+    if (keep > AE_TEXT_CHARS) { keep = AE_TEXT_CHARS; }
+    var at = 0;
+    if (away == 1) { store8(dst, 91); at = 1; }
+    var n = utf8_offset(t, keep);
+    memcpy(dst + at, t, n);
+    at = at + n;
+    if ((have > keep) && (room >= 2)) { at = at + utf8_encode(dst + at, AE_TEXT_ELLIPSIS); }
+    memcpy(dst + at, &end, e + 1);
+    var all = utf8_count(dst);
+    if (all > cells) { store8(dst + utf8_offset(dst, cells), 0); all = cells; }
+    return all;
+}
+
+# The cells of a label that nothing cuts.
+fn wl_label_cells(win): i64 {
+    var l[AE_NAME_CAP_B];
+    return wl_label(&l, win, AE_TEXT_CHARS);
+}
+
+# The px left and right of a label in an entry `w` px wide, and the cells that are left for it.
+fn wl_pad(w): i64 {
+    if (w < 5 * FONT_ADV + 2 * WL_PAD) { return WL_PAD_S; }
+    return WL_PAD;
+}
+fn wl_cells(w): i64 { return (w - 2 * wl_pad(w)) / FONT_ADV; }
+
+# The widest an entry may be, so that `n` of them with the widths at `want` fit in `room` px: the narrow ones keep their
+# width, and the wide ones share what is left.
+fn wl_share(want, n, room): i64 {
+    var most = 0;
+    var sum = 0;
+    var i = 0;
+    while (i < n) {
+        var w = load64(want + i * 8);
+        sum = sum + w;
+        if (w > most) { most = w; }
+        i = i + 1;
+    }
+    if (sum <= room) { return most; }
+    var cap = room / n;
+    loop {
+        var left = room;
+        var wide = 0;
+        i = 0;
+        while (i < n) {
+            var w2 = load64(want + i * 8);
+            if (w2 <= cap) { left = left - w2; } else { wide = wide + 1; }
+            i = i + 1;
+        }
+        if (wide == 0) { return cap; }
+        if (left / wide <= cap) { return cap; }
+        cap = left / wide;
+    }
+    return cap;
+}
+
+# Place an entry for every window of `comp` between the columns `x0` and `x1`. -> how many.
+# ⚠ An entry has room for one letter at least. A panel too narrow for that many leaves the last ones out.
+fn wl_layout(comp, x0, x1): i64 {
+    var want[512];                       # function scope: WL_MAX x 8 BYTES
+    ae_wl_n = 0;
+    if (comp == 0) { return 0; }
+    var v = comp_order(comp);
+    var n = vec_len(v);
+    var least = FONT_ADV + 2 * WL_PAD_S + WL_LINE;
+    if (x1 - x0 < least) { return 0; }
+    if (n > WL_MAX) { n = WL_MAX; }
+    if (n > (x1 - x0) / least) { n = (x1 - x0) / least; }
+    if (n == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        store64(&want + i * 8, wl_label_cells(vec_get(v, i)) * FONT_ADV + 2 * WL_PAD);
+        i = i + 1;
+    }
+    var cap = wl_share(&want, n, x1 - x0 - n * WL_LINE);
+    var x = x0;
+    i = 0;
+    while (i < n) {
+        var w = load64(&want + i * 8);
+        if (w > cap) { w = cap; }
+        store64(&ae_wl_id + i * 8, win_id(vec_get(v, i)));
+        store64(&ae_wl_x + i * 8, x);
+        store64(&ae_wl_w + i * 8, w);
+        x = x + w + WL_LINE;
+        i = i + 1;
+    }
+    ae_wl_n = n;
+    return n;
+}
+
+# The window whose entry has the column `px`, by id, or 0. ⚠ The rows are the caller's: the panel's, all of them, so that
+# the screen's edge is part of the entry.
+fn wl_at(px): i64 {
+    var i = 0;
+    while (i < ae_wl_n) {
+        if ((px >= wl_x(i)) && (px < wl_x(i) + wl_w(i) + WL_LINE)) { return wl_id(i); }
+        i = i + 1;
+    }
+    return 0;
+}

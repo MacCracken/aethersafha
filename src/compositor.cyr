@@ -60,7 +60,15 @@ enum CompOff {
     C_AGENT      = 40;   # agent_aware_mode (0/1)
     C_SECURE     = 48;   # secure_mode (0/1)
     C_A11Y       = 56;   # *AxTree the windows are mirrored into, 0 = none (borrowed: the desktop owns it)
-    C_SZ         = 64;
+    # ⭐ THE SAME WINDOWS IN OPENING ORDER, for the panel's list (roadmap SH1). `C_WINDOWS` is the stacking order, and
+    # every focus change moves a window in it.
+    C_ORDER      = 64;
+    # The walk of one held Ctrl (`comp_walk_step`): the stack as it was, top first, and which of them was put away. Both
+    # are empty when nobody walks. C_WALK_AT is the place in them that has the focus now.
+    C_WALK       = 72;
+    C_WALK_MIN   = 80;
+    C_WALK_AT    = 88;
+    C_SZ         = 96;
 }
 
 # comp_new() -> *Compositor (0 on OOM). Starts with Rust's four default workspaces
@@ -83,6 +91,10 @@ fn comp_new(): i64 {
     store64(c + C_AGENT, 0);
     store64(c + C_SECURE, 0);
     store64(c + C_A11Y, 0);
+    store64(c + C_ORDER, vec_new());
+    store64(c + C_WALK, vec_new());
+    store64(c + C_WALK_MIN, vec_new());
+    store64(c + C_WALK_AT, 0);
     return c;
 }
 
@@ -107,6 +119,29 @@ fn comp_windows(c)  { return load64(c + C_WINDOWS); }
 fn comp_count(c)    { return vec_len(load64(c + C_WINDOWS)); }
 fn comp_focused(c)  { return load64(c + C_FOCUSED); }
 fn comp_get(c, i)   { return vec_get(load64(c + C_WINDOWS), i); }
+# Every window on the desktop, the first opened first: a minimized one too, and one whose client has gone.
+fn comp_order(c)    { return load64(c + C_ORDER); }
+
+# The number for a window that is about to open: the lowest that no open window of the same title has.
+fn comp__nth(c, title): i64 {
+    if (title == 0) { return 1; }
+    var v = comp_order(c);
+    var n = 1;
+    loop {
+        var taken = 0;
+        var i = 0;
+        while (i < vec_len(v)) {
+            var w = vec_get(v, i);
+            if ((win_nth(w) == n) && (win_title(w) != 0)) {
+                if (streq(win_title(w), title) == 1) { taken = 1; }
+            }
+            i = i + 1;
+        }
+        if (taken == 0) { return n; }
+        n = n + 1;
+    }
+    return n;
+}
 
 # --- workspaces -----------------------------------------------------------
 fn comp_workspaces(c)      { return load64(c + C_WORKSPACES); }
@@ -250,7 +285,10 @@ fn comp_mint_window(c, w, h, title): i64 {
 # decides (`comp_create_window` focuses it; a setu client's first present does, in setu_clients.cyr).
 fn comp_map_window(c, win): i64 {
     var id = win_id(win);
+    comp_walk_end(c);
     vec_push(load64(c + C_WINDOWS), win);
+    win_set_nth(win, comp__nth(c, win_title(win)));
+    vec_push(comp_order(c), win);
     var aw = comp_get_workspace(c, load64(c + C_ACTIVE_WS));
     if (aw != 0) {
         vec_push(wsp_windows(aw), id);
@@ -277,11 +315,18 @@ fn comp_map_window(c, win): i64 {
 # `comp_focused_window` is the safe accessor and is what everything uses.
 # ⚠ Already-on-top is a genuine no-op, not a special case: `comp_add` focuses `count-1` immediately, and
 # re-raising the last element would otherwise churn the vector on every click.
+# ⚠ It ends a walk of Ctrl+Tab: whatever moves the focus otherwise, a click or a window that opened, is where the next
+# one starts from.
 # ⛔ 0.16.30 — A MINIMIZED WINDOW NEVER HOLDS FOCUS, so focusing one restores it. This is the way back
 # from minimize (Ctrl+Tab reaches it); before, Ctrl+Tab focused it and keys went into a window nobody
 # could see. Its rect is damaged like a vacated one: a window reappearing where it was is invisible to the
 # rect-change detector, and only client windows are re-damaged every frame regardless.
 fn comp_focus(c, i): i64 {
+    comp_walk_end(c);
+    return comp__raise(c, i);
+}
+
+fn comp__raise(c, i): i64 {
     if (i < 0) { return 0 - 1; }
     var n = comp_count(c);
     if (i >= n) { return 0 - 1; }
@@ -293,6 +338,58 @@ fn comp_focus(c, i): i64 {
     vec_push(v, win);
     store64(c + C_FOCUSED, comp_count(c) - 1);
     comp_a11y_sync_focus(c);
+    return 0;
+}
+
+# comp_walk_step(c): Ctrl+Tab. Focus the window you were in before this one; pressed again while Ctrl is still held, the
+# one before that, and so on round (roadmap SH1). -> 1, or 0 when there is no window.
+#
+# ⭐ THE STACK IS THE HISTORY. Focusing raises, so the windows from the top down are the ones you were in, the last first.
+# Until 0.19.3 the key took the BOTTOM one, raised longest ago, and with three windows open two presses did not
+# bring you back.
+# ⛔ A WINDOW PASSED ON THE WAY IS LEFT AS IT WAS, in its place in the stack and minimized if it was. Every step starts from
+# the stack at the first one. Raising each in turn would make a window you only went past the one you were in last.
+# ⚠ A minimized window is one of them, and stopping there restores it: it is the one way to it from the keyboard.
+fn comp_walk_step(c): i64 {
+    var v = load64(c + C_WINDOWS);
+    var n = vec_len(v);
+    if (n == 0) { return 0; }
+    var was = load64(c + C_WALK);
+    var min = load64(c + C_WALK_MIN);
+    var at = load64(c + C_WALK_AT);
+    var i = 0;
+    if (vec_len(was) == 0) {
+        i = n - 1;
+        while (i >= 0) {
+            vec_push(was, vec_get(v, i));
+            vec_push(min, win_state(vec_get(v, i)) == WinState.WS_MINIMIZED);
+            i = i - 1;
+        }
+        # With nothing focused, every window being minimized, the last one you were in is the top one itself.
+        at = 0 - 1;
+        if (load64(c + C_FOCUSED) == n - 1) { at = 0; }
+    } else {
+        while (i < n) {
+            vec_set(v, i, vec_get(was, n - 1 - i));
+            i = i + 1;
+        }
+        if (vec_get(min, at) == 1) {
+            var past = vec_get(was, at);
+            comp_retire_add(win_x(past), win_y(past), win_w(past), win_total_h(past));
+            win_minimize(past);
+        }
+    }
+    at = at + 1;
+    if (at >= n) { at = 0; }
+    store64(c + C_WALK_AT, at);
+    comp__raise(c, n - 1 - at);
+    return 1;
+}
+
+# Ctrl is up, or something else moved the focus: the window that has it is where you are now.
+fn comp_walk_end(c): i64 {
+    vec_truncate(load64(c + C_WALK), 0);
+    vec_truncate(load64(c + C_WALK_MIN), 0);
     return 0;
 }
 
@@ -648,7 +745,9 @@ fn comp_remove_window(c, id): i64 {
     # its geometry is the only record of which pixels need repainting. See the retired-rect note above.
     var dying = vec_get(v, idx);
     if (dying != 0) { comp_retire_add(win_x(dying), win_y(dying), win_w(dying), win_h(dying)); }
+    comp_walk_end(c);
     vec_remove(v, idx);
+    vec_remove(comp_order(c), vec_find(comp_order(c), dying));
     # ⭐ ITS CACHE GOES WITH IT (0.17.6). Out of the stack, nothing draws it, and nothing reads or allocates
     # for it again: `setu__hs_apply` skips a window that is off the desktop (setu_dispatch.cyr).
     if (dying != 0) { win_pix_release(dying); }

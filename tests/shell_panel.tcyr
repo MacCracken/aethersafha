@@ -92,7 +92,7 @@ fn main() {
     # specific colour would just re-encode rupa's palette here; asserting that it CHANGES is the
     # actual claim — the panel used to be a hardcoded slab that no theme switch could touch.
     ae_theme_select(0);
-    render_shell_panel(fb, sh);
+    render_shell_panel(fb, sh, 0);
     var dark_px = bhumi_fb_get(fb, 320, 2);
     var dark_tok = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
     assert_eq(dark_px, dark_tok, "the panel paints the ACTIVE theme's panel token");
@@ -100,7 +100,7 @@ fn main() {
     var i = 1;
     while (i < ae_theme_count()) {
         ae_theme_select(i);
-        render_shell_panel(fb, sh);
+        render_shell_panel(fb, sh, 0);
         if (bhumi_fb_get(fb, 320, 2) != dark_px) { found = 1; }
         i = i + 1;
     }
@@ -111,7 +111,7 @@ fn main() {
     # A gauge at 0% must still show its label, and the track must be visible. Checked as "the label
     # column is not uniformly the panel background", which is what "there is text here" means.
     var st = shell_status(sh);
-    render_shell_panel(fb, sh);
+    render_shell_panel(fb, sh, 0);
     var panel_bg = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
     var lbl_y = (PANEL_H - IND_H) / 2 + 2;
     var ink_seen = 0;
@@ -240,14 +240,14 @@ fn main() {
     # every boot. A fresh shell must paint the EMPTY track there, and a measured Connected the green.
     var nsh = shell_new();
     var nfb = bhumi_fb_new(640, 400);
-    render_shell_panel(nfb, nsh);
+    render_shell_panel(nfb, nsh, 0);
     var ndx = panel_net_dot_x(panel_slot_x(640, 3)) + IND_H / 2;    # no battery: the dot takes slot 3
     var ndy = (PANEL_H - IND_H) / 2 + IND_H / 2;
     var ntrack = ae_bhumi(rupa_theme_widget(rupa_theme_active()));
     assert_eq(bhumi_fb_get(nfb, ndx, ndy), ntrack, "unknown net paints the empty gauge track");
     assert_eq(bhumi_fb_get(nfb, ndx, ndy) != c_up, 1, "  ...which is not the Connected green");
     shell_status_set_net(shell_status(nsh), SH_NetStatus.SH_NET_CONNECTED);
-    render_shell_panel(nfb, nsh);
+    render_shell_panel(nfb, nsh, 0);
     assert_eq(bhumi_fb_get(nfb, ndx, ndy), c_up, "a MEASURED Connected still paints green at that pixel");
 
     test_group("panel — ⛔ A FRAME OF PANEL AND CARDS ALLOCATES NOTHING");
@@ -260,10 +260,10 @@ fn main() {
       shell_notif_new(1, "AGNOS Desktop", "Welcome to AGNOS", "Your AI-native desktop environment",
         SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
     shell_set_agent_count(hsh, 37);
-    render_shell_panel(hfb, hsh);
+    render_shell_panel(hfb, hsh, 0);
     render_notifications(hfb, hsh);
     var h0 = alloc_used();
-    render_shell_panel(hfb, hsh);
+    render_shell_panel(hfb, hsh, 0);
     assert_eq(alloc_used() - h0, 0, "render_shell_panel with a badge and an agent label: 0 B");
     var h1 = alloc_used();
     render_notifications(hfb, hsh);

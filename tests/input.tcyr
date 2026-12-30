@@ -16,7 +16,7 @@ fn main() {
 
     test_group("input — chord → action mapping (0.16.25: chrome keys are Ctrl chords)");
     assert_eq(input_map(bhumi_key_event(1, 0x14), 1), InputAction.IA_QUIT, "Ctrl+Q → quit");
-    assert_eq(input_map(bhumi_key_event(1, 0x2B), 1), InputAction.IA_FOCUS_NEXT, "Ctrl+Tab → focus next");
+    assert_eq(input_map(bhumi_key_event(1, 0x2B), 1), InputAction.IA_FOCUS_LAST, "Ctrl+Tab → the last window");
     assert_eq(input_map(bhumi_key_event(1, 0x3D), 1), InputAction.IA_CLOSE_FOCUSED, "Ctrl+F4 → close focused");
     assert_eq(input_map(bhumi_key_event(1, 0x3E), 1), InputAction.IA_MAXIMIZE_FOCUSED, "Ctrl+F5 → toggle maximize");
     assert_eq(input_map(bhumi_key_event(1, 0x3F), 1), InputAction.IA_MINIMIZE_FOCUSED, "Ctrl+F6 → minimize");
@@ -92,7 +92,7 @@ fn main() {
     assert_eq(input_action_is_move(InputAction.IA_MOVE_LEFT), 1, "is_move: left");
     assert_eq(input_action_is_move(InputAction.IA_MOVE_DOWN), 1, "is_move: down");
     assert_eq(input_action_is_move(InputAction.IA_NONE), 0, "is_move: none is not a move");
-    assert_eq(input_action_is_move(InputAction.IA_FOCUS_NEXT), 0, "is_move: focus is not a move");
+    assert_eq(input_action_is_move(InputAction.IA_FOCUS_LAST), 0, "is_move: focus is not a move");
     assert_eq(input_action_is_move(InputAction.IA_MINIMIZE_FOCUSED), 0, "is_move: minimize is not a move");
 
     test_group("input — apply to compositor focus + window state");
@@ -102,14 +102,14 @@ fn main() {
     comp_create_window(c, 0, 0, 100, 100, "C");
     assert_eq(comp_focused(c), 2, "focus follows newest window");
     # ⭐ WITH RAISE-ON-FOCUS THE ACTIVE WINDOW IS ALWAYS THE TOP, so `focused` is always `count-1` and
-    # asserting an index proves nothing. What FOCUS-NEXT means now is a ROTATION: it takes the
-    # bottom-most window and raises it, so repeated presses visit every window in turn.
+    # asserting an index proves nothing. FOCUS-LAST takes the one below it: the window you were in before.
+    # (Until 0.19.3 it was a rotation that took the bottom one. tests/winlist.tcyr has the walk.)
     var top_before = comp_get(c, 2);
-    var bottom_before = comp_get(c, 0);
-    input_apply(c, InputAction.IA_FOCUS_NEXT, 800, 600);
-    assert_eq(comp_focused(c), 2, "focus-next leaves focus on the TOP of the stack");
-    assert_eq(comp_focused_window(c), bottom_before, "  ...and the window it raised is the old BOTTOM");
-    assert_eq(comp_get(c, 1), top_before, "  ...with the old top pushed down one");
+    var second_before = comp_get(c, 1);
+    input_apply(c, InputAction.IA_FOCUS_LAST, 800, 600);
+    assert_eq(comp_focused(c), 2, "focus-last leaves focus on the TOP of the stack");
+    assert_eq(comp_focused_window(c), second_before, "  ...on the window that had it before");
+    assert_eq(comp_get(c, 1), top_before, "  ...with the old top right below it");
     # ⛔⛔ MAXIMIZE MUST CHANGE GEOMETRY, NOT JUST THE FLAG. Until 2026-08-17 this arm flipped
     # `WS_MAXIMIZED` and nothing read it — zero consumers outside the enum — so F5 "maximized" a window
     # that never moved. The state assertion below passed the whole time, which is exactly why it was not
@@ -652,7 +652,7 @@ fn main() {
     assert_eq(win_state(mnb), WinState.WS_MINIMIZED, "Ctrl+F6 minimizes B");
     assert_eq(t_same(comp_focused_window(mc), mna), 1, "and focus moves to A, the topmost window still visible");
     comp_retire_clear();
-    input_apply(mc, InputAction.IA_FOCUS_NEXT, 800, 600);
+    input_apply(mc, InputAction.IA_FOCUS_LAST, 800, 600);
     assert_eq(t_same(comp_focused_window(mc), mnb), 1, "Ctrl+Tab reaches B");
     assert_eq(win_state(mnb), WinState.WS_NORMAL, "and focusing it RESTORES it");
     assert_eq(comp_retire_valid(), 1, "with its rect damaged, so it is redrawn where it was");
@@ -663,7 +663,7 @@ fn main() {
     input_apply(mc, InputAction.IA_MAXIMIZE_FOCUSED, 800, 600);
     input_apply(mc, InputAction.IA_MINIMIZE_FOCUSED, 800, 600);
     assert_eq(t_same(comp_focused_window(mc), mna), 1, "minimizing maximized B hands focus to A");
-    input_apply(mc, InputAction.IA_FOCUS_NEXT, 800, 600);
+    input_apply(mc, InputAction.IA_FOCUS_LAST, 800, 600);
     assert_eq(win_state(mnb), WinState.WS_MAXIMIZED, "B comes back MAXIMIZED, not normal at maximized size");
     input_apply(mc, InputAction.IA_MAXIMIZE_FOCUSED, 800, 600);
     assert_eq(win_x(mnb), 37, "and un-maximizes to its old x");
@@ -677,7 +677,7 @@ fn main() {
     assert_eq(comp_focused_window(mc), 0, "focus is nobody's");
     input_apply(mc, InputAction.IA_CLOSE_FOCUSED, 800, 600);
     assert_eq(comp_count(mc), 2, "so Ctrl+F4 closes nothing it cannot see");
-    input_apply(mc, InputAction.IA_FOCUS_NEXT, 800, 600);
+    input_apply(mc, InputAction.IA_FOCUS_LAST, 800, 600);
     assert_eq(win_state(comp_focused_window(mc)), WinState.WS_NORMAL, "and Ctrl+Tab brings one back, focused");
 
     test_group("input — closing the focused window hands focus to a VISIBLE one");

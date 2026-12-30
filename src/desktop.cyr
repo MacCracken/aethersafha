@@ -172,6 +172,9 @@ fn render_desktop(d, fb): i64 {
         }
     }
     ae_lnch_was_open = lnch_now;
+    # ⛔ A PANEL THAT CHANGED IS DAMAGE, and no window moved for it. Before the damage is worked out, and after the line above
+    # that says whether the keys are in a window, which the panel shows.
+    if (panel_refresh(bhumi_fb_width(fb), desk_shell(d), comp) == 1) { comp_retire_add(0, 0, bhumi_fb_width(fb), PANEL_H); }
     rend_frame_damage(comp, fb, bg);
     # ⭐⭐ `AE-0a`: CLEAR THE BAND, NOT THE SCREEN. This was the single biggest cost in the frame —
     # measured 3.83 ms of a 6.40 ms GPU frame, **60%**, at 2560x1440. It is already an optimal scalar
@@ -255,7 +258,7 @@ fn render_desktop(d, fb): i64 {
         win_stamp_prev(win);
         i = i + 1;
     }
-    render_shell_panel(fb, desk_shell(d));
+    render_shell_panel(fb, desk_shell(d), comp);
     render_notifications(fb, desk_shell(d));   # the notification SURFACE (0.16.4) — see shell_render.cyr
     # ⭐⭐ THE LAUNCHER PANEL, ABOVE EVERY WINDOW AND THE SHELL PANEL. It is a MODAL chooser: it eats
     # every key while it is up (`lnch_key`), so drawing it under anything would show the operator a

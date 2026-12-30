@@ -616,8 +616,52 @@ fn ae_gpu_window_admissible(win, fw, fh): i64 {
     return 1;
 }
 
+# ============================================================================================
+# THE SHELL PANEL'S PICTURE (render.cyr, `ae_pan_fb`) — one `#86` slot, uploaded when it changes, one `#87` a frame
+# ============================================================================================
+var ae_gpu_pan_slot = 0;
+var ae_gpu_pan_ser = 0;       # the picture the slot holds (`ae_pan_serial`)
+var ae_gpu_pan_fail = 0;      # latched: no slot, a refused write or a refused copy. The panel then goes through the queues
+
+# Can `#87` put the panel on this frame? Takes the slot at the first one. -> 1 / 0.
+fn ae_gpu_panel_plan(fw): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (ae_gpu_pan_fail == 1) { return 0; }
+    if (ae_gpu_pan_slot != 0) { return 1; }
+    if (ae_gpu_wp_fits(fw, PANEL_H, ae_gpu_shm_slot_max) == 1) {
+        var sl = sys_shm_create_gpu(fw * PANEL_H * 4);
+        if (sl > 0) { ae_gpu_pan_slot = sl; return 1; }
+    }
+    ae_gpu_pan_fail = 1;
+    println("aethersafha: no graphics-visible slot for the panel -- it is drawn piece by piece");
+    #endif
+    return 0;
+}
+
+# The panel, over the windows and under the notices, on a frame that left it to this. -> 0, or -1: this one frame is
+# without it, and from the next on it goes through the queues.
+fn ae_gpu_panel_emit(fw): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (ae_pan_due == 0) { return 0; }
+    var rc = 0;
+    if (ae_gpu_pan_ser != ae_pan_serial) {
+        rc = sys_shm_write(ae_gpu_pan_slot, bhumi_fb_pixels(ae_pan_fb), fw * PANEL_H * 4);
+        if (rc == 0) { ae_gpu_pan_ser = ae_pan_serial; }
+    }
+    if (rc == 0) { rc = sys_gpu_blit_shm(ae_gpu_pan_slot, (PANEL_H << 16) | fw, 0); }
+    if (rc == 0) { return 0; }
+    ae_gpu_pan_fail = 1;
+    println("aethersafha: the panel's slot was refused -- it is drawn piece by piece from the next frame on");
+    return 0 - 1;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+}
+
 fn ae_gpu_frame_plan(comp, fb): i64 {
     ae_gpu_frame_ok = 0;
+    ae_pan_gpu = 0;
     ae_gpu_plan_n = 0;
     # ⛔⛔ RESET HERE, WITH THE OTHER TWO — NOT 40 LINES DOWN. `ae_gpu_wp_ready` used to be cleared
     # only at :495, BELOW the translucency `return 0`. So a frame that demoted for a translucent
@@ -767,6 +811,7 @@ fn ae_gpu_frame_plan(comp, fb): i64 {
     ae_gpu_frame_ok = 1;
     ae_gpu_plan_n = n;
     ae_gpu_wp_ready = ae_gpu_wp_publish(wp_staged, ae_gpu_frame_ok, ae_chrome_on_gpu());
+    ae_pan_gpu = ae_gpu_panel_plan(fw);
     return 1;
 }
 
@@ -1673,6 +1718,8 @@ fn ae_gpu_present_frame(comp, fb): i64 {
         post_lo = ae_rect_mark_at(ae_mark_count() - 1);
         tpost_lo = ae_text_mark_at(ae_mark_count() - 1);
     }
+    # ⛔ The panel's picture FIRST: the notices and the launcher stand over it.
+    ae_gpu_panel_emit(fw);
     if (ae_chrome_on_gpu() == 1) {
         if (ae_gpu_emit_chrome_range(post_lo, ae_rect_count()) == 0 - 1) {
             ae_gpu_demote(); return 0;

@@ -1,0 +1,698 @@
+# aethersafha — the window list on the panel, and Ctrl+Tab (roadmap SH1).
+#
+# The list: after 1,000 random steps its entries are the windows that are open, in the order they were opened, and no
+# change of focus moves one. Ctrl+Tab: the window you were in before, by a history this suite keeps for itself.
+# And the panel as a picture: whatever changes on it, the picture is the panel drawn afresh.
+include "lib/bhumi.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+
+var T_W = 1280;
+var T_H = 600;
+
+var t_seed = 12345;
+fn t_rand(n): i64 {
+    t_seed = (t_seed * 1103515245 + 12345) & 0x7FFFFFFF;
+    return (t_seed >> 8) % n;
+}
+
+fn t_streq(a, b): i64 { return streq(a, b); }
+
+# A key goes down or up as the frame loop takes it: routed, then the desktop's own keys applied.
+fn t_key(c, usage, down): i64 {
+    var ev = bhumi_key_event(down, usage);
+    route_key(c, ev);
+    return input_handle(c, ev, T_W, T_H - TITLEBAR_H, route_chrome_mod());
+}
+fn t_tab(c): i64 { t_key(c, HidUsage.HID_TAB, 1); return t_key(c, HidUsage.HID_TAB, 0); }
+# Ctrl+Tab with Ctrl let go of after it
+fn t_ctrl_tab(c): i64 { t_key(c, 0xE0, 1); t_tab(c); return t_key(c, 0xE0, 0); }
+
+fn t_press_at(c, x, y): i64 {
+    input_ptr_set(x, y);
+    var n = route_pointer(c, bhumi_button_event(1, 1), T_W, T_H);
+    return n;
+}
+fn t_release(c): i64 { return route_pointer(c, bhumi_button_event(0, 0), T_W, T_H); }
+
+fn t_count(fb, col, x, y, w, h): i64 {
+    var n = 0;
+    var yy = y;
+    while (yy < y + h) {
+        var xx = x;
+        while (xx < x + w) { if (bhumi_fb_get(fb, xx, yy) == col) { n = n + 1; } xx = xx + 1; }
+        yy = yy + 1;
+    }
+    return n;
+}
+
+# ---- what the label says -------------------------------------------------------------------------------------------
+fn t_label_is(win, cells, want): i64 {
+    var l[AE_NAME_CAP_B];
+    var n = wl_label(&l, win, cells);
+    assert_streq(&l, want, want);
+    return assert_eq(n, utf8_count(want), want);
+}
+
+fn t_labels(): i64 {
+    test_group("the list — what an entry says");
+    var c = comp_new();
+    var a = comp_create_window(c, 10, 40, 200, 100, "puka");
+    var b = comp_create_window(c, 20, 40, 200, 100, "puka");
+    var d = comp_create_window(c, 30, 40, 200, 100, "crab");
+    var e = comp_create_window(c, 40, 40, 200, 100, "puka");
+    t_label_is(a, 64, "puka");
+    t_label_is(b, 64, "puka 2");
+    t_label_is(d, 64, "crab");
+    t_label_is(e, 64, "puka 3");
+    # ⭐ A window keeps its number while it is open, and a new one takes the lowest that is free.
+    comp_close_window(c, win_id(a));
+    t_label_is(b, 64, "puka 2");
+    t_label_is(e, 64, "puka 3");
+    t_label_is(comp_create_window(c, 10, 40, 200, 100, "puka"), 64, "puka");
+    comp_close_window(c, win_id(b));
+    t_label_is(comp_create_window(c, 10, 40, 200, 100, "puka"), 64, "puka 2");
+    t_label_is(comp_create_window(c, 10, 40, 200, 100, "puka"), 64, "puka 4");
+    # Put away, and with its client gone
+    win_minimize(e);
+    t_label_is(e, 64, "[puka 3]");
+    win_mark_gone(e);
+    t_label_is(e, 64, "[puka 3 (gone)]");
+    win_unminimize(e);
+    t_label_is(e, 64, "puka 3 (gone)");
+    win_mark_gone(d);
+    t_label_is(d, 64, "crab (gone)");
+    # ⛔ Too long for its place: the title gives way, and what tells it from the others stays.
+    t_label_is(e, 12, "pu… 3 (gone)");
+    t_label_is(e, 11, "p… 3 (gone)");
+    t_label_is(e, 10, "puka 3 (go");
+    t_label_is(e, 1, "p");
+    var f = comp_create_window(c, 10, 40, 200, 100, "thoth");
+    t_label_is(f, 5, "thoth");
+    t_label_is(f, 4, "tho…");
+    t_label_is(f, 2, "t…");
+    t_label_is(f, 1, "t");
+    win_minimize(f);
+    t_label_is(f, 7, "[thoth]");
+    t_label_is(f, 6, "[tho…]");
+    var g = comp_create_window(c, 10, 40, 200, 100, "Übergrößenträger");
+    t_label_is(g, 16, "Übergrößenträger");
+    t_label_is(g, 8, "Übergrö…");
+    t_label_is(comp_create_window(c, 10, 40, 200, 100, 0), 64, "");
+    # No label is longer than a run of text may be.
+    var long[201];
+    memset(&long, 97, 200);
+    store8(&long + 200, 0);
+    comp_create_window(c, 10, 40, 200, 100, &long);
+    var h = comp_create_window(c, 10, 40, 200, 100, &long);
+    var l[AE_NAME_CAP_B];
+    assert_eq(wl_label(&l, h, 1000), AE_TEXT_CHARS, "a title of 200 letters is cut to a run's length");
+    assert_streq(&l + utf8_offset(&l, AE_TEXT_CHARS - 3), "… 2", "with its number");
+
+    # ⭐ The title bar says the same, or nobody could tell which entry is which window.
+    var fb = bhumi_fb_new(300, 200);
+    var pb = bhumi_fb_new(300, 200);
+    var ink = bhumi_xrgb(255, 255, 255);
+    var w2 = comp_create_window(comp_new(), 0, 40, 250, 100, "puka 2");
+    var w1 = comp_create_window(comp_new(), 0, 40, 250, 100, "puka");
+    win_set_nth(w1, 2);
+    render_title(fb, w1, ink);
+    render_title(pb, w2, ink);
+    assert_eq(memeq(bhumi_fb_pixels(fb), bhumi_fb_pixels(pb), bhumi_fb_size(fb)), 1, "the second puka's title bar is \"puka 2\"");
+    win_set_nth(w1, 1);
+    bhumi_fb_clear(fb, 0);
+    render_title(fb, w1, ink);
+    return assert_eq(memeq(bhumi_fb_pixels(fb), bhumi_fb_pixels(pb), bhumi_fb_size(fb)), 0, "and the first one's is not");
+}
+
+# ---- where the entries are ----------------------------------------------------------------------------------------
+fn t_places(): i64 {
+    test_group("the list — every entry has a place, and room for a letter");
+    var titles: i64[5];
+    titles[0] = "crab"; titles[1] = "a longer name"; titles[2] = "t"; titles[3] = "puka"; titles[4] = "a very long name indeed";
+    var bad = 0;
+    var round = 0;
+    while (round < 300) {
+        var c = comp_new();
+        var n = 1 + t_rand(24);
+        var i = 0;
+        while (i < n) { comp_create_window(c, 10, 40, 100, 50, titles[t_rand(5)]); i = i + 1; }
+        var x0 = 57;
+        var x1 = x0 + 500 + t_rand(1500);
+        if (wl_layout(c, x0, x1) != n) { bad = bad + 1; }
+        var at = x0;
+        i = 0;
+        while (i < wl_count()) {
+            if (wl_x(i) != at) { bad = bad + 1; }
+            if (wl_cells(wl_w(i)) < 1) { bad = bad + 1; }
+            # What the label is given is what it takes, and it ends inside its entry.
+            var l[AE_NAME_CAP_B];
+            var k = wl_label(&l, vec_get(comp_order(c), i), wl_cells(wl_w(i)));
+            if (wl_pad(wl_w(i)) + k * FONT_ADV > wl_w(i)) { bad = bad + 1; }
+            at = at + wl_w(i) + WL_LINE;
+            i = i + 1;
+        }
+        if (at > x1) { bad = bad + 1; }
+        round = round + 1;
+    }
+    assert_eq(bad, 0, "300 panels of 1 to 24 windows: in a row, inside their part of the panel");
+    # The short names keep their room while the long ones share theirs.
+    var s = comp_new();
+    comp_create_window(s, 10, 40, 100, 50, "t");
+    comp_create_window(s, 10, 40, 100, 50, titles[4]);
+    comp_create_window(s, 10, 40, 100, 50, titles[4]);
+    wl_layout(s, 0, 300);
+    assert_eq(wl_w(0), FONT_ADV + 2 * WL_PAD, "a short name is whole");
+    assert_eq(wl_w(1), wl_w(2), "two long ones share what is left");
+    assert_eq(wl_x(2) + wl_w(2) + WL_LINE <= 300 && wl_x(2) + wl_w(2) + WL_LINE > 297, 1, "all of it");
+    wl_layout(s, 0, 2000);
+    assert_eq(wl_w(1), 23 * FONT_ADV + 2 * WL_PAD, "with room enough they are whole too");
+    assert_eq(wl_layout(s, 100, 110), 0, "no room, no entries");
+    assert_eq(wl_layout(s, 0, 40), 2, "room for two of three");
+    assert_eq(wl_layout(0, 0, 500), 0, "no desktop, no entries");
+    return assert_eq(wl_at(10), 0, "and nothing there to click");
+}
+
+# ---- 1,000 random steps -------------------------------------------------------------------------------------------
+# This suite's own idea of what is open: ids in opening order, and in the order they were last used.
+var t_open: i64[64];
+var t_opened = 0;
+var t_used: i64[64];
+var t_mins: i64[64];            # 1 for a window that is put away, by its place in t_open
+
+fn t_place(id): i64 {
+    var i = 0;
+    while (i < t_opened) { if (t_open[i] == id) { return i; } i = i + 1; }
+    return 0 - 1;
+}
+# `id` is the window used last now.
+fn t_use(id): i64 {
+    var i = 0;
+    while (t_used[i] != id) { i = i + 1; }
+    while (i > 0) { t_used[i] = t_used[i - 1]; i = i - 1; }
+    t_used[0] = id;
+    t_mins[t_place(id)] = 0;
+    return id;
+}
+fn t_forget(id): i64 {
+    var i = 0;
+    while (t_used[i] != id) { i = i + 1; }
+    while (i < t_opened - 1) { t_used[i] = t_used[i + 1]; i = i + 1; }
+    i = t_place(id);
+    while (i < t_opened - 1) { t_open[i] = t_open[i + 1]; t_mins[i] = t_mins[i + 1]; i = i + 1; }
+    t_opened = t_opened - 1;
+    return 0;
+}
+# Who gets the keys when the window that had them goes: the one used last of those that are to be seen, or nobody.
+fn t_next_seen(): i64 {
+    var i = 0;
+    while (i < t_opened) { if (t_mins[t_place(t_used[i])] == 0) { return t_use(t_used[i]); } i = i + 1; }
+    return 0;
+}
+
+fn t_random(): i64 {
+    test_group("the list — 1,000 random steps");
+    var names: i64[4];
+    names[0] = "puka"; names[1] = "crab"; names[2] = "thoth"; names[3] = "puka";
+    var c = comp_new();
+    var sh = shell_new();
+    var fb = bhumi_fb_new(T_W, 40);
+    var bad_list = 0;
+    var bad_focus = 0;
+    var bad_moved = 0;
+    var bad_stack = 0;
+    var tabs = 0;
+    var deep = 0;
+    var clicks = 0;
+    var back = 0;
+    var nobody = 0;
+    var focus = 0;
+    t_opened = 0;
+    route_key(c, bhumi_key_event(0, 0xE0));
+    var step = 0;
+    while (step < 1000) {
+        var what = t_rand(10);
+        var x_was = wl_x(t_opened - 1);
+        var n_was = wl_count();
+        var moved_ok = 1;                       # 0 for a step that opens or closes: then entries may move
+        if ((what <= 1) && (t_opened < 16)) {
+            var w = comp_create_window(c, t_rand(600), 40 + t_rand(200), 200, 100, names[t_rand(4)]);
+            t_open[t_opened] = win_id(w);
+            t_mins[t_opened] = 0;
+            t_used[t_opened] = win_id(w);
+            t_opened = t_opened + 1;
+            focus = t_use(win_id(w));
+            moved_ok = 0;
+        }
+        if ((what == 2) && (t_opened > 0)) {
+            var id = t_open[t_rand(t_opened)];
+            comp_close_window(c, id);
+            t_forget(id);
+            if (id == focus) { focus = t_next_seen(); }
+            moved_ok = 0;
+        }
+        if ((what == 3) && (focus != 0)) {
+            # One is put away, and now and then every one of them.
+            var some = 1;
+            if (t_rand(6) == 0) { some = 64; nobody = nobody + 1; }
+            while ((some > 0) && (focus != 0)) {
+                input_apply(c, InputAction.IA_MINIMIZE_FOCUSED, T_W, T_H);
+                t_mins[t_place(focus)] = 1;
+                focus = t_next_seen();
+                some = some - 1;
+            }
+            moved_ok = 2;                       # brackets make an entry wider
+        }
+        if ((what == 4) && (t_opened > 0)) {
+            var f = t_rand(t_opened);
+            if (t_mins[f] == 1) { moved_ok = 2; }
+            comp_focus(c, comp_find_by_id(c, t_open[f]));
+            focus = t_use(t_open[f]);
+        }
+        if ((what == 5) || (what == 6)) {
+            # Click an entry where the last frame drew it.
+            if (wl_count() > 0) {
+                var e = t_rand(wl_count());
+                var cid = wl_id(e);
+                t_press_at(c, wl_x(e) + t_rand(wl_w(e)), t_rand(PANEL_H));
+                t_release(c);
+                clicks = clicks + 1;
+                if (t_mins[t_place(cid)] == 1) { back = back + 1; moved_ok = 2; }
+                focus = t_use(cid);
+            }
+        }
+        if ((what >= 7) && (t_opened > 0)) {
+            # Ctrl is held for one to four presses of Tab.
+            var k = 1 + t_rand(4);
+            var at = 0;
+            if (focus == 0) { at = 0 - 1; }
+            t_key(c, 0xE0, 1);
+            var j = 0;
+            while (j < k) {
+                t_tab(c);
+                at = at + 1;
+                if (at >= t_opened) { at = 0; }
+                if (comp_focused_id(c) != t_used[at]) { bad_focus = bad_focus + 1; }
+                j = j + 1;
+            }
+            t_key(c, 0xE0, 0);
+            tabs = tabs + 1;
+            if (at > 1) { deep = deep + 1; }
+            focus = t_used[at];
+            if (t_mins[t_place(focus)] == 1) { moved_ok = 2; }
+            t_use(focus);
+        }
+        # The frame
+        render_shell_panel(fb, sh, c);
+        if (comp_focused_id(c) != focus) { bad_focus = bad_focus + 1; }
+        if (wl_count() != t_opened) { bad_list = bad_list + 1; }
+        if (wl_count() != comp_count(c)) { bad_list = bad_list + 1; }
+        var i = 0;
+        while (i < wl_count()) {
+            if (wl_id(i) != t_open[i]) { bad_list = bad_list + 1; }
+            var wi = comp_get(c, comp_find_by_id(c, t_open[i]));
+            if ((win_state(wi) == WinState.WS_MINIMIZED) != t_mins[i]) { bad_list = bad_list + 1; }
+            # The stack is the history: the one used last on top.
+            if (win_id(comp_get(c, t_opened - 1 - i)) != t_used[i]) { bad_stack = bad_stack + 1; }
+            i = i + 1;
+        }
+        if ((moved_ok == 1) && (n_was > 0)) { if (wl_x(t_opened - 1) != x_was) { bad_moved = bad_moved + 1; } }
+        step = step + 1;
+    }
+    assert_eq(bad_list, 0, "the entries are the windows that are open, in the order they were opened");
+    assert_eq(bad_moved, 0, "no change of focus moves one");
+    assert_eq(bad_focus, 0, "the keys are where the last step put them");
+    assert_eq(bad_stack, 0, "and the stack is the order they were used in");
+    # What the steps were, so that a change of the generator cannot empty this.
+    assert(tabs > 150, "Ctrl+Tab was pressed");
+    assert(deep > 60, "past the last window too");
+    assert(clicks > 100, "entries were clicked");
+    assert(nobody > 5, "and all were put away at once");
+    return assert(back > 10, "some of windows that were put away");
+}
+
+# ---- Ctrl+Tab -----------------------------------------------------------------------------------------------------
+fn t_walk(): i64 {
+    test_group("Ctrl+Tab — the window you were in before");
+    var c = comp_new();
+    var a = win_id(comp_create_window(c, 0, 40, 100, 80, "a"));
+    var b = win_id(comp_create_window(c, 0, 40, 100, 80, "b"));
+    var d = win_id(comp_create_window(c, 0, 40, 100, 80, "d"));
+    var w = comp_get(c, 0);
+    t_ctrl_tab(c);
+    assert_eq(comp_focused_id(c), b, "of three, the one before this");
+    t_ctrl_tab(c);
+    assert_eq(comp_focused_id(c), d, "⛔ pressed again, back: it went on to the third");
+    # Held, it goes on.
+    t_key(c, 0xE0, 1);
+    t_tab(c);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "held and pressed twice, the one before that");
+    t_key(c, 0xE0, 0);
+    t_ctrl_tab(c);
+    assert_eq(comp_focused_id(c), d, "⛔ and from there back to where you were, not to the one that was passed");
+    # ⛔ The Ctrl that is let go of is what ends it, and the other one may still be down.
+    t_key(c, 0xE0, 1);
+    t_key(c, 0xE4, 1);
+    t_tab(c);
+    t_key(c, 0xE0, 0);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), b, "one Ctrl of two is still held");
+    t_tab(c);
+    assert_eq(comp_focused_id(c), d, "round to the start");
+    t_key(c, 0xE4, 0);
+
+    # A window that was put away is passed and stays put away; stopping there brings it back.
+    comp_focus(c, comp_find_by_id(c, a));
+    input_apply(c, InputAction.IA_MINIMIZE_FOCUSED, T_W, T_H);
+    assert_eq(comp_focused_id(c), d, "a is put away");
+    comp_retire_clear();
+    t_key(c, 0xE0, 1);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "it is still the one before");
+    assert_eq(win_state(w), WinState.WS_NORMAL, "and is back while it is chosen");
+    comp_retire_clear();
+    t_tab(c);
+    assert_eq(comp_focused_id(c), b, "on to the next");
+    assert_eq(win_state(w), WinState.WS_MINIMIZED, "⛔ the one that was passed is put away again");
+    assert_eq(comp_retire_valid(), 1, "and the desktop under it is owed a repaint");
+    t_key(c, 0xE0, 0);
+    t_ctrl_tab(c);
+    assert_eq(comp_focused_id(c), d, "and it is not the one before");
+    # A maximized one comes back maximized.
+    comp_focus(c, comp_find_by_id(c, a));
+    input_apply(c, InputAction.IA_MAXIMIZE_FOCUSED, T_W, T_H);
+    input_apply(c, InputAction.IA_MINIMIZE_FOCUSED, T_W, T_H);
+    t_key(c, 0xE0, 1);
+    t_tab(c);
+    t_tab(c);
+    t_tab(c);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "round again to a");
+    assert_eq(win_state(w), WinState.WS_MAXIMIZED, "maximized, as it was");
+    t_key(c, 0xE0, 0);
+
+    # ⛔ What moves the focus otherwise ends the walk: the next press starts from there.
+    comp_focus(c, comp_find_by_id(c, d));
+    comp_focus(c, comp_find_by_id(c, b));
+    comp_focus(c, comp_find_by_id(c, a));
+    t_key(c, 0xE0, 1);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), b, "b");
+    var e = win_id(comp_create_window(c, 0, 40, 100, 80, "e"));
+    t_tab(c);
+    assert_eq(comp_focused_id(c), b, "a window opened meanwhile: back from it to b");
+    comp_close_window(c, b);
+    assert_eq(comp_focused_id(c), e, "and with b closed, e has it");
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "a was before e");
+    t_key(c, 0xE0, 0);
+    # A click with Ctrl held is one of them, and so is a window that closes behind the one that has the keys.
+    var g = win_id(comp_create_window(c, 0, 40, 100, 80, "g"));
+    var h = win_id(comp_create_window(c, 0, 40, 100, 80, "h"));
+    t_key(c, 0xE0, 1);
+    t_tab(c);
+    comp_focus(c, comp_find_by_id(c, d));
+    t_tab(c);
+    assert_eq(comp_focused_id(c), g, "d was clicked: back from it to g, where the walk had come to");
+    comp_close_window(c, h);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), d, "h closed: from g to d");
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "and on");
+    t_key(c, 0xE0, 0);
+
+    # Every window put away, and none left.
+    var s = comp_new();
+    comp_create_window(s, 0, 40, 100, 80, "x");
+    var y = win_id(comp_create_window(s, 0, 40, 100, 80, "y"));
+    input_apply(s, InputAction.IA_MINIMIZE_FOCUSED, T_W, T_H);
+    input_apply(s, InputAction.IA_MINIMIZE_FOCUSED, T_W, T_H);
+    assert_eq(comp_focused_id(s), 0, "nothing has the keys");
+    var last = win_id(comp_get(s, 1));
+    assert_neq(last, y, "  and x was used last, after y was put away");
+    t_ctrl_tab(s);
+    assert_eq(comp_focused_id(s), last, "the one used last comes back");
+    var one = comp_new();
+    var o = win_id(comp_create_window(one, 0, 40, 100, 80, "o"));
+    t_ctrl_tab(one);
+    assert_eq(comp_focused_id(one), o, "a single window keeps the keys");
+    assert_eq(comp_walk_step(comp_new()), 0, "and no window is no fault");
+    # It costs the heap nothing however often it is pressed.
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 500) { t_ctrl_tab(c); i = i + 1; }
+    return assert_eq(alloc_used() - h0, 0, "500 presses: 0 B");
+}
+
+# ---- a click ------------------------------------------------------------------------------------------------------
+fn t_clicks(): i64 {
+    test_group("the list — a click goes to the window");
+    var c = comp_new();
+    var sh = shell_new();
+    var fb = bhumi_fb_new(T_W, 40);
+    # A maximized window lies under the panel's rows as far as the stack knows.
+    var a = comp_create_window(c, 0, 40, 100, 80, "puka");
+    var b = comp_create_window(c, 0, 40, 100, 80, "crab");
+    win_minimize(a);
+    render_shell_panel(fb, sh, c);
+    assert_eq(t_press_at(c, wl_x(0), 0), 1, "one outcome");
+    assert_eq(route_out_kind(0), RouteAct.RA_LIST, "  of the list");
+    assert_eq(route_out_win(0), win_id(a), "  for the first window");
+    assert_eq(comp_focused_id(c), win_id(a), "  which has the keys now");
+    assert_eq(win_state(a), WinState.WS_NORMAL, "  and is back");
+    t_release(c);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "⛔ the release is nobody's: the window did not get the press");
+    assert_eq(route_grab_id(0), 0, "  and nobody holds the button");
+    assert_eq(route_drag_id(), 0, "  and nothing is dragged");
+    render_shell_panel(fb, sh, c);
+    t_press_at(c, wl_x(1) + wl_w(1) - 1, PANEL_H - 1);
+    assert_eq(comp_focused_id(c), win_id(b), "the last pixel of the second entry is its");
+    t_release(c);
+    t_press_at(c, wl_x(1), 3);
+    assert_eq(comp_focused_id(c), win_id(b), "a click on the one that has the keys leaves them there");
+    assert_eq(route_out_kind(0), RouteAct.RA_LIST, "  and is the list's");
+    t_release(c);
+    t_press_at(c, wl_x(1) + wl_w(1) + WL_LINE + 5, 3);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "right of the last entry there is nothing");
+    assert_eq(comp_focused_id(c), win_id(b), "  and nothing happens");
+    t_release(c);
+    t_press_at(c, wl_x(0), PANEL_H);
+    assert_eq(route_out_kind(0) == RouteAct.RA_LIST, 0, "below the panel is no entry");
+    t_release(c);
+    # ⚠ An entry whose window went since the last frame
+    comp_close_window(c, win_id(a));
+    t_press_at(c, wl_x(0) + 2, 3);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "a window that is gone is not gone to");
+    assert_eq(comp_focused_id(c), win_id(b), "  and the keys stay");
+    t_release(c);
+    # The right button is no way to go anywhere yet.
+    render_shell_panel(fb, sh, c);
+    var d = comp_create_window(c, 0, 40, 100, 80, "thoth");
+    render_shell_panel(fb, sh, c);
+    input_ptr_set(wl_x(0) + 2, 3);
+    route_pointer(c, bhumi_button_event(2, 2), T_W, T_H);
+    assert_eq(comp_focused_id(c), win_id(d), "a right click on an entry does nothing");
+    return route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+}
+
+# ---- the picture --------------------------------------------------------------------------------------------------
+var t_direct = 0;
+var t_shown = 0;
+
+# The panel changed: the picture is drawn once more, and is what a panel drawn afresh is.
+fn t_pic(sh, c, what): i64 {
+    var w = bhumi_fb_width(t_shown);
+    assert_eq(panel_refresh(w, sh, c), 1, what);
+    assert_eq(panel_refresh(w, sh, c), 0, "  once");
+    render_shell_panel(t_shown, sh, c);
+    bhumi_fb_clear(t_direct, 0);
+    panel_draw(t_direct, sh, c);
+    return assert_eq(memeq(bhumi_fb_pixels(t_shown), bhumi_fb_pixels(t_direct), bhumi_fb_pitch(t_shown) * PANEL_H), 1,
+      "  and it is the panel drawn afresh");
+}
+
+fn t_picture(): i64 {
+    test_group("the panel's picture — whatever changes on it is seen");
+    ae_gpu_frame_ok = 0;
+    t_direct = bhumi_fb_new(T_W, 40);
+    t_shown = bhumi_fb_new(T_W, 40);
+    var c = comp_new();
+    var sh = shell_new();
+    var st = shell_status(sh);
+    panel_refresh(T_W, sh, c);
+    var a = comp_create_window(c, 0, 40, 100, 80, "puka");
+    t_pic(sh, c, "a window opens");
+    var b = comp_create_window(c, 0, 40, 100, 80, "crab");
+    t_pic(sh, c, "another");
+    comp_focus(c, 0);
+    t_pic(sh, c, "the focus moves");
+    rend_keys_in_window = 0;
+    t_pic(sh, c, "the launcher takes the keys");
+    rend_keys_in_window = 1;
+    t_pic(sh, c, "and gives them back");
+    win_minimize(b);
+    t_pic(sh, c, "one is put away");
+    win_mark_gone(b);
+    t_pic(sh, c, "its client goes");
+    win_set_nth(b, 2);
+    t_pic(sh, c, "it has a number");
+    win_set_title(b, "crub");
+    t_pic(sh, c, "it has another title");
+    comp_close_window(c, win_id(b));
+    t_pic(sh, c, "it closes");
+    # ⛔ The same to look at, and not the same window: the click has to find the one that is there.
+    b = comp_create_window(c, 0, 40, 100, 80, "crab");
+    comp_focus(c, comp_find_by_id(c, win_id(a)));
+    panel_refresh(T_W, sh, c);
+    assert_eq(wl_id(1), win_id(b), "crab's entry");
+    comp_close_window(c, win_id(b));
+    b = comp_create_window(c, 0, 40, 100, 80, "crab");
+    comp_focus(c, comp_find_by_id(c, win_id(a)));
+    t_pic(sh, c, "another crab in its place");
+    assert_eq(wl_id(1), win_id(b), "  and the entry is the new one's");
+    comp_close_window(c, win_id(b));
+    panel_refresh(T_W, sh, c);
+    shell_status_set_cpu(st, 510);
+    t_pic(sh, c, "the processor works");
+    shell_status_set_mem(st, 520);
+    t_pic(sh, c, "memory fills");
+    shell_status_set_disk(st, 530);
+    t_pic(sh, c, "the disk");
+    shell_status_set_battery(st, 54);
+    t_pic(sh, c, "a battery is there");
+    shell_status_set_battery(st, 53);
+    t_pic(sh, c, "and drains");
+    shell_status_set_net(st, SH_NetStatus.SH_NET_CONNECTED);
+    t_pic(sh, c, "the net");
+    shell_set_agent_count(sh, 3);
+    t_pic(sh, c, "agents");
+    shell_show_notification(sh, shell_notif_new(1, "app", "title", "body", SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
+    t_pic(sh, c, "a notice");
+    var th = 1;
+    while (th < 4) { ae_theme_select(th); t_pic(sh, c, "another theme"); th = th + 1; }
+    ae_theme_select(0);
+    t_pic(sh, c, "and the first again");
+    t_direct = bhumi_fb_new(900, 40);
+    t_shown = bhumi_fb_new(900, 40);
+    t_pic(sh, c, "a screen of another width");
+    # ⚠ A tenth of a percent is not shown, so it is no change.
+    shell_status_set_cpu(st, 512);
+    assert_eq(panel_refresh(900, sh, c), 0, "what cannot be seen draws nothing");
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 200) { shell_status_set_cpu(st, 10 * (i % 90)); render_shell_panel(t_shown, sh, c); i = i + 1; }
+    return assert_eq(alloc_used() - h0, 0, "200 pictures: 0 B");
+}
+
+# ⛔ A GPU frame has room for 48 runs of text. The panel's picture takes none of them, whatever is on it.
+fn t_gpu(): i64 {
+    test_group("the panel's picture — on a GPU frame it takes nothing from the queues");
+    var c = comp_new();
+    var sh = shell_new();
+    var fb = bhumi_fb_new(T_W, 200);
+    var i = 0;
+    while (i < 16) { comp_create_window(c, 0, 40, 100, 80, "puka"); i = i + 1; }
+    ae_gpu_frame_ok = 1;
+    ae_pan_gpu = 1;
+    ae_pan_due = 0;
+    ae_text_reset();
+    ae_rect_reset();
+    render_shell_panel(fb, sh, c);
+    assert_eq(ae_text_count(), 0, "no run of text");
+    assert_eq(ae_rect_count(), 0, "no rectangle");
+    assert_eq(ae_pan_due, 1, "it is left to the copy");
+    rend_frame_damage(c, fb, 0);
+    assert_eq(ae_pan_due, 0, "for that frame alone");
+    assert_eq(ae_gpu_frame_ok, 1, "and the frame is a GPU frame still");
+    assert_eq(wl_count(), 16, "with 16 entries");
+    assert_eq(t_count(ae_pan_fb, ae_bhumi(rupa_theme_ink(rupa_theme_active())), 0, 0, T_W, PANEL_H) > 500, 1, "that are in the picture");
+    # Without a slot for it, piece by piece as it always was.
+    ae_pan_gpu = 0;
+    ae_pan_due = 0;
+    render_shell_panel(fb, sh, c);
+    assert_eq(ae_pan_due, 0, "no slot: nothing is left to the copy");
+    assert_eq(ae_text_count() > 16, 1, "and the names are in the queue");
+    ae_text_reset();
+    ae_rect_reset();
+    ae_gpu_frame_ok = 0;
+    # A plan off agnos never promises it.
+    ae_pan_gpu = 1;
+    ae_gpu_frame_plan(c, fb);
+    return assert_eq(ae_pan_gpu, 0, "a frame that is not the GPU's has no copy");
+}
+
+# What it looks like: the focused one stands out, one that is put away is quieter, and the names are to be read.
+fn t_look(): i64 {
+    test_group("the list — what it looks like, in each theme");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var name = rupa_theme_name(t);
+        var c = comp_new();
+        var sh = shell_new();
+        var fb = bhumi_fb_new(T_W, 40);
+        comp_create_window(c, 0, 40, 100, 80, "puka");
+        win_minimize(comp_create_window(c, 0, 40, 100, 80, "crab"));
+        comp_create_window(c, 0, 40, 100, 80, "thoth");
+        render_shell_panel(fb, sh, c);
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        var mute = ae_bhumi(rupa_theme_mute(t));
+        assert(t_count(fb, ink, wl_x(0), 5, wl_w(0), FONT_H) > 40, name);
+        assert_eq(t_count(fb, mute, wl_x(0), 5, wl_w(0), FONT_H), 0, "  a window's name is in the ink");
+        assert_eq(t_count(fb, ink, wl_x(1), 5, wl_w(1), FONT_H), 0, "  one that is put away");
+        assert(t_count(fb, mute, wl_x(1), 5, wl_w(1), FONT_H) > 40, "  is quieter");
+        assert_eq(bhumi_fb_get(fb, wl_x(2) + 1, 2), ae_bhumi(rupa_theme_widget(t)), "  the focused one stands on another ground");
+        assert_eq(bhumi_fb_get(fb, wl_x(0) + 1, 2), ae_bhumi(rupa_theme_panel(t)), "  the others on the panel's");
+        assert_eq(bhumi_fb_get(fb, wl_x(0) + wl_w(0), PANEL_H / 2), ae_bhumi(rupa_theme_line(t)), "  a line between them");
+        # The gauges and the badge are not written over.
+        assert_eq(wl_x(0) >= PANEL_PAD + IND_H + 4 + 2 * FONT_ADV, 1, "  right of the badge and two digits");
+        th = th + 1;
+    }
+    ae_theme_select(0);
+    # With agents counted the list ends before their label.
+    var sc = comp_new();
+    var ss = shell_new();
+    var sf = bhumi_fb_new(800, 40);
+    var i = 0;
+    while (i < 16) { comp_create_window(sc, 0, 40, 100, 80, "a long name"); i = i + 1; }
+    shell_set_agent_count(ss, 12);
+    render_shell_panel(sf, ss, sc);
+    assert_eq(wl_count(), 16, "sixteen windows on a screen of 800");
+    var right = wl_x(15) + wl_w(15) + WL_LINE;
+    assert_eq(right <= panel_status_x(800, shell_status(ss)), 1, "they end where the status begins");
+    return assert_eq(panel_status_x(800, shell_status(ss)) + 3 * FONT_ADV <= panel_net_dot_x(panel_slot_x(800, 3)), 1,
+      "and \"A12\" ends where the net dot begins");
+}
+
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    ae_theme_select(0);
+    t_labels();
+    t_places();
+    t_random();
+    t_walk();
+    t_clicks();
+    t_picture();
+    t_gpu();
+    t_look();
+    var f = assert_summary();
+    # A count of 256 would leave as 0.
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

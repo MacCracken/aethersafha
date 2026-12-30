@@ -9,7 +9,7 @@
 enum InputAction {
     IA_NONE             = 0;
     IA_QUIT             = 1;
-    IA_FOCUS_NEXT       = 2;
+    IA_FOCUS_LAST       = 2;
     IA_CLOSE_FOCUSED    = 3;
     IA_MAXIMIZE_FOCUSED = 4;
     IA_MINIMIZE_FOCUSED = 5;
@@ -145,7 +145,7 @@ fn input_is_modifier(ev): i64 {
 # wrong one the day a client bound any of them. `ctrl` is the latch from `input_mod_track`; with it
 # clear this function answers IA_NONE for everything, and the frame loop forwards.
 #   Ctrl+Q        quit the desktop      (bare Esc, before)
-#   Ctrl+Tab      focus the next window (bare Tab, before)
+#   Ctrl+Tab      focus the window you were in before; again with Ctrl held, the one before that (bare Tab, before)
 #   Ctrl+F4..F10  close · maximize · minimize · move ←→↑↓  (bare F4..F10, before)
 # ⚠ Ctrl+F2 (launcher) and Ctrl+F3 (theme) are NOT in this table: they are desktop chrome, not window
 # operations, so `input_chrome_key` maps them and the frame loop reads it before `input_handle`.
@@ -162,7 +162,7 @@ fn input_map(ev, ctrl): i64 {
     if (ctrl == 0) { return InputAction.IA_NONE; }
     var u = bhumi_key_usage(ev);
     if (u == HidUsage.HID_Q)   { return InputAction.IA_QUIT; }
-    if (u == HidUsage.HID_TAB) { return InputAction.IA_FOCUS_NEXT; }
+    if (u == HidUsage.HID_TAB) { return InputAction.IA_FOCUS_LAST; }
     if (u == HidUsage.HID_F4)  { return InputAction.IA_CLOSE_FOCUSED; }
     if (u == HidUsage.HID_F5)  { return InputAction.IA_MAXIMIZE_FOCUSED; }
     if (u == HidUsage.HID_F6)  { return InputAction.IA_MINIMIZE_FOCUSED; }
@@ -373,7 +373,7 @@ fn input_btn_carry(cur): i64 { return cur & input_btn_all(); }
 # to reach for the wrong one; there is now exactly one. [[feedback_compiled_is_not_reachable]]
 
 # input_apply(comp, action, bound_w, bound_h): apply a window-management action to the compositor.
-# Focus-next cycles the z-order; the rest act on the focused window. Returns 1 when a move actually
+# Focus-last goes back through the windows (`comp_walk_step`); the rest act on the focused window. Returns 1 when a move actually
 # changed a window's position, 0 otherwise.
 #
 # ⚠ `bound_w` / `bound_h` are the usable screen extent for a moved window (height already reduced by
@@ -402,13 +402,8 @@ fn input_apply_from(comp, action, bound_w, bound_h, src): i64 {
 }
 
 fn input_apply(comp, action, bound_w, bound_h): i64 {
-    if (action == InputAction.IA_FOCUS_NEXT) {
-        var n = comp_count(comp);
-        if (n > 0) {
-            var f = comp_focused(comp) + 1;
-            if (f >= n) { f = 0; }
-            comp_focus(comp, f);
-        }
+    if (action == InputAction.IA_FOCUS_LAST) {
+        comp_walk_step(comp);
         return 0;
     }
     var win = comp_focused_window(comp);
@@ -465,7 +460,7 @@ fn input_apply(comp, action, bound_w, bound_h): i64 {
 # ⛔ EVERY NON-`IA_NONE` ACTION IS A CONSUMED KEY. Before 2026-08-08 the main loop threw this return
 # value away except for the quit test, so F4/F5/F6 were applied here AND then forwarded to the
 # focused client — one keypress closing a window and typing into it. Worse, TAB was applied here
-# (`IA_FOCUS_NEXT`) and then cycled focus a SECOND time in the loop's own TAB branch, so a single
+# (`IA_FOCUS_LAST`) and then cycled focus a SECOND time in the loop's own TAB branch, so a single
 # TAB advanced focus by two. Both were invisible on iron because nothing logs a double action.
 fn input_handle(comp, ev, bound_w, bound_h, ctrl): i64 {
     var action = input_map(ev, ctrl);

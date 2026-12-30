@@ -8,6 +8,8 @@
 # Depends on: render.cyr (fill_rect) + shell.cyr (SystemStatus getters,
 # SH_NetStatus, shell_notification_count).
 
+include "src/winlist.cyr"
+
 # --- shell panel (top status bar) --------------------------------------------
 # The panel's height, PANEL_H, is a window-geometry fact: windows keep out of its rows (window.cyr).
 enum PanelK {
@@ -200,9 +202,6 @@ fn render_notifications(fb, shell): i64 {
     return shown;
 }
 
-# render_shell_panel: draw the top status bar from the desktop shell's
-# SystemStatus — cpu/mem/battery as bar-graphs, net as a colored dot, and a
-# badge when notifications are pending. (shell → renderer)
 # One labelled bar-graph occupying a slot of `panel_slot_w()` px at `x`: the "NN%" label, then the
 # track with its fill. -> the slot's left edge.
 #
@@ -212,6 +211,9 @@ fn render_notifications(fb, shell): i64 {
 # check. It does not warn, it does not clip visibly, the number simply is not there. Putting the
 # label inside the slot, ahead of the bar, means every gauge's label is on screen by construction.
 fn panel_slot_w(): i64 { return LABEL_W + IND_W; }
+
+# The first row of every text on the panel: in the middle of it, one line for all.
+fn panel_text_y(): i64 { return (PANEL_H - FONT_H) / 2; }
 
 # ⭐ PURE GEOMETRY, and the painter below is required to go through it. Splitting these out is not
 # tidiness: a pixel test cannot tell "the rightmost label is on screen" from "the NEXT gauge's label
@@ -231,14 +233,57 @@ fn panel_slot_x(fw, i): i64 {
 fn panel_gauge(fb, x, y, pct, fill_col, track_col, ink): i64 {
     var lbl[8];                          # ⚠ stack, not alloc: per gauge per frame (see panel_u2s)
     panel_pct_str(&lbl, pct);
-    draw_text(fb, &lbl, panel_label_x(x), y + 2, ink);
+    draw_text(fb, &lbl, panel_label_x(x), panel_text_y(), ink);
     var bx = panel_bar_x(x);
     fill_rect(fb, bx, y, IND_W, IND_H, track_col);
     fill_rect(fb, bx, y, panel_bar_w(pct, IND_W), IND_H, fill_col);
     return x;
 }
 
-fn render_shell_panel(fb, shell): i64 {
+# Where the window list starts: right of the notice badge and its count.
+fn panel_list_x0(): i64 { return PANEL_PAD + IND_H + 4 + 3 * FONT_ADV; }
+
+# The gauges that are shown: cpu, memory, disk, and a battery where there is one.
+fn panel_gauges(st): i64 { return 4 - shell_status_battery_is_none(st); }
+
+# Where the status group starts, the agents' label or the net dot: the window list ends left of it.
+fn panel_status_x(fw, st): i64 {
+    var n[24];
+    var x = panel_net_dot_x(panel_slot_x(fw, panel_gauges(st)));
+    if (shell_status_agents(st) > 0) { x = x - IND_GAP - (1 + panel_u2s(&n, shell_status_agents(st))) * FONT_ADV; }
+    return x;
+}
+
+# The list of `comp`'s windows, in opening order. The one that is focused stands on the title bars' colour, with a line
+# under it: in the accent while the keys go to it, and in the hairline's colour while the launcher has them.
+fn render_window_list(fb, comp, x1): i64 {
+    var label[AE_NAME_CAP_B];
+    var th = rupa_theme_active();
+    var n = wl_layout(comp, panel_list_x0(), x1);
+    var i = 0;
+    while (i < n) {
+        var win = vec_get(comp_order(comp), i);
+        var x = wl_x(i);
+        var w = wl_w(i);
+        if (wl_id(i) == comp_focused_id(comp)) {
+            var strip = ae_bhumi(rupa_theme_line(th));
+            if (rend_keys_in_window == 1) { strip = ae_bhumi(rupa_theme_accent(th)); }
+            fill_rect(fb, x, 0, w, PANEL_H, ae_bhumi(rupa_theme_widget(th)));
+            fill_rect(fb, x, PANEL_H - 2, w, 2, strip);
+        }
+        var ink = ae_bhumi(rupa_theme_ink(th));
+        if (win_state(win) == WinState.WS_MINIMIZED) { ink = ae_bhumi(rupa_theme_mute(th)); }
+        wl_label(&label, win, wl_cells(w));
+        draw_text(fb, &label, x + wl_pad(w), panel_text_y(), ink);
+        fill_rect(fb, x + w, 6, WL_LINE, PANEL_H - 12, ae_bhumi(rupa_theme_line(th)));
+        i = i + 1;
+    }
+    return n;
+}
+
+# Everything on the panel, onto the first PANEL_H rows of `fb`: the notice badge, the window list (none for a `comp` of
+# 0), and at the right the agents, the net dot and the gauges.
+fn panel_draw(fb, shell, comp): i64 {
     # ⚠ The badge and agent label buffers: stack, never alloc — this runs every frame (see panel_u2s).
     # `draw_text` copies a GPU-queued run into its pool, so nothing reads them after this returns.
     var ab[24];
@@ -279,18 +324,94 @@ fn render_shell_panel(fb, shell): i64 {
     fill_rect(fb, panel_net_dot_x(x), y, IND_H, IND_H, panel_net_dot_color(shell_status_net(st), track));
     # ⭐ AGENT COUNT — the other field with no reader. On a desktop whose shell models agents as
     # first-class, "how many are running" was tracked and never shown.
+    var sx = panel_status_x(fw, st);
     var na = shell_status_agents(st);
     if (na > 0) {
         store8(&ab, 65);                                    # 'A'
         panel_u2s(&ab + 1, na);
-        draw_text(fb, &ab, PANEL_PAD + IND_H + IND_GAP + 24, y + 2, mute);
+        draw_text(fb, &ab, sx, panel_text_y(), mute);
     }
+    render_window_list(fb, comp, sx - IND_GAP);
     # notification badge on the far left, now with the COUNT rather than a bare square
     var nc = shell_notification_count(shell);
     if (nc > 0) {
         fill_rect(fb, PANEL_PAD, y, IND_H, IND_H, ae_bhumi(rupa_theme_alert(th)));
         panel_u2s(&nb, nc);
-        draw_text(fb, &nb, PANEL_PAD + IND_H + 4, y + 2, ink);
+        draw_text(fb, &nb, PANEL_PAD + IND_H + 4, panel_text_y(), ink);
     }
     return 0;
+}
+
+# ============================================================================================
+# THE PANEL AS A PICTURE — see `ae_pan_fb` (render.cyr) for why
+# ============================================================================================
+var ae_pan_key = 0;         # what the picture shows, folded into one word
+var ae_pan_stale = 1;       # 1 = there is no picture that `ae_pan_key` describes
+
+fn panel_mix(h, v): i64 { return (h ^ v) * 0x100000001B3; }
+
+# Everything `panel_draw` reads, folded into one word: equal words are equal panels.
+# ⛔ WHAT IS ADDED TO THE PANEL HAS TO BE ADDED HERE, or it changes and nobody sees it. `tests/winlist.tcyr` changes each
+# thing in turn and holds the picture to a panel drawn afresh.
+fn panel_key(fw, shell, comp): i64 {
+    var st = shell_status(shell);
+    var h = panel_mix(0x14650FB0739D0383, fw);
+    h = panel_mix(h, rupa_theme_active());
+    h = panel_mix(h, sh_permille_to_pct(shell_status_cpu(st)));
+    h = panel_mix(h, sh_permille_to_pct(shell_status_mem(st)));
+    h = panel_mix(h, sh_permille_to_pct(shell_status_disk(st)));
+    h = panel_mix(h, shell_status_battery(st));           # -1 for none
+    h = panel_mix(h, shell_status_net(st));
+    h = panel_mix(h, shell_status_agents(st));
+    h = panel_mix(h, shell_notification_count(shell));
+    if (comp == 0) { return h; }
+    h = panel_mix(h, comp_focused_id(comp));
+    h = panel_mix(h, rend_keys_in_window);
+    var v = comp_order(comp);
+    var i = 0;
+    while (i < vec_len(v)) {
+        var win = vec_get(v, i);
+        h = panel_mix(h, win_id(win));                    # not to be seen, but a click asks for it
+        h = panel_mix(h, win_nth(win));
+        h = panel_mix(h, win_state(win) == WinState.WS_MINIMIZED);
+        h = panel_mix(h, win_gone(win) > 0);
+        var t = win_title(win);
+        if (t != 0) { while (load8(t) != 0) { h = panel_mix(h, load8(t)); t = t + 1; } }
+        i = i + 1;
+    }
+    return h;
+}
+
+# Bring the picture up to date. -> 1 when it was drawn again, 0 when nothing on it has changed.
+fn panel_refresh(fw, shell, comp): i64 {
+    var key = panel_key(fw, shell, comp);
+    if ((ae_pan_stale == 0) && (key == ae_pan_key)) { return 0; }
+    var fits = 0;
+    if (ae_pan_fb != 0) { fits = bhumi_fb_width(ae_pan_fb) == fw; }
+    if (fits == 0) {
+        # ⚠ The heap gives nothing back. A screen has one width for as long as a run lasts, so this is once.
+        ae_pan_fb = bhumi_fb_new(fw, PANEL_H);
+        if (ae_pan_fb == 0) { return 0; }
+    }
+    # ⛔ DRAWN BY THE CPU, ON A GPU FRAME TOO: with this flag set, fills and text go to the frame's queues instead.
+    var gpu = ae_gpu_frame_ok;
+    ae_gpu_frame_ok = 0;
+    panel_draw(ae_pan_fb, shell, comp);
+    ae_gpu_frame_ok = gpu;
+    ae_pan_key = key;
+    ae_pan_stale = 0;
+    ae_pan_serial = ae_pan_serial + 1;
+    return 1;
+}
+
+# The panel on the frame: its picture, by `#87` where the plan says so and by a copy of its rows on a CPU frame. Where a GPU
+# frame can have no picture it is drawn piece by piece through the queues.
+fn render_shell_panel(fb, shell, comp): i64 {
+    var fw = bhumi_fb_width(fb);
+    panel_refresh(fw, shell, comp);
+    if (ae_pan_fb != 0) {
+        if (ae_chrome_on_gpu() == 0) { return blit_rect(fb, 0, 0, bhumi_fb_pixels(ae_pan_fb), fw, PANEL_H); }
+        if (ae_pan_gpu == 1) { ae_pan_due = 1; return 0; }
+    }
+    return panel_draw(fb, shell, comp);
 }

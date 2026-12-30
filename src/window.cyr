@@ -104,7 +104,10 @@ enum WinOff {
     # there is when it gets the keyboard, and it gets Ctrl with C, X, V and A (win_takes_chord).
     W_THEME = 248;      # 0 = the client does not follow the desktop's theme (SETU_SURF_THEME, setu 0.11.0). Else the theme
     # it was told last, or WIN_THEME_UNTOLD.
-    W_SZ    = 256;
+    # 1 for the only open window of its title. The next one opened beside it is 2, and both keep their number for as long
+    # as they are open, so what a person calls "the second puka" stays that one (`comp_map_window`).
+    W_NTH   = 256;
+    W_SZ    = 264;
 }
 
 enum WinPool { WIN_POOLED = -1; }
@@ -142,6 +145,7 @@ fn win_new(id, x, y, w, h, title): i64 {
     store64(p + W_KEYMODE, 0);
     store64(p + W_CLIPBOARD, 0);
     store64(p + W_THEME, 0);
+    store64(p + W_NTH, 1);
     # ⛔ W_PREMUL WAS MISSING HERE while every other slot was zeroed, and the allocator does not
     # cover for it: lib/alloc.cyr is a bump pointer with no memset, so an uninitialised field reads
     # whatever the previous tenant of that address left behind. A garbage premul flag routes an
@@ -604,3 +608,5 @@ fn win_unmaximize(p): i64 {
     return 1;
 }
 fn win_set_title(p, t) { store64(p + W_TITLE, t); return 0; }
+fn win_nth(p) { return load64(p + W_NTH); }
+fn win_set_nth(p, n) { store64(p + W_NTH, n); return 0; }

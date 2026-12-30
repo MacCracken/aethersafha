@@ -25,6 +25,9 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `panel`   — two focus_clients and a USB mouse; the focused window is maximized (Ctrl+F5), then the
     panel's rightmost gauge is clicked, then the window's close button. Through 0.18.3 the panel covered the
     titlebar and the click on the gauge closed the window.
+  scenario `list`    — two focus_clients and a USB mouse. The other client's entry in the window list is clicked, then its
+    window is put away (Ctrl+F6) and its entry clicked again, then the panel is clicked where there is no entry.
+    Through 0.19.2 the panel had no list, and a click on it did nothing.
   scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
     Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
@@ -37,8 +40,8 @@ Every client also logs each change to the serial console with its window id.
 window that lost focus kept its bright border, Ctrl+F6 told nobody anything, the minimized window never
 came back, and the stride-4 client got the compositor killed by SIGSEGV. A check that passes on the
 broken build is not a check.
-⚠ The Linux build also hosts a mehman demo guest ("echo (foreign)") at boot, so Ctrl+Tab cycles THREE
-windows here. The checks are written against invariants, not window positions, so they do not care.
+⚠ The Linux build also hosts a mehman demo guest ("echo (foreign)") at boot, so there are THREE windows here, and the
+guest's was opened first. The two clients were used last, so Ctrl+Tab goes between them.
 """
 import gzip, json, os, re, socket, subprocess, sys, tempfile, time
 
@@ -52,6 +55,7 @@ LEFT_DX = -60            # ...and its drag of the window's left edge, outwards
 HOME = -4000             # a relative move this far left and up parks the cursor on (0, 0): it clamps there
 TITLEBAR_H = 30          # src/window.cyr: the titlebar is the rows ABOVE a window's content rect
 PANEL_H = 26             # src/window.cyr: the shell panel's rows, which no window may use
+LIST_X = 49              # src/shell_render.cyr panel_list_x0: where the window list starts
 INK = b"\xe7\xe9\xef"    # rupa's MUDRA dark `ink`: the colour of the close button's cross
 BUDGET_MS = 10000        # src/setu_clients.cyr AE_HS_BUDGET_MS: an accepted client's handshake budget
 # The compositor's disconnect lines at that budget, by how far the handshake got (ae_client_accepted_say).
@@ -246,7 +250,7 @@ def main():
     serial = os.path.join(outdir, "serial.log")
     if os.path.exists(serial):
         os.remove(serial)
-    if scenario in ("focus", "drag", "panel"):
+    if scenario in ("focus", "drag", "panel", "list"):
         gargs = "--frames 0 --client /focus_client --client /focus_client"
     elif scenario == "hostile":
         gargs = "--frames 0 --client /hostile_client --client /focus_client"
@@ -271,7 +275,7 @@ def main():
     qmp_path = tempfile.mktemp(prefix="ae-input-qmp.")
     sig_path = tempfile.mktemp(prefix="ae-input-sig.")
     extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario == "sigint" else []
-    if scenario in ("drag", "panel"):
+    if scenario in ("drag", "panel", "list"):
         # ⚠ A USB mouse, because the guest kernel builds usbhid in and psmouse as a module the initramfs
         # does not carry. Only the pointer scenarios get one, so the others boot exactly as they always have.
         extra = ["-device", "qemu-xhci,id=xhci", "-device", "usb-mouse,bus=xhci.0"]
@@ -317,6 +321,9 @@ def main():
             marks.append(len(log()))
             shots.append(p if ok else None)
 
+        def img_w():
+            return read_ppm(shots[0])[0] if shots and shots[0] else 0
+
         def gesture(x, y, dx, dy):
             # From the parked cursor to (x, y): press, move by (dx, dy), release, and park it again.
             # ⚠ A pause after each, so no two land in one bhumi poll: a press folded into the same poll as
@@ -329,7 +336,7 @@ def main():
                     pass
                 time.sleep(0.8)
 
-        if scenario in ("drag", "panel"):
+        if scenario in ("drag", "panel", "list"):
             try:
                 qmp.rel(HOME, HOME)                  # park the cursor at (0, 0), clear of every window
             except OSError:
@@ -370,6 +377,40 @@ def main():
                 pass
             time.sleep(1.5)
             shot("4-ctrl-tab")
+        if scenario == "list":
+            # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE, as in `clipboard`: what the clients were told, not what the
+            # compositor thinks. The entries' places are not known here, so the panel is clicked along its length until
+            # the other client says that it has the keyboard, and that place is used from then on.
+            def told():
+                last = dict(re.findall(r"focus_client: window (\d+) focus (GAINED|lost)", log().replace("\r", "")))
+                have = [w for w, what in last.items() if what == "GAINED"]
+                return have[0] if len(have) == 1 else None
+
+            def click(x):
+                gesture(x, PANEL_H // 2, 0, 0)
+                time.sleep(0.7)
+
+            list_first = told()
+            list_at = None
+            for x in range(LIST_X + 4, LIST_X + 700, 36):
+                click(x)
+                if told() not in (None, list_first):
+                    list_at = x
+                    break
+            list_second = told()
+            shot("2-clicked")
+            if list_at is not None:
+                qmp.chord("ctrl", "f6")
+                time.sleep(1.5)
+            list_away = told()
+            shot("3-put-away")
+            if list_at is not None:
+                click(list_at)
+            list_back = told()
+            shot("4-clicked-again")
+            click(LIST_X + 1200 if img_w() > LIST_X + 1700 else 2)
+            list_still = told()
+            shot("5-beside")
         if scenario == "clipboard":
             # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE: the window that was told last that it gained focus. Ctrl+Tab goes through three windows here, so it is pressed until the other one has it.
             def holder():
@@ -489,9 +530,30 @@ def main():
             vacated = changed(img[1], img[2])
             check(len(vacated) > 1000, "Ctrl+F6: the minimized window left the screen (%d px changed)"
                   % len(vacated))
-            back = same_fraction(img[4], img[1], vacated)
-            check(back >= 0.90, "Ctrl+Tab x2: the minimized window is BACK where it was (%.0f%% of its "
+            back = same_fraction(img[3], img[1], vacated)
+            check(back >= 0.90, "Ctrl+Tab: the minimized window is BACK where it was (%.0f%% of its "
                   "pixels match the shot before it was minimized)" % (100 * back))
+            first = len(start_bright & pixels_of(img[4], BRIGHT))
+            check(first >= len(start_bright) * 9 // 10,
+                  "Ctrl+Tab once more: back in the window that had the keys at the start (%d of %d bright)"
+                  % (first, len(start_bright)))
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "list":
+        if not all(shots):
+            check(False, "every screendump was taken (the guest died mid-run)")
+        else:
+            img = [read_ppm(p) for p in shots]
+            check(list_first is not None and list_at is not None,
+                  "a click on the panel gave the other client the keyboard (%s -> %s, at x = %s)"
+                  % (list_first, list_second, list_at))
+            # ⚠ To the window used before it, which may be the guest's: the search went over its entry.
+            check(list_away != list_second, "put away with Ctrl+F6, it gave the keyboard up (%s)" % list_away)
+            vacated = changed(img[1], img[2])
+            check(len(vacated) > 1000, "  and its window left the screen (%d px changed)" % len(vacated))
+            check(list_back == list_second, "a click on the same place brought it back (%s has the keyboard)" % list_back)
+            back = same_fraction(img[3], img[1], vacated)
+            check(back >= 0.90, "  where it was (%.0f%% of its pixels)" % (100 * back))
+            check(list_still == list_second, "a click on the panel beside the entries changes nothing (%s)" % list_still)
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "sigint":
         sent = full.find("qemu_init: sent SIGINT")
@@ -675,8 +737,11 @@ def main():
             # "setu-surface" is 12 cells and the box holds 17: "setu-surf", the ellipsis, a space, "(gone)".
             was, now = title_cells(img[0], dead[0], dead[1], 18), title_cells(img[1], dead[0], dead[1], 18)
             l0, l1 = title_cells(img[0], live[0], live[1], 18), title_cells(img[1], live[0], live[1], 18)
-            check(all(l0[:12]) and not any(l0[12:]) and was == l0,
-                  "while both were live their title bars read the same: 12 characters and nothing after them")
+            # The one that opened second is "setu-surface 2": two windows of one title are told apart (0.19.3).
+            one, two = (was, l0) if not any(was[12:]) else (l0, was)
+            check(all(one[:12]) and not any(one[12:]) and two[:12] == one[:12] and not two[12] and two[13]
+                  and not any(two[14:]),
+                  "while both were live their title bars read the same 12 characters, and one has a number after them")
             check(now[:9] == was[:9] and now[9] != was[9] and not now[10] and all(now[11:17]) and not now[17]
                   and now[15] == was[1],
                   "its client gone, the title is cut after 9 characters and 6 more follow the gap, the fifth of them "

@@ -178,7 +178,7 @@ attached, on a 1440-row screen) does this today. Confirmed by running the real c
 | ✅ done **One wait per 256 rows in `#87`, `#88`, `#90` and `#91`** | The same, for windows | agnos | small | thin until burned | agnos |
 | ✅ **A smaller buffer stays on the GPU** | Maximize or snap a terminal without dropping the desktop to the CPU | here | small | defect | 0.18.x |
 | ✅ **Open and close programs all day** | No ninth-launch limit; an exit code when something dies | here | medium | defect | 0.18.x (unblocks two rows there) |
-| ✅ **Window list and previous-window key** | See every window, reach any of them, flip between two | here | medium | strong | 0.19.x, SH1 |
+| ✅ done **Window list and previous-window key** | See every window, reach any of them, flip between two | here | medium | strong | 0.19.3 |
 | ✅ **Clock, named status, Leave panel** | The time; which gauge is which; restart and power off with a list of what is running | here | medium | fair | 0.19.x, SH2 |
 | ✅ **Launcher you can search and click** | Find programs, windows and acts; jalwa and doom appear without code | here, zugot | medium | fair | 0.19.x, SH3 |
 | ✅ **Controls you can read** | Shapes on the title-bar buttons, visible selection, readable secondary text | rupa, here, dhancha, crab | small | fair | 0.19.x, SH4 |
