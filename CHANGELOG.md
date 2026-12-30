@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.4] - 2026-12-29 — what time it is, which gauge is which, and a way to leave
+
+> SH2 of the 0.19.x line.
+
+### Added
+
+- **A clock**: `Sat 26 Dec 14:32`, at the right end of the panel. The minute turns when it turns; the wall clock is read every 5 seconds as before,
+  and counted on from there. agnos has no time zone and nothing here reads Linux's, so without an offset it says `14:32 UTC`.
+  **`--utc-offset -08:00`** makes it the time here (also `+5:30`, `2`). ⚠ It is an offset and no zone: where the clocks change, somebody has to change it.
+- **A Leave panel**, from Ctrl+Q or a click on "Leave" in the corner: quit the desktop, and on agnos **restart the machine** or **power off**. It names the
+  programs that this closes. Up, Down and Enter, or the mouse; Esc or a click beside it goes back.
+- **A restart waits for the programs.** They are told to close, their windows go as they do, and the ones that have not are named. After 10 seconds it goes on
+  without them; Enter does that at once, and Esc stays. Then the desktop asks the kernel (`reboot`#13), which writes the disks and stops the machine.
+  On Linux only quitting is offered: turning that machine off is for its init.
+
+### Changed
+
+- ⛔ **Ctrl+Q asks.** It ended the desktop at once, and every program with it. Press it once more, or Enter, to quit. A key that is held does nothing more until
+  it is let go, so holding Ctrl+Q opens the panel and quits nothing. Ctrl+C (Linux) and `--clients` are as they were. A script that quit with one Ctrl+Q needs two.
+- **Each gauge has its name**, `cpu 12%`, `mem 34%`, `disk 56%`, **and what is not measured is not there**: no processor gauge on agnos, which has no count of idle
+  time, and no square for a network that nothing measures. One that comes or goes moves nothing that was there.
+- **Notices and agents are said in words**, `1 notice`, `3 agents`. Every notice was a square in the alarm colour. Now the number is quiet, in the colour of
+  waiting when a notice waits for an answer, and in the alarm's when one says that something broke.
+- The window list begins in the corner of the screen. On a screen narrower than 1,024 the bars and the date are left out, and the list keeps a third of any screen.
+
+### Fixed
+
+- **On a GPU frame a notice's text would have been written over the launcher** where the two overlap, on a screen of 931 columns or fewer: what follows the last
+  window goes down as all its rectangles and then all its text. The launcher and the Leave panel are a layer of their own now.
+
+### Tests
+
+`tests/clock.tcyr` (75), `tests/leave.tcyr` (181) and `tests/read_text.cyr` are new; the last one reads the words on a panel back off its pixels, so a test says what must
+be written there. The suites are 44 with 6,425 assertions. 65 faults put in on purpose each make a test fail.
+`scripts/qemu-linux-input.sh leave` is new: Ctrl+Q held for two seconds, Esc, a click on "Leave" and one on the first choice, judged by what the clients are
+told. All ten scenarios pass. agnos has `scripts/harness/leave-panel-test.py`: in QEMU the machine is reset, or turned off, about 2 seconds after Enter with
+crab open, and the filesystem on its disk is clean.
+
+The GPU path was compiled for Linux with stand-ins for the kernel's calls: 80 random desktops, now with the Leave panel, the clock and programs that end, are
+the CPU's picture in both flip buffers. ⚠ It has not run on a GPU, and neither restart nor power off has run on iron from here.
+
 ## [0.19.3] - 2026-12-29 — every window has a name on the panel
 
 > SH1 of the 0.19.x line: a list of the windows that are open, and a key back to the last one.

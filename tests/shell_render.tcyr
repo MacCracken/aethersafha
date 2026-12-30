@@ -50,18 +50,6 @@ fn main() {
     assert_eq(panel_bar_w(150, 40), 40, "clamp above 100%");
     assert_eq(panel_bar_w(0 - 10, 40), 0, "clamp below 0%");
 
-    test_group("shell_render — net-status color");
-    assert_eq(panel_net_color(SH_NetStatus.SH_NET_CONNECTED), bhumi_xrgb(90, 200, 90), "connected → green");
-    assert_eq(panel_net_color(SH_NetStatus.SH_NET_CONNECTING), bhumi_xrgb(210, 190, 90), "connecting → amber");
-    assert_eq(panel_net_color(SH_NetStatus.SH_NET_DISCONNECTED), bhumi_xrgb(210, 80, 80), "disconnected → red");
-    assert_eq(panel_net_color(SH_NetStatus.SH_NET_ERROR), bhumi_xrgb(210, 80, 80), "error → red");
-    # ⛔ UNKNOWN takes the gauge track — an empty dot — and every MEASURED state keeps its colour.
-    var trk = bhumi_xrgb(1, 2, 3);
-    assert_eq(panel_net_dot_color(SH_NetStatus.SH_NET_UNKNOWN, trk), trk, "unknown → the empty track");
-    assert_eq(panel_net_dot_color(SH_NetStatus.SH_NET_CONNECTED, trk), bhumi_xrgb(90, 200, 90),
-      "connected dot → green");
-    assert_eq(panel_net_dot_color(SH_NetStatus.SH_NET_ERROR, trk), bhumi_xrgb(210, 80, 80), "error dot → red");
-
     test_group("shell_render — render_shell_panel smoke (shell → framebuffer)");
     var shell = shell_new();
     assert(shell != 0, "shell allocated");

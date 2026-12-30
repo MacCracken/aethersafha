@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.3**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
+> **As of 0.19.4**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -43,8 +43,8 @@ passed.
 **Delivery.** `SETU_INPUT_KEY(id, usage, mods)`, to the **focused** window's client only. `usage` is a USB HID
 Keyboard/Keypad-page (0x07) usage. By default a surface gets **presses only**, with `mods = 0`; a surface created
 with `SETU_SURF_FULL_KEYS` (CREATE_SURFACE flag `1`) gets presses (`mods = 1`) **and** releases (`mods = 0`).
-`SETU_INPUT_FOCUS(id, 1)` says that a window has the keys and `(id, 0)` that it has not, also when it is the launcher that has
-them. Without them a program shows no caret and no accent, and lets go of every key it holds: the releases go elsewhere.
+`SETU_INPUT_FOCUS(id, 1)` says that a window has the keys and `(id, 0)` that it has not, also when it is the launcher or the
+Leave panel that has them. Without them a program shows no caret and no accent, and lets go of every key it holds: the releases go elsewhere.
 (`setu_srv_forward_key`, `src/setu_dispatch.cyr`.)
 
 **Claimed by the compositor — never delivered.** Every chrome key is a **Ctrl chord**
@@ -52,7 +52,7 @@ them. Without them a program shows no caret and no accent, and lets go of every 
 
 | keys | does |
 |---|---|
-| Ctrl+Q | quit the desktop |
+| Ctrl+Q | ask what to do: quit the desktop, and on agnos restart the machine or power off. Once more: quit |
 | Ctrl+Tab | focus the window used before this one; again with Ctrl held, the one before that |
 | Ctrl+F2 | open the application launcher |
 | Ctrl+F3 | cycle the desktop theme |
@@ -60,6 +60,7 @@ them. Without them a program shows no caret and no accent, and lets go of every 
 | Ctrl+F7 … Ctrl+F10 | move the focused window ← → ↑ ↓ |
 | **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
 | every key **press** while the launcher panel is open | the panel's own (Esc, Up, Down, Enter); releases still reach the client |
+| every key, press and release, while the Leave panel is open | the panel's own. So is every button press and the wheel; the release of a button that was down before still reaches its client |
 
 **Delivered bare: everything else** — Esc, Tab, F1–F12, arrows, Enter, letters, digits.
 

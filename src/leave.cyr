@@ -1,0 +1,284 @@
+# aethersafha — the Leave panel: what is still running, and quit, restart or power off (SH2).
+#
+# ⛔ IT ASKS. Until 0.19.3 Ctrl+Q ended the desktop at once and every program with it, and there was no way from here to
+# restart the machine or to turn it off. Ctrl+Q, and a click on "Leave" at the end of the panel, open this now. What
+# somebody chooses is done; the programs that it closes are named under it.
+#
+#   shut   nothing is drawn, and the keys are the window's
+#   open   the choices; Up, Down and Enter, Ctrl+Q once more to quit, a click on one of them; Esc or a click beside it: back
+#   wait   restart or power off was chosen: the programs were told to close, and the ones that have not are named
+#   go     the frame loop ends
+#
+# ⭐ A RESTART WAITS FOR THE PROGRAMS, and quitting does not: after a quit they still run, and close in their own time. When
+# the machine goes they are cut off, so they get up to LV_WAIT_MS to end by themselves. Enter goes on without the rest, and
+# Esc stays: what has closed by then is closed, the others were asked and may still go.
+#
+# ⚠ Restart and power off are there on agnos only. On Linux this is a program among others: turning the machine off is for
+# its init, which knows what else is running. `reboot(2)` from here would go past it.
+#
+# No system call and no socket in this file: `ae_clients_leave` (setu_clients.cyr) tells the programs, main.cyr stops the
+# machine.
+
+include "src/input.cyr"
+include "src/launcher.cyr"
+include "src/winlist.cyr"
+
+enum LvState { LV_SHUT = 0; LV_OPEN = 1; LV_WAIT = 2; LV_GO = 3; }
+enum LvAct { LV_QUIT = 0; LV_RESTART = 1; LV_OFF = 2; }
+
+enum LvK {
+    LV_W       = 360;
+    LV_PAD     = 14;
+    LV_ROW_H   = 22;
+    LV_GAP     = 10;     # above and below a hairline
+    LV_NAMES   = 8;      # programs named; the rest are counted
+    LV_WAIT_MS = 10000;
+}
+
+var lv_state = 0;
+var lv_sel = 0;            # the row that Enter would do
+var lv_act = 0;            # LvAct: what was chosen, from LV_WAIT on
+var lv_power = 0;          # 1 where the machine can be stopped from here
+var lv_told = 0;           # 1 = the programs were told to close
+var lv_since = 0 - 1;      # when, in ms
+# ⛔ THE KEY THAT DID THE LAST THING DOES NOTHING MORE UNTIL IT IS LET GO. A held key repeats: Ctrl+Q held for half a second
+# would open the panel and quit in it, and Enter on "Restart" would go on without waiting for anybody.
+var lv_held = 0;
+
+# Where it was drawn last, and where its first choice was. A click asks these: what is there is what was seen.
+var ae_lv_x = 0;
+var ae_lv_y = 0;
+var ae_lv_h = 0;           # 0 = it is not on the screen
+var ae_lv_rows_y = 0;
+var ae_leave_x = 0 - 1;    # the first column of "Leave" on the panel; -1 = it was never drawn
+
+fn lv_is_open(): i64 { return lv_state != LvState.LV_SHUT; }
+fn lv_is_going(): i64 { return lv_state == LvState.LV_GO; }
+fn lv_chosen(): i64 { return lv_act; }
+fn lv_rows(): i64 { return 1 + 2 * lv_power; }
+
+# Does the desktop itself have the keys? One answer for the title bars, the panel and what the clients are told.
+fn desk_has_keys(): i64 { return lnch_is_open() | lv_is_open(); }
+
+fn lv_row_name(i) {
+    if (i == LvAct.LV_RESTART) { return "Restart the machine"; }
+    if (i == LvAct.LV_OFF) { return "Power off"; }
+    return "Quit the desktop";
+}
+
+# `by` = the key that opens it, 0 for the mouse.
+fn lv_open(by): i64 {
+    lnch_close();
+    lv_state = LvState.LV_OPEN;
+    lv_sel = 0;
+    lv_told = 0;
+    lv_since = 0 - 1;
+    lv_held = by;
+    return 1;
+}
+
+fn lv_close(): i64 { lv_state = LvState.LV_SHUT; return 0; }
+
+fn lv_choose(act): i64 {
+    lv_act = act;
+    lv_sel = act;
+    lv_state = LvState.LV_WAIT;
+    if (act == LvAct.LV_QUIT) { lv_state = LvState.LV_GO; }
+    return 1;
+}
+
+# A key while it is up, all of them: `ctrl` = the chrome modifier is held. -> 1 when it chose something.
+# ⛔ PRESSES AND RELEASES BOTH COME HERE, and neither goes on to a window.
+fn lv_key(usage, pressed, ctrl): i64 {
+    if (pressed == 0) {
+        if (usage == lv_held) { lv_held = 0; }
+        return 0;
+    }
+    if (usage == lv_held) { return 0; }
+    if (usage == HidUsage.HID_ESC) { return lv_close(); }
+    if (lv_state == LvState.LV_WAIT) {
+        if (usage != HidUsage.HID_ENTER) { return 0; }
+        lv_state = LvState.LV_GO;
+        return 1;
+    }
+    if (lv_state != LvState.LV_OPEN) { return 0; }
+    if ((usage == HidUsage.HID_Q) && (ctrl == 1)) { lv_held = usage; return lv_choose(LvAct.LV_QUIT); }
+    if (usage == HidUsage.HID_ENTER) { lv_held = usage; return lv_choose(lv_sel); }
+    # ⚠ Round at both ends, as in the launcher.
+    if (usage == HidUsage.HID_DOWN) { lv_sel = (lv_sel + 1) % lv_rows(); }
+    if (usage == HidUsage.HID_UP) { lv_sel = (lv_sel + lv_rows() - 1) % lv_rows(); }
+    return 0;
+}
+
+# The choice at (px, py) of the screen, or -1.
+fn lv_row_at(px, py): i64 {
+    if ((lv_state != LvState.LV_OPEN) || (ae_lv_h == 0)) { return 0 - 1; }
+    if ((px < ae_lv_x) || (px >= ae_lv_x + LV_W) || (py < ae_lv_rows_y)) { return 0 - 1; }
+    var i = (py - ae_lv_rows_y) / LV_ROW_H;
+    if (i >= lv_rows()) { return 0 - 1; }
+    return i;
+}
+
+# The pointer moved: the choice under it is the one that Enter does.
+fn lv_hover(px, py): i64 {
+    var i = lv_row_at(px, py);
+    if (i >= 0) { lv_sel = i; }
+    return i;
+}
+
+# A left press while it is up: a choice is done, and beside the panel it closes. ⚠ Not while it waits: there a press beside
+# it would call off what was chosen, and Esc says so.
+fn lv_press(px, py): i64 {
+    var i = lv_row_at(px, py);
+    if (i >= 0) { return lv_choose(i); }
+    if (lv_state != LvState.LV_OPEN) { return 0; }
+    if ((px >= ae_lv_x) && (px < ae_lv_x + LV_W) && (py >= ae_lv_y) && (py < ae_lv_y + ae_lv_h)) { return 0; }
+    return lv_close();
+}
+
+# Is the column `px` of the panel on "Leave"?
+fn lv_button_at(px): i64 {
+    if (ae_leave_x < 0) { return 0; }
+    return px >= ae_leave_x;
+}
+
+# While it waits: `left` programs have not closed yet at `now_ms` (-1 = no clock: then only Enter ends the wait).
+fn lv_step(left, now_ms): i64 {
+    if (lv_state != LvState.LV_WAIT) { return 0; }
+    if (lv_since < 0) { lv_since = now_ms; }
+    var over = 0;
+    if ((now_ms >= 0) && (lv_since >= 0)) { over = now_ms - lv_since >= LV_WAIT_MS; }
+    if ((left == 0) || (over == 1)) { lv_state = LvState.LV_GO; }
+    return lv_state == LvState.LV_GO;
+}
+
+# Is there a program behind `win` that is running?
+fn lv_runs(win): i64 { return (win_cfd(win) != 0) & (win_gone(win) == 0); }
+
+fn lv_running(comp): i64 {
+    var v = comp_order(comp);
+    var n = 0;
+    var i = 0;
+    while (i < vec_len(v)) { n = n + lv_runs(vec_get(v, i)); i = i + 1; }
+    return n;
+}
+
+# ---- drawing ------------------------------------------------------------------------------------------------------------
+
+# The number `n` and then `s` into `dst`. -> the bytes.
+fn lv__count(dst, n, s): i64 {
+    var k = panel_u2s(dst, n);
+    memcpy(dst + k, s, strlen(s) + 1);
+    return k + strlen(s);
+}
+
+# What is said of the programs, into `dst` (48 bytes).
+fn lv_says(dst, n): i64 {
+    if (lv_state == LvState.LV_OPEN) {
+        if (n == 0) { return memcpy(dst, "No program is running.", 23); }
+        if (n == 1) { return memcpy(dst, "This program will close:", 25); }
+        memcpy(dst, "These ", 6);
+        return lv__count(dst + 6, n, " programs will close:");
+    }
+    if (n == 0) { return memcpy(dst, "Every program has closed.", 26); }
+    if (n == 1) { return memcpy(dst, "This program has not closed yet:", 33); }
+    memcpy(dst, "These ", 6);
+    return lv__count(dst + 6, n, " have not closed yet:");
+}
+
+# Its height with `n` programs running: the choices (or what was chosen), the programs, and what the keys do.
+fn lv_height(n): i64 {
+    var top = lv_rows();
+    if (lv_state != LvState.LV_OPEN) { top = 1; }
+    if (n > LV_NAMES) { n = LV_NAMES + 1; }
+    return 2 * LV_PAD + (top + 1 + n + 1) * LV_ROW_H + 2 * (2 * LV_GAP + 1);
+}
+
+# ⭐ THE CHOICES ARE AT THE TOP, over what they close: a program that ends meanwhile makes the list shorter, and no choice
+# moves away under the pointer.
+fn lv_top(sh): i64 { return PANEL_H + (sh - PANEL_H) / 8; }
+
+# The rows that a frame owes a repaint while it is up. ⭐ What it leaves when it gets shorter or goes needs nothing of its own:
+# rows that were owed on a frame are painted on the two after it as well, one for each buffer (rend_band_compute).
+fn lv_owed(fb, comp): i64 {
+    if (lv_is_open() == 0) { return 0; }
+    return comp_retire_add((bhumi_fb_width(fb) - LV_W) / 2, lv_top(bhumi_fb_height(fb)), LV_W, lv_height(lv_running(comp)));
+}
+
+fn lv__rule(fb, x, y, c): i64 { return fill_rect(fb, x + LV_PAD, y + LV_GAP, LV_W - 2 * LV_PAD, 1, c); }
+
+fn render_leave(fb, comp): i64 {
+    ae_lv_h = 0;
+    if (lv_is_open() == 0) { return 0; }
+    var th = rupa_theme_active();
+    var ink = ae_bhumi(rupa_theme_ink(th));
+    var mute = ae_bhumi(rupa_theme_mute(th));
+    var line = ae_bhumi(rupa_theme_line(th));
+    var paper = ae_bhumi(rupa_theme_panel(th));
+    var n = lv_running(comp);
+    var x = (bhumi_fb_width(fb) - LV_W) / 2;
+    var y = lv_top(bhumi_fb_height(fb));
+    var tx = x + LV_PAD;
+    var h = lv_height(n);
+    ae_lv_x = x;
+    ae_lv_y = y;
+    ae_lv_h = h;
+    # The keys go here: the accent, along the top as on the launcher. A hairline around the rest: a window under it can have
+    # nearly its colour.
+    fill_rect(fb, x, y, LV_W, h, line);
+    fill_rect(fb, x + 1, y, LV_W - 2, h - 1, paper);
+    fill_rect(fb, x, y, LV_W, 2, ae_bhumi(rupa_theme_accent(th)));
+    y = y + LV_PAD;
+    ae_lv_rows_y = y;
+    var dy = (LV_ROW_H - FONT_H) / 2;
+    var i = 0;
+    if (lv_state == LvState.LV_OPEN) {
+        while (i < lv_rows()) {
+            var c = ink;
+            if (i == lv_sel) {
+                fill_rect(fb, x + 4, y, LV_W - 8, LV_ROW_H, ink);
+                c = paper;
+            }
+            draw_text(fb, lv_row_name(i), tx, y + dy, c);
+            y = y + LV_ROW_H;
+            i = i + 1;
+        }
+    } else {
+        var what = "Quitting";
+        if (lv_act == LvAct.LV_RESTART) { what = "Restarting"; }
+        if (lv_act == LvAct.LV_OFF) { what = "Powering off"; }
+        draw_text(fb, what, tx, y + dy, ink);
+        y = y + LV_ROW_H;
+    }
+    lv__rule(fb, x, y, line);
+    y = y + 2 * LV_GAP + 1;
+    var s[AE_NAME_CAP_B];
+    lv_says(&s, n);
+    draw_text(fb, &s, tx, y + dy, mute);
+    y = y + LV_ROW_H;
+    var v = comp_order(comp);
+    var shown = 0;
+    i = 0;
+    while ((i < vec_len(v)) && (shown < LV_NAMES)) {
+        var win = vec_get(v, i);
+        if (lv_runs(win) == 1) {
+            wl_label(&s, win, (LV_W - 2 * LV_PAD) / FONT_ADV - 2);
+            draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, ink);
+            y = y + LV_ROW_H;
+            shown = shown + 1;
+        }
+        i = i + 1;
+    }
+    if (n > shown) {
+        memcpy(&s, "and ", 4);
+        lv__count(&s + 4, n - shown, " more");
+        draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, mute);
+        y = y + LV_ROW_H;
+    }
+    lv__rule(fb, x, y, line);
+    y = y + 2 * LV_GAP + 1;
+    var keys = "Enter: do it   Esc: go back";
+    if (lv_state != LvState.LV_OPEN) { keys = "Enter: do not wait   Esc: stay here"; }
+    draw_text(fb, keys, tx, y + dy, mute);
+    return 1;
+}

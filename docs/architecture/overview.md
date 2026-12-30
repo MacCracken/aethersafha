@@ -33,11 +33,14 @@ aethersafha
 ├── sigint.cyr           — Linux: SIGINT read per frame, into the Ctrl+Q teardown
 ├── desktop.cyr          — aggregate: owns the compositor + leaf managers; the one frame path
 ├── launcher.cyr         — the Ctrl+F2 launcher and the registry of clients it can start
+├── leave.cyr            — the Leave panel: quit, restart, power off, and what each of them closes
+├── leave_clients.cyr    — its other half: the programs are told and waited for, then the machine is stopped
+├── clock.cyr            — what time the panel says it is, and the offset from UTC
 ├── setu_server.cyr      — setu transport (AF_UNIX on Linux, the #97 channel band on agnos)
 ├── setu_dispatch.cyr    — setu → windows: the handshake, surface validation, keys, focus
 ├── selftest.cyr         — `--selftest`: the iron verdict
 ├── shell.cyr            — desktop shell: notifications, system status, app registry, search
-├── shell_render.cyr     — the status panel and notification cards
+├── shell_render.cyr     — the panel: window list, gauges, clock; and the notification cards
 ├── ai_features.cyr      — context engine, AI suggestions, agent HUD state, resource metrics
 ├── daimon_client.cyr    — daimon 2.4.3's agent list (feeds the HUD) and the kill's DELETE;
 │                           a non-blocking socket stepped per frame (Linux; a no-op on agnos)

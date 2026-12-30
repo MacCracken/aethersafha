@@ -19,7 +19,9 @@ The 2026-08-22 burn measured **63.8 ms, then 150.4 ms per frame**. ⚠ What was 
   `run /bin/<tool>`, and an ESP-only refresh pairs a new kernel with a STALE tool, silently
 
 ## 1. THE PHASE LINE — the whole point of this burn
-Open puka (Ctrl+F2, Enter), type for ~20 s, quit (Ctrl+Q). Read ALL of these — every 120 frames, and
+⚠ Quit, and do not choose Restart or Power off, before the log is saved: `klug` reads it from the shell.
+
+Open puka (Ctrl+F2, Enter), type for ~20 s, quit (Ctrl+Q twice: it asks). Read ALL of these — every 120 frames, and
 again AT EXIT (so a short run still testifies):
 - `aethersafha: frame cost us THIS WINDOW (frames, frame, clear, clear pct, dropped, period)`
 - `aethersafha: cumulative us (render, present, other)`
@@ -54,7 +56,7 @@ covers is left out. ⚠ Burn both together; 0.18.4 on an older kernel should tak
    stop. **85, 86, 89** name another wrong picture. **84** is a refused, timed-out or faulted call. ⛔ After any red, save the
    log and reboot: the kernel refuses every later fill, so the next program's exit code is an echo.
 2. `run /bin/aethersafha --selftest` must exit 95. **78** means an opaque client's copy came back wrong.
-3. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q.
+3. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q twice.
 
 Read at exit: `aethersafha: per GPU frame (fill rects, fill packets, fill us, client copy packets)`, and `frame` on the line above
 it. The means start over at the first client, so the empty desktop is not in them. At 2560x1440 with one 640x384 puka, expect

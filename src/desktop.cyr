@@ -121,6 +121,7 @@ fn desktop_sync_accessibility(d): i64 {
 # so it wins. (`desk_bg_color` and theme_bridge, which held the old colour, were retired at 0.17.0.)
 # Was the launcher up on the PREVIOUS frame? The close needs one more damaged frame than the open.
 var ae_lnch_was_open = 0;
+var ae_desk_had_keys = 0;      # the same of the keys: the launcher's or the Leave panel's
 
 # Does the BACKGROUND clear cover the whole screen this frame? Pure, so a test can drive every
 # combination — the same reason `setu_hs_action` is separated from its step function. The rule this
@@ -163,8 +164,11 @@ fn render_desktop(d, fb): i64 {
         } }
     # ⭐ AND THE ACCENT MOVES WITH THE KEYS: the focused window's strip goes when the launcher opens and is back when it
     # closes. No window moves for that either, so its rows are retired on the frame it changes.
-    rend_keys_in_window = 1 - lnch_now;
-    if (lnch_now != ae_lnch_was_open) {
+    # The Leave panel is one more of these: it takes the keys, and its rows are owed a repaint too.
+    var keys_now = desk_has_keys();
+    rend_keys_in_window = 1 - keys_now;
+    lv_owed(fb, comp);
+    if (keys_now != ae_desk_had_keys) {
         var fi = comp_focused(comp);
         if ((fi >= 0) && (fi < vec_len(comp_windows(comp)))) {
             var fwin = vec_get(comp_windows(comp), fi);
@@ -172,6 +176,7 @@ fn render_desktop(d, fb): i64 {
         }
     }
     ae_lnch_was_open = lnch_now;
+    ae_desk_had_keys = keys_now;
     # ⛔ A PANEL THAT CHANGED IS DAMAGE, and no window moved for it. Before the damage is worked out, and after the line above
     # that says whether the keys are in a window, which the panel shows.
     if (panel_refresh(bhumi_fb_width(fb), desk_shell(d), comp) == 1) { comp_retire_add(0, 0, bhumi_fb_width(fb), PANEL_H); }
@@ -264,7 +269,9 @@ fn render_desktop(d, fb): i64 {
     # every key while it is up (`lnch_key`), so drawing it under anything would show the operator a
     # window they cannot type into and hide the list that is consuming their keystrokes.
     # ⚠ Below the CURSOR, though — see the note there. The pointer stays on top of everything.
+    ae_mark_top();
     render_launcher(fb);
+    render_leave(fb, comp);                    # the other one that takes the keys; never both at once
     # ⭐ THE CURSOR LAST — after every window and the shell panel, because a cursor that is not on top
     # of everything is not a cursor.
     render_cursor(fb);
@@ -351,9 +358,13 @@ var desk_last_tick_us = 0 - 1;
 # agent gauge reads what it landed at the next tick.
 fn desktop_status_poll(d, now_us, frame, every): i64 {
     daimon_step(desk_ai(d), now_us);
+    clk_step(now_us);                    # the minute turns between two ticks as well
     if (desk_tick_due(now_us, desk_last_tick_us, frame, every) == 0) { return 0; }
     if (now_us >= 0) { desk_last_tick_us = now_us; }
-    desktop_status_tick(d, clock_epoch_secs());
+    var epoch = clock_epoch_secs();
+    clk_read(epoch, now_us);
+    clk_step(now_us);
+    desktop_status_tick(d, epoch);
     daimon_poll_kick(now_us);
     return 1;
 }

@@ -24,6 +24,7 @@ include "src/render.cyr"
 include "src/wallpaper.cyr"    # rend_band_compute reads wp_serial()
 include "src/shell.cyr"
 include "src/shell_render.cyr"
+include "tests/read_text.cyr"
 
 fn t_gt(a, b): i64 { if (a > b) { return 1; } return 0; }
 
@@ -45,6 +46,140 @@ fn t_row_has(fb, y, x0, x1, col): i64 {
         x = x + 1;
     }
     return 0;
+}
+
+# ---- what the right end says --------------------------------------------------------------------------------------
+var t_line[64];                      # module scope: 512 bytes
+
+# A panel `w` wide says `want` right of the column `x0`.
+fn t_reads(sh, w, x0, want): i64 {
+    var fb = bhumi_fb_new(w, 40);
+    panel_draw(fb, sh, 0);
+    rt_line(&t_line, fb, x0, w, panel_text_y());
+    var ok = t_streq(&t_line, want);
+    if (ok == 0) { println(&t_line); }
+    return assert_eq(ok, 1, want);
+}
+
+# The colour of the word that begins `back` columns from the right edge of a panel `w` wide.
+fn t_ink_at(sh, w, back): i64 {
+    var fb = bhumi_fb_new(w, 40);
+    panel_draw(fb, sh, 0);
+    return rt_ink(fb, w - back, panel_text_y());
+}
+
+fn t_said(): i64 {
+    test_group("panel — ⛔ EACH NUMBER HAS ITS NAME, AND WHAT IS NOT MEASURED IS NOT THERE");
+    # Until 0.19.3 the same shell drew "--%" three times, an empty dot for the network, and named none of them.
+    var sh = shell_new();
+    var st = shell_status(sh);
+    ae_clk_min = 0 - 1;
+    t_reads(sh, 1280, 0, "Leave");
+    shell_status_set_net(st, SH_NetStatus.SH_NET_CONNECTED);
+    t_reads(sh, 1280, 0, "Leave");
+    shell_status_set_disk(st, 561);
+    t_reads(sh, 1280, 0, "disk 56% Leave");
+    shell_status_set_mem(st, 5);
+    t_reads(sh, 1280, 0, "mem 1% disk 56% Leave");
+    shell_status_set_cpu(st, 1000);
+    t_reads(sh, 1280, 0, "cpu 100% mem 1% disk 56% Leave");
+    shell_status_set_mem(st, 0);
+    t_reads(sh, 1280, 0, "cpu 100% mem 0% disk 56% Leave");
+    shell_status_set_mem(st, 0 - 1);
+    t_reads(sh, 1280, 0, "cpu 100% disk 56% Leave");
+    shell_status_set_mem(st, 340);
+    shell_status_set_battery(st, 8);
+    t_reads(sh, 1280, 0, "battery 8% cpu 100% mem 34% disk 56% Leave");
+    shell_status_set_battery(st, shell_battery_none());
+    shell_status_set_cpu(st, 0 - 1);
+    shell_set_agent_count(sh, 1);
+    t_reads(sh, 1280, 0, "1 agent mem 34% disk 56% Leave");
+    shell_set_agent_count(sh, 12);
+    shell_show_notification(sh, shell_notif_new(1, "a", "b", "c", SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
+    t_reads(sh, 1280, 0, "1 notice 12 agents mem 34% disk 56% Leave");
+    shell_show_notification(sh, shell_notif_new(2, "a", "b", "c", SH_NotifPriority.SH_PRIO_HIGH, 1, 0, 0));
+    shell_set_agent_count(sh, 0);
+    t_reads(sh, 1280, 0, "2 notices mem 34% disk 56% Leave");
+
+    test_group("panel — the clock, and whose time it is");
+    clk_read(1798295520, 0);
+    clk_step(0);
+    t_reads(sh, 1280, 0, "2 notices mem 34% disk 56% Sat 26 Dec 14:32 UTC Leave");
+    clk_set_offset(0 - 28800);
+    clk_step(0);
+    t_reads(sh, 1280, 0, "2 notices mem 34% disk 56% Sat 26 Dec 06:32 Leave");
+
+    test_group("panel — a narrow screen has the numbers and the time, and the window list keeps a third");
+    t_reads(sh, 1024, 0, "2 notices mem 34% disk 56% Sat 26 Dec 06:32 Leave");
+    t_reads(sh, 1023, 0, "2 notices mem 34% disk 56% 06:32 Leave");
+    t_reads(sh, 640, 0, "2 notices mem 34% disk 56% 06:32 Leave");
+    var w = 1280;
+    var free = 1;
+    shell_status_set_cpu(st, 120);
+    shell_status_set_battery(st, 54);
+    shell_set_agent_count(sh, 3);
+    while (w >= 300) {
+        var fb = bhumi_fb_new(w, 40);
+        ae_leave_x = 0 - 1;
+        if (panel_status(fb, sh) < w / 3) { free = 0; }
+        if (ae_leave_x != w - 65) { free = 0; }
+        w = w - 7;
+    }
+    assert_eq(free, 1, "on every screen from 300 to 1280 wide, and \"Leave\" is always at the end");
+
+    test_group("panel — one that comes or goes moves nothing that was there");
+    shell_status_set_battery(st, shell_battery_none());
+    shell_set_agent_count(sh, 0);
+    shell_status_set_cpu(st, 0 - 1);
+    var without = bhumi_fb_new(1280, 40);
+    var with = bhumi_fb_new(1280, 40);
+    var x = panel_status(without, sh);
+    shell_status_set_cpu(st, 990);
+    panel_status(with, sh);
+    # The notices are left of it, and give way.
+    var same = 1;
+    var xx = x + 9 * FONT_ADV + PANEL_GAP;
+    while (xx < 1280) {
+        var yy = 0;
+        while (yy < PANEL_H) {
+            if (bhumi_fb_get(without, xx, yy) != bhumi_fb_get(with, xx, yy)) { same = 0; }
+            yy = yy + 1;
+        }
+        xx = xx + 1;
+    }
+    assert_eq(same, 1, "the processor's number arrives, and memory, disk and clock stand where they were");
+
+    test_group("panel — the bars, and each colour's one meaning");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var bsh = shell_new();
+        shell_status_set_disk(shell_status(bsh), 250);
+        ae_clk_min = 0 - 1;
+        var fb2 = bhumi_fb_new(1280, 40);
+        panel_draw(fb2, bsh, 0);
+        var bx = 1280 - 66 - 10 - 40;                   # "Leave" and its hairline, a gap, the bar
+        assert_eq(bhumi_fb_get(fb2, bx, 12), ae_bhumi(rupa_theme_mute(t)), rupa_theme_name(t));
+        assert_eq(bhumi_fb_get(fb2, bx + 9, 12), ae_bhumi(rupa_theme_mute(t)), "  a quarter of the bar is full");
+        assert_eq(bhumi_fb_get(fb2, bx + 10, 12), ae_bhumi(rupa_theme_widget(t)), "  and the rest is not");
+        assert_eq(bhumi_fb_get(fb2, bx + 39, 12), ae_bhumi(rupa_theme_widget(t)), "  to its end");
+        assert_eq(bhumi_fb_get(fb2, bx + 40, 12), ae_bhumi(rupa_theme_panel(t)), "  and there it ends");
+        assert_eq(bhumi_fb_get(fb2, 1280 - 66, 12), ae_bhumi(rupa_theme_line(t)), "  a hairline before \"Leave\"");
+        assert_eq(rt_ink(fb2, 1280 - 60, panel_text_y()), ae_bhumi(rupa_theme_mute(t)), "  which is quiet");
+        assert_eq(rt_ink(fb2, bx - 6 - 9 * 9, panel_text_y()), ae_bhumi(rupa_theme_mute(t)), "  as the names are");
+        assert_eq(rt_ink(fb2, bx - 6 - 4 * 9, panel_text_y()), ae_bhumi(rupa_theme_ink(t)), "  and the number is not");
+        # A greeting is no alarm. Until 0.19.3 every notice was a square in the colour of one.
+        var nsh = shell_new();
+        shell_show_notification(nsh, shell_notif_new(1, "a", "b", "c", SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
+        assert_eq(t_ink_at(nsh, 1280, 200), ae_bhumi(rupa_theme_mute(t)), "  a notice to read is quiet");
+        shell_show_notification(nsh, shell_notif_new(2, "a", "b", "c", SH_NotifPriority.SH_PRIO_NORMAL, 1, 1, 0));
+        assert_eq(t_ink_at(nsh, 1280, 200), ae_bhumi(rupa_theme_held(t)), "  one that waits for an answer says so");
+        shell_show_notification(nsh, shell_notif_new(3, "a", "b", "c", SH_NotifPriority.SH_PRIO_CRITICAL, 2, 0, 0));
+        assert_eq(t_ink_at(nsh, 1280, 200), ae_bhumi(rupa_theme_alert(t)), "  and one that says what broke");
+        th = th + 1;
+    }
+    return ae_theme_select(0);
 }
 
 fn main() {
@@ -107,64 +242,7 @@ fn main() {
     assert_eq(found, 1, "...and a DIFFERENT theme repaints it differently");
     ae_theme_select(0);
 
-    test_group("panel — the labels are actually drawn");
-    # A gauge at 0% must still show its label, and the track must be visible. Checked as "the label
-    # column is not uniformly the panel background", which is what "there is text here" means.
-    var st = shell_status(sh);
-    render_shell_panel(fb, sh, 0);
-    var panel_bg = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
-    var lbl_y = (PANEL_H - IND_H) / 2 + 2;
-    var ink_seen = 0;
-    # ⛔ THE LABEL COLUMN IS INSIDE THE SLOT, LEFT OF THE BAR — and the scan must stay inside the
-    # framebuffer. Scanning past `fw` reads black, which is never the panel background, so an
-    # off-screen label would pass a naive "not background" check while being invisible on screen.
-    var x = 640 - PANEL_PAD - panel_slot_w();
-    var xx = x;
-    while (xx < x + LABEL_W) {
-        var yy = lbl_y;
-        while (yy < lbl_y + 10) {
-            if (bhumi_fb_get(fb, xx, yy) != panel_bg) { ink_seen = 1; }
-            yy = yy + 1;
-        }
-        xx = xx + 1;
-    }
-    assert_eq(ink_seen, 1, "the cpu gauge's percentage label reaches the framebuffer");
-
-    test_group("panel — ⛔ NO GAUGE'S LABEL FALLS OFF THE SCREEN");
-    # ⚠ THIS IS A GEOMETRY ASSERTION BECAUSE A PIXEL ONE CANNOT MAKE IT. The first version of this
-    # suite scanned the rightmost label's column and passed even with the label drawn off-screen —
-    # the NEIGHBOURING gauge's label bled into the sampled column. `bhumi_fb_set` discards
-    # out-of-bounds writes silently, so an off-screen label is not a visual glitch, it is a number
-    # that simply is not there. The painter computes every position through these functions, so a
-    # change that moves a label out of its slot has to edit them, and this catches it.
-    var g = 0;
-    var all_on = 1;
-    var monotonic = 1;
-    var prev_slot = 640;
-    while (g < 4) {
-        var sx = panel_slot_x(640, g);
-        var lx = panel_label_x(sx);
-        var bx = panel_bar_x(sx);
-        if (lx < 0) { all_on = 0; }
-        if (lx + LABEL_W > 640) { all_on = 0; }          # the label must END on screen
-        if (bx + IND_W > 640) { all_on = 0; }            # ...and so must the bar
-        if (bx < lx + LABEL_W) { all_on = 0; }           # the bar must not overlap the label
-        # ⛔ NON-OVERLAP, NOT MERELY DECREASING. A step that shrinks (say, the gap without the slot
-        # width) still marches left while each gauge paints over its neighbour's label — the numbers
-        # would be present, wrong, and unreadable. The slot must END at or before the previous one
-        # BEGINS, which is the constraint "they do not collide" actually means.
-        if (sx + panel_slot_w() > prev_slot) { monotonic = 0; }
-        prev_slot = sx;
-        g = g + 1;
-    }
-    assert_eq(all_on, 1, "every gauge's label AND bar fit inside the framebuffer");
-    assert_eq(monotonic, 1, "slots march left without overlapping");
-    # ⛔ THE RIGHTMOST SLOT IS THE ONE THAT BREAKS. It is flush against the edge, so a label placed
-    # after its bar lands past `fw`. Stated as arithmetic so the constraint survives a re-layout.
-    # ⚠ Hoisted into locals rather than wrapped: `cyrius fmt --check` rejects any multi-line call
-    # (filed 2026-08-17, cyrius docs/development/issues/2026-08-17-fmt-check-rejects-wrapped-calls.md).
-    var r0 = panel_slot_x(640, 0);
-    assert_eq(t_gt(panel_bar_x(r0), panel_label_x(r0)), 1, "the label precedes the bar");
+    t_said();
 
     test_group("notifications — ⛔ THE SURFACE THAT NEVER EXISTED");
     # An empty shell draws nothing at all — no empty card, no stray chrome.
@@ -224,31 +302,6 @@ fn main() {
         oy = oy + 1;
     }
     assert_eq(over_seen, 1, "the +N overflow count is drawn");
-
-    test_group("panel — net status stays a STATE encoding, not a themed one");
-    # ⚠ Deliberately NOT themed: green/amber/red is what makes "disconnected" legible at a glance,
-    # and a palette that recoloured it would make the most urgent indicator theme-dependent.
-    var c_up = panel_net_color(SH_NetStatus.SH_NET_CONNECTED);
-    var c_dn = panel_net_color(SH_NetStatus.SH_NET_DISCONNECTED);
-    assert_eq(c_up != c_dn, 1, "connected and disconnected differ");
-    ae_theme_select(1);
-    assert_eq(panel_net_color(SH_NetStatus.SH_NET_CONNECTED), c_up, "...and neither moves with the theme");
-    ae_theme_select(0);
-
-    test_group("panel — ⛔ AN UNMEASURED NETWORK IS NOT DRAWN AS CONNECTED (pixel proof)");
-    # Rust hardcoded Connected (main.rs:173, shell.rs:183) and nothing measures it; the dot was green on
-    # every boot. A fresh shell must paint the EMPTY track there, and a measured Connected the green.
-    var nsh = shell_new();
-    var nfb = bhumi_fb_new(640, 400);
-    render_shell_panel(nfb, nsh, 0);
-    var ndx = panel_net_dot_x(panel_slot_x(640, 3)) + IND_H / 2;    # no battery: the dot takes slot 3
-    var ndy = (PANEL_H - IND_H) / 2 + IND_H / 2;
-    var ntrack = ae_bhumi(rupa_theme_widget(rupa_theme_active()));
-    assert_eq(bhumi_fb_get(nfb, ndx, ndy), ntrack, "unknown net paints the empty gauge track");
-    assert_eq(bhumi_fb_get(nfb, ndx, ndy) != c_up, 1, "  ...which is not the Connected green");
-    shell_status_set_net(shell_status(nsh), SH_NetStatus.SH_NET_CONNECTED);
-    render_shell_panel(nfb, nsh, 0);
-    assert_eq(bhumi_fb_get(nfb, ndx, ndy), c_up, "a MEASURED Connected still paints green at that pixel");
 
     test_group("panel — ⛔ A FRAME OF PANEL AND CARDS ALLOCATES NOTHING");
     # The arena never frees and these run every frame. With a notice up and agents counted, the badge

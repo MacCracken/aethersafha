@@ -17,6 +17,7 @@
 #   ./scripts/qemu-linux-input.sh silent     # clients that connect and stop talking; the desktop runs on (D12)
 #   ./scripts/qemu-linux-input.sh gone       # a client presents and exits; its title bar says so, a live one's does not
 #   ./scripts/qemu-linux-input.sh panel      # a maximized window under the panel: its buttons show, the panel's clicks stay its own
+#   ./scripts/qemu-linux-input.sh leave      # Ctrl+Q asks, Esc goes back, "Leave" and a click quit; clients are told each time
 #   ./scripts/qemu-linux-input.sh clipboard  # Ctrl+C in one client, Ctrl+Tab, Ctrl+V in the other; Ctrl+Z reaches nobody
 #   AE_INPUT_COMPOSITOR=/path/to/aethersafha ./scripts/qemu-linux-input.sh   # judge a prebuilt binary (A/B)
 #
@@ -30,7 +31,7 @@ cd "$(dirname "$0")/.."
 OUT=${AE_INPUT_OUT:-build/qemu-input}
 KERNEL=${AE_QEMU_KERNEL:-/boot/vmlinuz-linux}
 OVMF=${AE_QEMU_OVMF:-/usr/share/edk2/x64/OVMF.4m.fd}
-SCENARIOS=${*:-focus hostile sigint drag silent gone panel list clipboard}
+SCENARIOS=${*:-focus hostile sigint drag silent gone panel list leave clipboard}
 
 [ -r "$KERNEL" ] || { echo "no kernel at $KERNEL (set AE_QEMU_KERNEL)"; exit 2; }
 [ -r "$OVMF" ] || { echo "no OVMF firmware at $OVMF (set AE_QEMU_OVMF)"; exit 2; }

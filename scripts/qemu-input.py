@@ -23,11 +23,13 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
     focus_client. The window stays with that last frame, its title bar says "(gone)", and the live client's
     title bar does not change. Through 0.18.2 both title bars read the same after it had gone.
   scenario `panel`   — two focus_clients and a USB mouse; the focused window is maximized (Ctrl+F5), then the
-    panel's rightmost gauge is clicked, then the window's close button. Through 0.18.3 the panel covered the
-    titlebar and the click on the gauge closed the window.
+    panel's right end is clicked, then the window's close button. Through 0.18.3 the panel covered the
+    titlebar and the click on the panel closed the window.
   scenario `list`    — two focus_clients and a USB mouse. The other client's entry in the window list is clicked, then its
     window is put away (Ctrl+F6) and its entry clicked again, then the panel is clicked where there is no entry.
     Through 0.19.2 the panel had no list, and a click on it did nothing.
+  scenario `leave`   — two focus_clients and a USB mouse. Ctrl+Q is held for two seconds, Esc, then "Leave" is clicked and
+    the first choice after it. Through 0.19.3 Ctrl+Q ended the desktop at once.
   scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
     Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
@@ -55,7 +57,9 @@ LEFT_DX = -60            # ...and its drag of the window's left edge, outwards
 HOME = -4000             # a relative move this far left and up parks the cursor on (0, 0): it clamps there
 TITLEBAR_H = 30          # src/window.cyr: the titlebar is the rows ABOVE a window's content rect
 PANEL_H = 26             # src/window.cyr: the shell panel's rows, which no window may use
-LIST_X = 49              # src/shell_render.cyr panel_list_x0: where the window list starts
+LIST_X = 0               # src/shell_render.cyr render_window_list: where the window list starts
+LEAVE_TOP = 8            # src/leave.cyr lv_top: the Leave panel is an eighth of the way down below the shell panel,
+LEAVE_PAD, LEAVE_ROW = 14, 22    # and its choices begin LEAVE_PAD under its top, LEAVE_ROW each
 INK = b"\xe7\xe9\xef"    # rupa's MUDRA dark `ink`: the colour of the close button's cross
 BUDGET_MS = 10000        # src/setu_clients.cyr AE_HS_BUDGET_MS: an accepted client's handshake budget
 # The compositor's disconnect lines at that budget, by how far the handshake got (ae_client_accepted_say).
@@ -130,6 +134,9 @@ class QMP:
     def rel(self, dx, dy):
         self.cmd("input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": dx}},
                                              {"type": "rel", "data": {"axis": "y", "value": dy}}])
+
+    def key(self, name, down):
+        self.cmd("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
 
     def btn(self, down):
         self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
@@ -250,7 +257,7 @@ def main():
     serial = os.path.join(outdir, "serial.log")
     if os.path.exists(serial):
         os.remove(serial)
-    if scenario in ("focus", "drag", "panel", "list"):
+    if scenario in ("focus", "drag", "panel", "list", "leave"):
         gargs = "--frames 0 --client /focus_client --client /focus_client"
     elif scenario == "hostile":
         gargs = "--frames 0 --client /hostile_client --client /focus_client"
@@ -275,7 +282,7 @@ def main():
     qmp_path = tempfile.mktemp(prefix="ae-input-qmp.")
     sig_path = tempfile.mktemp(prefix="ae-input-sig.")
     extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario == "sigint" else []
-    if scenario in ("drag", "panel", "list"):
+    if scenario in ("drag", "panel", "list", "leave"):
         # ⚠ A USB mouse, because the guest kernel builds usbhid in and psmouse as a module the initramfs
         # does not carry. Only the pointer scenarios get one, so the others boot exactly as they always have.
         extra = ["-device", "qemu-xhci,id=xhci", "-device", "usb-mouse,bus=xhci.0"]
@@ -336,7 +343,7 @@ def main():
                     pass
                 time.sleep(0.8)
 
-        if scenario in ("drag", "panel", "list"):
+        if scenario in ("drag", "panel", "list", "leave"):
             try:
                 qmp.rel(HOME, HOME)                  # park the cursor at (0, 0), clear of every window
             except OSError:
@@ -408,7 +415,7 @@ def main():
                 click(list_at)
             list_back = told()
             shot("4-clicked-again")
-            click(LIST_X + 1200 if img_w() > LIST_X + 1700 else 2)
+            click(img_w() - 150)                     # on the clock
             list_still = told()
             shot("5-beside")
         if scenario == "clipboard":
@@ -463,12 +470,42 @@ def main():
                     gesture(box2[0] + 2, box2[1] + 80, LEFT_DX, 0)
                     shot("3-left-edge")
         if scenario == "panel" and shots[0]:
-            # 15 px in from the right edge: the gauge on the panel's middle row, then the close button's middle.
+            # 15 px in from the right edge: "Leave" on the panel's middle row, then the close button's middle.
             right = read_ppm(shots[0])[0] - 15
             gesture(right, PANEL_H // 2 - 1, 0, 0)
-            shot("3-gauge-click")
+            qmp.chord("esc")                         # what that click opened
+            time.sleep(1.0)
+            shot("3-panel-click")
             gesture(right, PANEL_H + TITLEBAR_H // 2, 0, 0)
             shot("4-close-click")
+        if scenario == "leave" and shots[0]:
+            # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE again. A key that is held repeats, so Ctrl+Q is held here for
+            # longer than anybody holds it: it must open the panel, and nothing more.
+            def told():
+                last = dict(re.findall(r"focus_client: window (\d+) focus (GAINED|lost)", log().replace("\r", "")))
+                return sorted(w for w, what in last.items() if what == "GAINED")
+
+            w, h = read_ppm(shots[0])[:2]
+            row = PANEL_H + (h - PANEL_H) // LEAVE_TOP + LEAVE_PAD + LEAVE_ROW // 2
+            asked = [told()]
+            for k, down in (("ctrl", True), ("q", True), (None, 2.0), ("q", False), ("ctrl", False)):
+                qmp.key(k, down) if k else time.sleep(down)
+            time.sleep(1.0)
+            asked.append(told())
+            shot("2-asked")
+            qmp.chord("esc")
+            time.sleep(1.0)
+            asked.append(told())
+            shot("3-back")
+            gesture(w - 15, PANEL_H // 2, 0, 0)
+            asked.append(told())
+            shot("4-clicked")
+            still_up = "at exit" not in log()
+            # The first choice, which is quit: the only one there is on Linux.
+            gesture(w // 2, row, 0, 0)
+            t1 = time.time()
+            while time.time() - t1 < 15 and "qemu_init: powering off" not in log():
+                time.sleep(0.1)
         if scenario == "sigint":
             try:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -483,9 +520,12 @@ def main():
                 pass
         else:
             try:
-                qmp.chord("ctrl", "q")
-                time.sleep(2.0)
-                qmp.cmd("quit")                      # usually already powered off by Ctrl+Q
+                # Ctrl+Q asks, and once more does it. In `leave` the mouse has done it already.
+                for _ in range(0 if scenario == "leave" else 2):
+                    qmp.chord("ctrl", "q")
+                    time.sleep(1.0)
+                time.sleep(1.0)
+                qmp.cmd("quit")                      # usually already powered off by it
             except OSError:
                 pass
     except RuntimeError as e:
@@ -554,6 +594,27 @@ def main():
             back = same_fraction(img[3], img[1], vacated)
             check(back >= 0.90, "  where it was (%.0f%% of its pixels)" % (100 * back))
             check(list_still == list_second, "a click on the panel beside the entries changes nothing (%s)" % list_still)
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "leave":
+        flat = full.replace("\r", "")
+        if not all(shots) or len(shots) != 4:
+            check(False, "every screendump was taken (the guest died mid-run)")
+        else:
+            img = [read_ppm(p) for p in shots]
+            check(len(asked[0]) == 1, "one client has the keyboard (%s)" % asked[0])
+            check(asked[1] == [], "Ctrl+Q, held for two seconds: the Leave panel has it, and every client was told so")
+            check(flat.count("the Leave panel is up (Ctrl+Q)") == 1 and still_up, "  and it opened once, and quit nothing")
+            box = (w // 2 - 180, PANEL_H + (h - PANEL_H) // LEAVE_TOP)
+            spot = {y * w + x for y in range(box[1], box[1] + 120) for x in range(box[0], box[0] + 360)}
+            check(same_fraction(img[0], img[1], spot) < 0.5, "  it is on the screen")
+            check(asked[2] == asked[0], "Esc: the same client has the keyboard again (%s)" % asked[2])
+            check(same_fraction(img[0], img[2], spot) == 1.0, "  and what was under the panel is as it was")
+            check(asked[3] == [] and same_fraction(img[1], img[3], spot) > 0.98, "a click on \"Leave\" opens the same panel")
+            check("left with the mouse, in the Leave panel" in flat and "quit on a key" not in flat,
+                  "a click on its first choice quits")
+            check(re.search(r"clients told to close:\n(?:[^\n]*\n)??2\n", flat) is not None, "  both clients were told to close")
+            check("stopping the machine" not in flat, "  and nothing else was stopped: this is not agnos")
+            check("qemu_init: aethersafha exit 0" in flat and not killed, "  the compositor exited 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "sigint":
         sent = full.find("qemu_init: sent SIGINT")
@@ -628,7 +689,8 @@ def main():
                   % (PANEL_H + TITLEBAR_H, box[1]))
             check(close_shows(1), "  ...and its close button is on the screen")
             check(box[2] == box[1] and close_shows(2),
-                  "a click on the panel's rightmost gauge leaves the window open (%s -> %s)" % (box[1], box[2]))
+                  "a click on the panel over it, and Esc for what that opened, leave the window open (%s -> %s)" % (box[1], box[2]))
+            check("the Leave panel is up (the mouse)" in full, "  the click was on \"Leave\", and opened the Leave panel")
             check(box[3] != box[2] and not close_shows(3),
                   "a click on the close button closes it (%s -> %s)" % (box[2], box[3]))
         else:
@@ -705,8 +767,8 @@ def main():
                   % ("bright" if b3 else "dim", "bright" if b4 else "dim"))
         else:
             check(False, "every screendump was taken (the guest died mid-run)")
-        check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
-              "Ctrl+Q ended it: the compositor quit and exited 0")
+        check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+              "Ctrl+Q twice ended it: the compositor quit and exited 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "clipboard":
         flat = full.replace("\r", "")
@@ -721,8 +783,8 @@ def main():
             got = says[i] if i < len(says) else ("-", "nothing")
             check(got == (w, what), "window %s: %s%s" % (w, what, "" if got == (w, what) else "   (got window %s: %s)" % got))
         check(len(says) == len(want), "and nothing else: Ctrl+Z and Ctrl+Tab reached no client")
-        check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
-              "Ctrl+Q ended it: the compositor quit and exited 0")
+        check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+              "Ctrl+Q twice ended it: the compositor quit and exited 0")
     elif scenario == "gone":
         flat = full.replace("\r", "")
         check("LEAVING" not in deltas[0], "the first shot was taken with both clients still there")
@@ -752,8 +814,8 @@ def main():
             check(same == 1.0, "  ...nor has the rest of its title bar (%.1f%% the same)" % (100 * same))
         else:
             check(False, "both windows were found in both screendumps")
-        check("quit on a key (Ctrl+Q)" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
-              "Ctrl+Q ended it: the compositor quit and exited 0")
+        check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+              "Ctrl+Q twice ended it: the compositor quit and exited 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     else:
         check("HOSTILE attach" in full, "the hostile client ran (stride 4 on a 240-wide surface)")

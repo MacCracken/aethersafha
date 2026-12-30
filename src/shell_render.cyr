@@ -6,17 +6,22 @@
 # draws window chrome, such as tests/render.tcyr, compiles without the shell.
 #
 # Depends on: render.cyr (fill_rect) + shell.cyr (SystemStatus getters,
-# SH_NetStatus, shell_notification_count).
+# shell_notification_count) + clock.cyr (what time it is).
 
 include "src/winlist.cyr"
+include "src/leave.cyr"
+include "src/clock.cyr"
 
 # --- shell panel (top status bar) --------------------------------------------
 # The panel's height, PANEL_H, is a window-geometry fact: windows keep out of its rows (window.cyr).
 enum PanelK {
     PANEL_PAD = 6;
-    IND_W     = 40;   # status-indicator bar width
+    IND_W     = 40;   # the bar of a gauge
     IND_H     = 12;
-    IND_GAP   = 8;
+    IND_GAP   = 6;    # between a gauge's number and its bar
+    PANEL_GAP = 16;   # between two things that are said
+    PANEL_SEP = 10;   # left and right of a hairline, and of "Leave"
+    PANEL_FULL = 1024;    # a narrower screen gets no bars and no date: the numbers and the time say it
     # ⭐ 0.16.4 — the notification surface. Wide enough for an app name and a title on one line at
     # the 8px system-font pitch; tall enough for a title over a body.
     # ⚠ 330, not 300: the welcome body (34 cells, main.rs:119) fits whole in `panel_note_text_w()`.
@@ -25,7 +30,6 @@ enum PanelK {
     NOTE_H    = 44;
     NOTE_GAP  = 6;
     NOTE_MAX  = 4;    # how many stack below the panel before the rest are counted, not drawn
-    LABEL_W   = 34;   # room for "100%" left of each bar
 }
 
 # ============================================================================================
@@ -87,24 +91,6 @@ fn panel_bar_w(pct, max_w): i64 {
     if (pct < 0) { return 0; }
     if (pct > 100) { return max_w; }
     return (pct * max_w) / 100;
-}
-
-# net-status indicator color (parity: shell SH_NetStatus).
-# ⚠ NOT themed, deliberately, unlike everything else in this file since 0.16.4. Green/amber/red is a
-# STATE encoding, not decoration: recolouring "disconnected" to match a theme's palette would make
-# the one indicator whose whole job is to be legible at a glance depend on which theme is active.
-fn panel_net_color(net): i64 {
-    if (net == SH_NetStatus.SH_NET_CONNECTED) { return bhumi_xrgb(90, 200, 90); }
-    if (net == SH_NetStatus.SH_NET_CONNECTING) { return bhumi_xrgb(210, 190, 90); }
-    return bhumi_xrgb(210, 80, 80);
-}
-
-# The net dot's fill. ⛔ UNKNOWN IS AN EMPTY DOT, NOT A COLOUR: it takes the gauge TRACK, the way an
-# unmeasured gauge shows "--%" over an empty track. Green would claim a link, red a fault — neither
-# was measured. `track` is the themed widget token the gauges use.
-fn panel_net_dot_color(net, track): i64 {
-    if (net == SH_NetStatus.SH_NET_UNKNOWN) { return track; }
-    return panel_net_color(net);
 }
 
 # Colour for a notification's priority stripe. CRITICAL takes the theme's alert token; the rest are
@@ -202,64 +188,131 @@ fn render_notifications(fb, shell): i64 {
     return shown;
 }
 
-# One labelled bar-graph occupying a slot of `panel_slot_w()` px at `x`: the "NN%" label, then the
-# track with its fill. -> the slot's left edge.
-#
-# ⛔ THE LABEL SITS **LEFT** OF THE BAR, AND THAT IS NOT A STYLE CHOICE. The gauge group is laid out
-# right-to-left from the screen edge, so the FIRST gauge placed is already flush against it — a label
-# drawn to the right of that bar lands past `fw` and is silently discarded by `bhumi_fb_set`'s bounds
-# check. It does not warn, it does not clip visibly, the number simply is not there. Putting the
-# label inside the slot, ahead of the bar, means every gauge's label is on screen by construction.
-fn panel_slot_w(): i64 { return LABEL_W + IND_W; }
-
 # The first row of every text on the panel: in the middle of it, one line for all.
 fn panel_text_y(): i64 { return (PANEL_H - FONT_H) / 2; }
 
-# ⭐ PURE GEOMETRY, and the painter below is required to go through it. Splitting these out is not
-# tidiness: a pixel test cannot tell "the rightmost label is on screen" from "the NEXT gauge's label
-# happens to overlap the column I sampled", and the first version of this suite was fooled by exactly
-# that. With the positions computed here, a change that moves a label off-screen has to edit THESE
-# functions, and `tests/shell_panel.tcyr` asserts on them directly.
-fn panel_label_x(slot_x): i64 { return slot_x; }
-fn panel_bar_x(slot_x): i64   { return slot_x + LABEL_W; }
-# The net dot: left of the bars, at `slot_x + IND_W - IND_H` of the next free slot, level with them.
-fn panel_net_dot_x(slot_x): i64 { return slot_x + IND_W - IND_H; }
+# ============================================================================================
+# THE RIGHT END — what is said there, from the edge inwards
+# ============================================================================================
+#   1 notice   3 agents   cpu 12% ▮   mem 34% ▮   disk 56% ▮ │ Sat 26 Dec 14:32 │ Leave
+#
+# ⛔ EACH OF THEM HAS ITS NAME, AND WHAT IS NOT MEASURED IS NOT THERE. Until 0.19.3 these were three bars with a number and
+# nothing that said of what, "--%" for the processor on every agnos machine, a square for a network that nothing measures,
+# and a red square for the notices, whatever they said.
+# ⭐ PLACED FROM THE RIGHT, the lasting ones first, so one that comes or goes moves nothing that was there: agnos has no
+# number for the processor, Linux has none until the second reading.
+# ⚠ The window list keeps a third of the panel. What would reach into it is left out.
 
-# The slot x of gauge `i`, counting from the right edge (0 = rightmost).
-fn panel_slot_x(fw, i): i64 {
-    return fw - PANEL_PAD - panel_slot_w() - i * (IND_GAP + panel_slot_w());
-}
-
-fn panel_gauge(fb, x, y, pct, fill_col, track_col, ink): i64 {
-    var lbl[8];                          # ⚠ stack, not alloc: per gauge per frame (see panel_u2s)
-    panel_pct_str(&lbl, pct);
-    draw_text(fb, &lbl, panel_label_x(x), panel_text_y(), ink);
-    var bx = panel_bar_x(x);
-    fill_rect(fb, bx, y, IND_W, IND_H, track_col);
-    fill_rect(fb, bx, y, panel_bar_w(pct, IND_W), IND_H, fill_col);
+# `s`, ending left of the column `x`. -> its first column.
+fn panel_word(fb, x, s, col): i64 {
+    x = x - utf8_count(s) * FONT_ADV;
+    draw_text(fb, s, x, panel_text_y(), col);
     return x;
 }
 
-# Where the window list starts: right of the notice badge and its count.
-fn panel_list_x0(): i64 { return PANEL_PAD + IND_H + 4 + 3 * FONT_ADV; }
+fn panel_rule(fb, x, th): i64 { return fill_rect(fb, x, 6, 1, PANEL_H - 12, ae_bhumi(rupa_theme_line(th))); }
 
-# The gauges that are shown: cpu, memory, disk, and a battery where there is one.
-fn panel_gauges(st): i64 { return 4 - shell_status_battery_is_none(st); }
+# The px of a gauge named `name`: the name, a space, room for "100%", and the bar where there is room for bars.
+fn panel_gauge_w(name, fw): i64 {
+    var w = (strlen(name) + 5) * FONT_ADV;
+    if (fw >= PANEL_FULL) { w = w + IND_GAP + IND_W; }
+    return w;
+}
 
-# Where the status group starts, the agents' label or the net dot: the window list ends left of it.
-fn panel_status_x(fw, st): i64 {
-    var n[24];
-    var x = panel_net_dot_x(panel_slot_x(fw, panel_gauges(st)));
-    if (shell_status_agents(st) > 0) { x = x - IND_GAP - (1 + panel_u2s(&n, shell_status_agents(st))) * FONT_ADV; }
-    return x;
+# The gauge `name` at `permille`, ending left of the column `x`. -> the first column of it, or `x` where it is not drawn:
+# not measured, or no room.
+fn panel_gauge(fb, x, name, permille, th): i64 {
+    var fw = bhumi_fb_width(fb);
+    var at = x - PANEL_GAP - panel_gauge_w(name, fw);
+    if ((permille < 0) || (at < fw / 3)) { return x; }
+    var pct = sh_permille_to_pct(permille);
+    var num[8];                          # ⚠ stack, not alloc: the panel is drawn all day (see panel_u2s)
+    panel_pct_str(&num, pct);
+    var mute = ae_bhumi(rupa_theme_mute(th));
+    draw_text(fb, name, at, panel_text_y(), mute);
+    draw_text(fb, &num, at + (strlen(name) + 1) * FONT_ADV, panel_text_y(), ae_bhumi(rupa_theme_ink(th)));
+    if (fw >= PANEL_FULL) {
+        var bx = x - PANEL_GAP - IND_W;
+        fill_rect(fb, bx, (PANEL_H - IND_H) / 2, IND_W, IND_H, ae_bhumi(rupa_theme_widget(th)));
+        fill_rect(fb, bx, (PANEL_H - IND_H) / 2, panel_bar_w(pct, IND_W), IND_H, mute);
+    }
+    return at;
+}
+
+# "3 agents", "1 notice": `n` of `one`, ending left of the column `x`; nothing for none. -> as panel_gauge.
+fn panel_tally(fb, x, n, one, col): i64 {
+    if (n <= 0) { return x; }
+    var s[48];
+    var k = panel_u2s(&s, n);
+    store8(&s + k, 32);
+    var m = strlen(one);
+    memcpy(&s + k + 1, one, m + 1);
+    if (n > 1) { memcpy(&s + k + 1 + m, "s", 2); }
+    var fw = bhumi_fb_width(fb);
+    if (x - PANEL_GAP - utf8_count(&s) * FONT_ADV < fw / 3) { return x; }
+    return panel_word(fb, x - PANEL_GAP, &s, col);
+}
+
+# What the notices are, for the colour of their number: 2 = one says that something broke, 1 = one waits for an answer,
+# 0 = there is something to read. ⛔ `alert` and `held` have that one meaning, and a greeting has neither.
+fn panel_notices(shell): i64 {
+    var v = shell_get_notifications(shell);
+    var most = 0;
+    var i = 0;
+    while (i < vec_len(v)) {
+        var note = vec_get(v, i);
+        if (shell_notif_priority(note) == SH_NotifPriority.SH_PRIO_CRITICAL) { return 2; }
+        if (shell_notif_requires_action(note) != 0) { most = 1; }
+        i = i + 1;
+    }
+    return most;
+}
+
+# "Leave", the clock, the gauges, the agents and the notices. -> the column they begin at.
+fn panel_status(fb, shell): i64 {
+    var th = rupa_theme_active();
+    var ink = ae_bhumi(rupa_theme_ink(th));
+    var mute = ae_bhumi(rupa_theme_mute(th));
+    var fw = bhumi_fb_width(fb);
+    var st = shell_status(shell);
+    # ⭐ "Leave" goes to the very corner, and so does what a click on it takes: a pointer thrown there is on it.
+    var word = mute;
+    if (lv_is_open() == 1) { word = ink; }
+    var x = panel_word(fb, fw - PANEL_SEP, "Leave", word) - PANEL_SEP;
+    ae_leave_x = x;
+    panel_rule(fb, x - 1, th);
+    x = x - 1;
+    if (clk_minute() != CLK_NONE) {
+        var t[8];
+        x = x - PANEL_SEP;
+        # ⛔ With no offset given this is not the time here, and it says so.
+        if (clk_is_here() == 0) { x = panel_word(fb, x, "UTC", mute) - FONT_ADV; }
+        x = panel_word(fb, x, clk_time_into(&t), ink);
+        if (fw >= PANEL_FULL) { x = panel_word(fb, x - FONT_ADV, clk_date(), mute); }
+        x = x - PANEL_SEP - 1;
+        panel_rule(fb, x, th);
+    }
+    x = x + PANEL_GAP - PANEL_SEP;       # the first gap is the hairline's
+    x = panel_gauge(fb, x, "disk", shell_status_disk(st), th);
+    x = panel_gauge(fb, x, "mem", shell_status_mem(st), th);
+    x = panel_gauge(fb, x, "cpu", shell_status_cpu(st), th);
+    # ⚠ The battery is kept in percent, and -1 is no battery.
+    x = panel_gauge(fb, x, "battery", shell_status_battery(st) * 10, th);
+    x = panel_tally(fb, x, shell_status_agents(st), "agent", mute);
+    var worst = panel_notices(shell);
+    var said = mute;
+    if (worst == 1) { said = ae_bhumi(rupa_theme_held(th)); }
+    if (worst == 2) { said = ae_bhumi(rupa_theme_alert(th)); }
+    return panel_tally(fb, x, shell_notification_count(shell), "notice", said);
 }
 
 # The list of `comp`'s windows, in opening order. The one that is focused stands on the title bars' colour, with a line
-# under it: in the accent while the keys go to it, and in the hairline's colour while the launcher has them.
+# under it: in the accent while the keys go to it, and in the hairline's colour while the desktop has them itself.
+# ⭐ It begins in the corner of the screen, where a pointer is thrown without looking.
 fn render_window_list(fb, comp, x1): i64 {
     var label[AE_NAME_CAP_B];
     var th = rupa_theme_active();
-    var n = wl_layout(comp, panel_list_x0(), x1);
+    var n = wl_layout(comp, 0, x1);
     var i = 0;
     while (i < n) {
         var win = vec_get(comp_order(comp), i);
@@ -281,64 +334,16 @@ fn render_window_list(fb, comp, x1): i64 {
     return n;
 }
 
-# Everything on the panel, onto the first PANEL_H rows of `fb`: the notice badge, the window list (none for a `comp` of
-# 0), and at the right the agents, the net dot and the gauges.
+# Everything on the panel, onto the first PANEL_H rows of `fb`: the window list (none for a `comp` of 0), and what is said at
+# the right end.
 fn panel_draw(fb, shell, comp): i64 {
-    # ⚠ The badge and agent label buffers: stack, never alloc — this runs every frame (see panel_u2s).
-    # `draw_text` copies a GPU-queued run into its pool, so nothing reads them after this returns.
-    var ab[24];
-    var nb[24];
-    var fw = bhumi_fb_width(fb);
     # ⛔⛔ THE PANEL WAS THE ONE SURFACE THEME SWITCHING DID NOT REACH. M7-E shipped runtime theme
     # switching and every other painter — the desktop void, window chrome, the launcher — reads
     # `rupa_theme_active()`. This file hardcoded `bhumi_xrgb(28, 30, 38)` and friends, so cycling to
     # a LIGHT theme repainted the entire desktop and left a dark slab pinned across the top of it.
     # Not a subtle mismatch: the panel is the one element always on screen.
-    var th = rupa_theme_active();
-    var ink = ae_bhumi(rupa_theme_ink(th));
-    var mute = ae_bhumi(rupa_theme_mute(th));
-    var track = ae_bhumi(rupa_theme_widget(th));
-    fill_rect(fb, 0, 0, fw, PANEL_H, ae_bhumi(rupa_theme_panel(th)));
-    var st = shell_status(shell);
-    var y = (PANEL_H - IND_H) / 2;
-    # ⚠ Right-to-left from the screen edge, one whole SLOT at a time (label + bar), so a conditional
-    # indicator like battery appearing or vanishing never shifts the ones already placed.
-    var gi = 0;
-    var x = panel_slot_x(fw, gi);
-    # cpu
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_cpu(st)), mute, track, ink);
-    gi = gi + 1; x = panel_slot_x(fw, gi);
-    # mem
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_mem(st)), mute, track, ink);
-    gi = gi + 1; x = panel_slot_x(fw, gi);
-    # ⭐ DISK — modelled since the port, never drawn until 0.16.4. `shell_status_disk` had ZERO
-    # readers outside shell.cyr, which is why a full disk was invisible to the operator.
-    panel_gauge(fb, x, y, sh_permille_to_pct(shell_status_disk(st)), mute, track, ink);
-    gi = gi + 1; x = panel_slot_x(fw, gi);
-    # battery (only when present)
-    if (shell_status_battery_is_none(st) == 0) {
-        panel_gauge(fb, x, y, shell_status_battery(st), mute, track, ink);
-        gi = gi + 1; x = panel_slot_x(fw, gi);
-    }
-    # net-status dot to the left of the bars
-    fill_rect(fb, panel_net_dot_x(x), y, IND_H, IND_H, panel_net_dot_color(shell_status_net(st), track));
-    # ⭐ AGENT COUNT — the other field with no reader. On a desktop whose shell models agents as
-    # first-class, "how many are running" was tracked and never shown.
-    var sx = panel_status_x(fw, st);
-    var na = shell_status_agents(st);
-    if (na > 0) {
-        store8(&ab, 65);                                    # 'A'
-        panel_u2s(&ab + 1, na);
-        draw_text(fb, &ab, sx, panel_text_y(), mute);
-    }
-    render_window_list(fb, comp, sx - IND_GAP);
-    # notification badge on the far left, now with the COUNT rather than a bare square
-    var nc = shell_notification_count(shell);
-    if (nc > 0) {
-        fill_rect(fb, PANEL_PAD, y, IND_H, IND_H, ae_bhumi(rupa_theme_alert(th)));
-        panel_u2s(&nb, nc);
-        draw_text(fb, &nb, PANEL_PAD + IND_H + 4, panel_text_y(), ink);
-    }
+    fill_rect(fb, 0, 0, bhumi_fb_width(fb), PANEL_H, ae_bhumi(rupa_theme_panel(rupa_theme_active())));
+    render_window_list(fb, comp, panel_status(fb, shell) - PANEL_GAP);
     return 0;
 }
 
@@ -361,9 +366,12 @@ fn panel_key(fw, shell, comp): i64 {
     h = panel_mix(h, sh_permille_to_pct(shell_status_mem(st)));
     h = panel_mix(h, sh_permille_to_pct(shell_status_disk(st)));
     h = panel_mix(h, shell_status_battery(st));           # -1 for none
-    h = panel_mix(h, shell_status_net(st));
     h = panel_mix(h, shell_status_agents(st));
     h = panel_mix(h, shell_notification_count(shell));
+    h = panel_mix(h, panel_notices(shell));
+    h = panel_mix(h, clk_minute());
+    h = panel_mix(h, clk_is_here());
+    h = panel_mix(h, lv_is_open());
     if (comp == 0) { return h; }
     h = panel_mix(h, comp_focused_id(comp));
     h = panel_mix(h, rend_keys_in_window);

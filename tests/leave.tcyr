@@ -1,0 +1,545 @@
+# aethersafha — the Leave panel (SH2): what opens it, what it says, what each key and click does, who is told and when the
+# machine is stopped.
+# Clients are the peers of socket pairs, driven as setu's own client drives them (tests/setu_clients.tcyr).
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/launcher.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "src/setu_server.cyr"
+include "src/setu_dispatch.cyr"
+include "src/setu_clients.cyr"
+include "src/leave_clients.cyr"
+include "tests/read_text.cyr"
+
+var T_W = 1280;
+var T_H = 800;
+var t_s[64];                   # module scope: 512 bytes
+
+fn t_key(u, ctrl): i64 {
+    var r = lv_key(u, 1, ctrl);
+    lv_key(u, 0, ctrl);
+    return r;
+}
+
+# Everything the panel says, line by line with '/' between them, into `t_s`.
+fn t_read(fb): i64 {
+    var at = 0;
+    var y = ae_lv_y + 1;
+    while (y < ae_lv_y + ae_lv_h - FONT_H) {
+        var n = rt_line(&t_s + at, fb, ae_lv_x + LV_PAD, ae_lv_x + LV_W, y);
+        if (n > 1) {
+            at = at + n;
+            store8(&t_s + at, 47);
+            at = at + 1;
+            y = y + FONT_H;
+        } else { y = y + 1; }
+    }
+    store8(&t_s + at, 0);
+    return at;
+}
+
+fn t_says(d, fb, want): i64 {
+    render_desktop(d, fb);
+    t_read(fb);
+    var ok = streq(&t_s, want);
+    if (ok == 0) { println(&t_s); }
+    return assert_eq(ok, 1, want);
+}
+
+# A window with a client that is there; nothing is sent to a descriptor of -1.
+fn t_win(c, name): i64 {
+    var w = comp_create_window(c, 40, 80, 200, 100, name);
+    win_set_cfd(w, 0 - 1);
+    return w;
+}
+
+fn t_rect(w, x, y, wid, h): i64 {
+    store64(w + W_X, x);
+    store64(w + W_Y, y);
+    store64(w + W_W, wid);
+    store64(w + W_H, h);
+    return w;
+}
+
+fn t_words(): i64 {
+    test_group("leave — what it says");
+    ae_gpu_frame_ok = 0;
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(T_W, T_H);
+    lv_power = 1;
+    render_desktop(d, fb);
+    assert_eq(ae_lv_h, 0, "shut, it is not drawn");
+    lv_open(0);
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/No program is running./Enter: do it Esc: go back/");
+    var puka = t_win(c, "puka");
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/This program will close:/puka/Enter: do it Esc: go back/");
+    win_minimize(t_win(c, "crab"));
+    t_win(c, "puka");
+    # One that has gone is not running, and a window without a program is none.
+    win_mark_gone(t_win(c, "thoth"));
+    comp_create_window(c, 40, 80, 200, 100, "echo");
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/These 3 programs will close:/puka/[crab]/puka 2/Enter: do it Esc: go back/");
+    # ⛔ The choices do not move when a program ends: the pointer may be on one.
+    var was = ae_lv_rows_y;
+    var tall = ae_lv_h;
+    comp_close_window(c, win_id(puka));
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/These 2 programs will close:/[crab]/puka 2/Enter: do it Esc: go back/");
+    assert_eq(ae_lv_rows_y, was, "with one less the choices are where they were");
+    assert_eq(ae_lv_h, tall - LV_ROW_H, "  and it is one line shorter");
+    var i = 0;
+    while (i < 6) { t_win(c, "abacus"); i = i + 1; }
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/These 8 programs will close:/[crab]/puka 2/abacus/abacus 2/abacus 3/abacus 4/abacus 5/abacus 6/Enter: do it Esc: go back/");
+    t_win(c, "jalwa");
+    t_win(c, "doom");
+    t_says(d, fb, "Quit the desktop/Restart the machine/Power off/These 10 programs will close:/[crab]/puka 2/abacus/abacus 2/abacus 3/abacus 4/abacus 5/abacus 6/and 2 more/Enter: do it Esc: go back/");
+    assert_eq(ae_lv_y + ae_lv_h < 600, 1, "ten programs, and it fits a screen of 600");
+    var h0 = alloc_used();
+    i = 0;
+    while (i < 50) { render_desktop(d, fb); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "50 frames of it: 0 B");
+    lv_choose(LvAct.LV_RESTART);
+    t_says(d, fb, "Restarting/These 10 have not closed yet:/[crab]/puka 2/abacus/abacus 2/abacus 3/abacus 4/abacus 5/abacus 6/and 2 more/Enter: do not wait Esc: stay here/");
+    var v = comp_order(c);
+    while (vec_len(v) > 1) { comp_close_window(c, win_id(vec_get(v, 1))); }
+    lv_choose(LvAct.LV_OFF);
+    t_says(d, fb, "Powering off/This program has not closed yet:/[crab]/Enter: do not wait Esc: stay here/");
+    comp_close_window(c, win_id(vec_get(v, 0)));
+    t_says(d, fb, "Powering off/Every program has closed./Enter: do not wait Esc: stay here/");
+    # Linux is not this desktop's to turn off.
+    lv_power = 0;
+    lv_open(0);
+    t_says(d, fb, "Quit the desktop/No program is running./Enter: do it Esc: go back/");
+    lv_close();
+    render_desktop(d, fb);
+    return assert_eq(ae_lv_h, 0, "shut again");
+}
+
+fn t_keys(): i64 {
+    test_group("leave — the keys");
+    lv_power = 1;
+    lv_close();
+    assert_eq(lv_is_open(), 0, "shut");
+    lv_open(HidUsage.HID_Q);
+    assert_eq(lv_is_open(), 1, "Ctrl+Q opens it");
+    # ⛔ Held, the key repeats.
+    assert_eq(lv_key(HidUsage.HID_Q, 1, 1), 0, "the same press goes on");
+    assert_eq(lv_key(HidUsage.HID_Q, 1, 1), 0, "  and on");
+    assert_eq(lv_is_going(), 0, "⛔ and quits nothing");
+    lv_key(0xE0, 0, 0);
+    assert_eq(lv_key(HidUsage.HID_Q, 1, 1), 0, "  nor when another key is let go");
+    lv_key(HidUsage.HID_Q, 0, 1);
+    assert_eq(lv_key(HidUsage.HID_Q, 1, 0), 0, "a Q alone does nothing");
+    lv_key(HidUsage.HID_Q, 0, 0);
+    assert_eq(lv_is_going(), 0, "  no");
+    assert_eq(lv_key(HidUsage.HID_Q, 1, 1), 1, "Ctrl+Q again");
+    assert_eq(lv_is_going(), 1, "  goes");
+    assert_eq(lv_chosen(), LvAct.LV_QUIT, "  and that is quit");
+
+    lv_open(0);
+    assert_eq(lv_is_going(), 0, "opened anew, nothing is chosen");
+    assert_eq(lv_sel, 0, "the first choice is quit");
+    t_key(HidUsage.HID_DOWN, 0);
+    assert_eq(lv_sel, 1, "down");
+    t_key(HidUsage.HID_DOWN, 0);
+    assert_eq(lv_sel, 2, "down");
+    t_key(HidUsage.HID_DOWN, 0);
+    assert_eq(lv_sel, 0, "round");
+    t_key(HidUsage.HID_UP, 0);
+    assert_eq(lv_sel, 2, "and round the other way");
+    t_key(HidUsage.HID_UP, 0);
+    assert_eq(lv_sel, 1, "up");
+    t_key(0x04, 0);
+    t_key(HidUsage.HID_TAB, 0);
+    assert_eq(lv_sel, 1, "any other key does nothing");
+    assert_eq(lv_state, LvState.LV_OPEN, "  at all");
+    assert_eq(lv_key(HidUsage.HID_ENTER, 1, 0), 1, "Enter");
+    assert_eq(lv_chosen(), LvAct.LV_RESTART, "  does the one that is marked");
+    assert_eq(lv_state, LvState.LV_WAIT, "  and waits for the programs");
+    # ⛔ Held, Enter would wait for nobody.
+    assert_eq(lv_key(HidUsage.HID_ENTER, 1, 0), 0, "the same press goes on");
+    assert_eq(lv_is_going(), 0, "⛔ and waits still");
+    lv_key(HidUsage.HID_ENTER, 0, 0);
+    t_key(HidUsage.HID_DOWN, 0);
+    t_key(HidUsage.HID_Q, 1);
+    assert_eq(lv_state, LvState.LV_WAIT, "no other key ends the wait");
+    assert_eq(lv_chosen(), LvAct.LV_RESTART, "  or changes what was chosen");
+    assert_eq(t_key(HidUsage.HID_ENTER, 0), 1, "Enter anew");
+    assert_eq(lv_is_going(), 1, "  goes on without them");
+
+    lv_open(0);
+    t_key(HidUsage.HID_ESC, 0);
+    assert_eq(lv_is_open(), 0, "Esc: back");
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    t_key(HidUsage.HID_ESC, 0);
+    assert_eq(lv_is_open(), 0, "Esc while it waits: stay");
+    assert_eq(lv_step(0, 5), 0, "  and nothing goes any more");
+    # The launcher and it are never up together.
+    lnch_reset();
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_openp();
+    assert_eq(desk_has_keys(), 1, "the launcher has the keys");
+    lv_open(0);
+    assert_eq(lnch_is_open(), 0, "it takes the launcher's place");
+    assert_eq(desk_has_keys(), 1, "  and the keys");
+    lv_close();
+    assert_eq(desk_has_keys(), 0, "shut, a window has them");
+    # Without restart and power off there is one choice, and it stays marked.
+    lv_power = 0;
+    lv_open(0);
+    t_key(HidUsage.HID_DOWN, 0);
+    assert_eq(lv_sel, 0, "one choice: down");
+    t_key(HidUsage.HID_UP, 0);
+    assert_eq(lv_sel, 0, "  and up");
+    lv_power = 1;
+    return lv_close();
+}
+
+fn t_waits(): i64 {
+    test_group("leave — how long it waits");
+    lv_open(0);
+    assert_eq(lv_step(0, 5), 0, "nothing chosen, nothing goes");
+    lv_choose(LvAct.LV_OFF);
+    assert_eq(lv_step(2, 1000), 0, "two are left");
+    assert_eq(lv_step(1, 1000 + LV_WAIT_MS - 1), 0, "one, up to the last moment");
+    assert_eq(lv_step(1, 1000 + LV_WAIT_MS), 1, "and then it goes without it");
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    assert_eq(lv_step(1, 50000), 0, "the time counts from the choice");
+    assert_eq(lv_step(0, 50001), 1, "none left: at once");
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    assert_eq(lv_step(1, 0 - 1), 0, "no clock");
+    assert_eq(lv_step(1, 0 - 1), 0, "  no end by itself");
+    assert_eq(lv_step(0, 0 - 1), 1, "  but with the last program");
+    return lv_close();
+}
+
+# Press and release the left button at (x, y). -> what the press was.
+fn t_click(c, x, y): i64 {
+    input_ptr_set(x, y);
+    route_pointer(c, bhumi_button_event(1, 1), T_W, T_H);
+    var k = route_out_kind(0);
+    route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(route_out_kind(0) == RouteAct.RA_CLIENT_CLICK, 0, "  its release is no client's");
+    return k;
+}
+
+fn t_mouse(): i64 {
+    test_group("leave — the mouse");
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(T_W, T_H);
+    lv_power = 1;
+    lv_close();
+    var win = t_win(c, "puka");
+    t_rect(win, 0, 60, T_W, T_H - 100);
+    render_desktop(d, fb);
+    assert_eq(t_click(c, T_W - 1, 0), RouteAct.RA_LEAVE, "a click in the far corner");
+    assert_eq(lv_state, LvState.LV_OPEN, "  opens it");
+    render_desktop(d, fb);
+    assert_eq(t_click(c, T_W - 1, 0), RouteAct.RA_LEAVE, "another");
+    assert_eq(lv_is_open(), 0, "  shuts it");
+    render_desktop(d, fb);
+    assert_eq(t_click(c, ae_leave_x, PANEL_H - 1), RouteAct.RA_LEAVE, "the first pixel of the word's place, in the last row");
+    assert_eq(lv_is_open(), 1, "  is it");
+    lv_close();
+    assert_eq(t_click(c, ae_leave_x - 1, 5) == RouteAct.RA_LEAVE, 0, "the one before is not");
+    assert_eq(t_click(c, T_W - 1, PANEL_H) == RouteAct.RA_LEAVE, 0, "nor the row under the panel");
+    assert_eq(lv_is_open(), 0, "  no");
+    # The choice under the pointer is marked, and a click does it.
+    lv_open(0);
+    render_desktop(d, fb);
+    var x = ae_lv_x;
+    var y = ae_lv_rows_y;
+    input_ptr_set(x + 50, y + LV_ROW_H + 3);
+    route_pointer(c, bhumi_motion_event(1, 0), T_W, T_H);
+    assert_eq(lv_sel, 1, "the pointer on the second marks it");
+    assert_eq(route_out_n(), 1, "⛔ and the window under it hears nothing of it");
+    route_pointer(c, bhumi_motion_event(0, 400), T_W, T_H);
+    assert_eq(lv_sel, 1, "off them all, the mark stays");
+    route_pointer(c, bhumi_scroll_event(1), T_W, T_H);
+    assert_eq(route_out_n(), 0, "a wheel is nobody's");
+    input_ptr_set(x + 50, y + LV_ROW_H + 3);
+    route_pointer(c, bhumi_button_event(2, 2), T_W, T_H);
+    assert_eq(route_out_kind(0) == RouteAct.RA_CLIENT_CLICK, 0, "a right press is not the window's");
+    route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(lv_state, LvState.LV_OPEN, "  and chooses nothing");
+    t_click(c, x + 5, ae_lv_y + ae_lv_h - 5);
+    assert_eq(lv_state, LvState.LV_OPEN, "a click in it beside the choices: nothing");
+    t_click(c, x + LV_W, y + 3);
+    assert_eq(lv_is_open(), 0, "one pixel beside it: shut");
+    var row = 0;
+    while (row < 3) {
+        lv_open(0);
+        render_desktop(d, fb);
+        t_click(c, x + LV_W - 1, y + row * LV_ROW_H);
+        assert_eq(lv_chosen(), row, lv_row_name(row));
+        assert_eq(lv_is_going(), row == 0, "  a click on its first row of pixels does it");
+        lv_close();
+        lv_open(0);
+        t_click(c, x, y + row * LV_ROW_H + LV_ROW_H - 1);
+        assert_eq(lv_chosen(), row, "  and one on its last");
+        lv_close();
+        row = row + 1;
+    }
+    lv_open(0);
+    t_click(c, x + 5, y - 1);
+    assert_eq(lv_state, LvState.LV_OPEN, "over the first there is none");
+    t_click(c, x + 5, y + 3 * LV_ROW_H);
+    assert_eq(lv_state, LvState.LV_OPEN, "nor under the last");
+    # While it waits a click is no answer.
+    lv_choose(LvAct.LV_OFF);
+    render_desktop(d, fb);
+    t_click(c, 5, 400);
+    assert_eq(lv_state, LvState.LV_WAIT, "beside it while it waits: it waits");
+    t_click(c, x + 5, y + 3);
+    assert_eq(lv_state, LvState.LV_WAIT, "in it: it waits");
+    lv_close();
+    render_desktop(d, fb);
+    assert_eq(lv_row_at(x + 5, y + 3), 0 - 1, "what is not on the screen is not under the pointer");
+    # ⛔ A button that was down in a window when it came up is let go in that window.
+    input_ptr_set(200, 300);
+    route_pointer(c, bhumi_button_event(1, 1), T_W, T_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_CLIENT_CLICK, "a press in the window");
+    lv_open(0);
+    route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_CLIENT_CLICK, "  and its release is the window's");
+    assert_eq(route_out_val(0), 0, "  a release");
+    assert_eq(route_out_win(0), win_id(win), "  for it");
+    assert_eq(lv_state, LvState.LV_OPEN, "  which leaves the panel up");
+    return lv_close();
+}
+
+fn t_looks(): i64 {
+    test_group("leave — it has the accent, in each theme");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var ac = ae_bhumi(rupa_theme_accent(t));
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        var pan = ae_bhumi(rupa_theme_panel(t));
+        var d = desktop_new();
+        var fb = bhumi_fb_new(900, 600);
+        var w = t_win(desk_comp(d), "puka");
+        t_rect(w, 20, 60, 200, 100);
+        lv_open(0);
+        render_desktop(d, fb);
+        var n = 0;
+        var y = 0;
+        while (y < 600) {
+            var x = 0;
+            while (x < 900) { if (bhumi_fb_get(fb, x, y) == ac) { n = n + 1; } x = x + 1; }
+            y = y + 1;
+        }
+        assert_eq(n, 2 * LV_W, rupa_theme_name(t));
+        assert_eq(bhumi_fb_get(fb, ae_lv_x, ae_lv_y + 1), ac, "  along its top, and nowhere else on the screen");
+        assert_eq(bhumi_fb_get(fb, ae_lv_x + LV_W - 6, ae_lv_rows_y), ink, "  what Enter does is a bar of ink");
+        assert_eq(bhumi_fb_get(fb, ae_lv_x + LV_W - 6, ae_lv_rows_y + LV_ROW_H), pan, "  the next is not");
+        assert_eq(rt_ink(fb, ae_leave_x, panel_text_y()), ink, "  and the word on the panel stands out while it is up");
+        lv_close();
+        th = th + 1;
+    }
+    ae_theme_select(0);
+
+    # ⛔ On a GPU frame the rects of a layer go down before its text. A notice reaches under the panel on a screen as narrow as
+    # this one, so the panel is a layer of its own, or the notice's text is written over it.
+    test_group("leave — on a GPU frame it is a layer over the notices");
+    var gd = desktop_new();
+    var gfb = bhumi_fb_new(900, 600);
+    shell_show_notification(desk_shell(gd), shell_notif_new(1, "app", "title", "body", SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
+    ae_gpu_frame_ok = 1;
+    ae_pan_gpu = 1;
+    ae_marks_reset();
+    assert_eq(ae_rect_top_n(), ae_rect_count(), "without a mark there is no such layer");
+    assert_eq(ae_text_top_n(), ae_text_count(), "  of text either");
+    render_desktop(gd, gfb);
+    assert_eq(ae_rect_top_n(), ae_rect_count(), "nothing is up: no rect in it");
+    assert_eq(ae_text_top_n(), 3, "  and the notice's three texts under it");
+    assert_eq(ae_text_count(), 3, "  and none in it");
+    lv_open(0);
+    render_desktop(gd, gfb);
+    var first = ae_rect_top_n();
+    assert_eq(first < ae_rect_count(), 1, "the panel is up");
+    assert_eq(ae_rect_get_x(first), ae_lv_x, "  its first rect is the first of the layer");
+    assert_eq(ae_rect_get_w(first), LV_W, "  as wide as it is");
+    assert_eq(ae_text_top_n(), 3, "  the notice's text stays under it");
+    assert_eq(ae_text_count(), 3 + 5, "  and its own five are over that");
+    lv_close();
+    ae_gpu_frame_ok = 0;
+    ae_pan_gpu = 0;
+
+    test_group("leave — the rows it covers are painted, and painted again when it goes");
+    var keep_f = ae_frame_dmg;
+    var keep_p = ae_prev_dmg;
+    ae_frame_dmg = rend_dmg_new();
+    ae_prev_dmg = rend_dmg_new();
+    var bd = desktop_new();
+    var bfb = bhumi_fb_new(900, 600);
+    var a = t_win(desk_comp(bd), "a");
+    t_rect(a, 20, 60, 200, 60);
+    var b = t_win(desk_comp(bd), "b");
+    t_rect(b, 20, 60, 200, 60);
+    var e = t_rect(t_win(desk_comp(bd), "e"), 20, 60, 200, 60);
+    var g = t_rect(t_win(desk_comp(bd), "g"), 20, 60, 200, 60);
+    var i = 0;
+    while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
+    assert_eq(rend_band_h(), 0, "an idle desktop");
+    lv_open(0);
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y(), 0, "it comes: from the panel on");
+    assert_eq(rend_band_h() >= ae_lv_y + ae_lv_h, 1, "  to its end");
+    var end = ae_lv_y + ae_lv_h;
+    i = 0;
+    while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
+    assert_eq(rend_band_y() + rend_band_h() >= end, 1, "while it is up, all of it");
+    # ⚠ Four at once: a retired rect is counted higher than it is by up to two title bars, which would cover for two lines.
+    win_mark_gone(a);
+    win_mark_gone(b);
+    win_mark_gone(e);
+    win_mark_gone(g);
+    render_desktop(bd, bfb);
+    assert_eq(ae_lv_y + ae_lv_h, end - 4 * LV_ROW_H, "four programs end, and it is shorter");
+    assert_eq(rend_band_y() + rend_band_h() >= end, 1, "⛔ what it no longer covers is painted");
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y() + rend_band_h() >= end, 1, "  twice, once for each buffer");
+    end = ae_lv_y + ae_lv_h;
+    lv_close();
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y() + rend_band_h() >= end, 1, "it goes: all of it is painted");
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y() + rend_band_h() >= end, 1, "  twice, once for each buffer");
+    i = 0;
+    while (i < 3) { render_desktop(bd, bfb); i = i + 1; }
+    assert_eq(rend_band_h(), 0, "  and then no more");
+    ae_frame_dmg = keep_f;
+    ae_prev_dmg = keep_p;
+    return 0;
+}
+
+# ---- with clients --------------------------------------------------------------------------------------------------
+var t_peer[4];
+
+# A client that has presented: -> its window. Its end of the connection is t_peer[i].
+fn t_client(c, i): i64 {
+    var sv[8];
+    sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &sv);
+    var mine = load32(&sv);
+    store64(&t_peer + i * 8, load32(&sv + 4));
+    var row = ae_client_accept(mine, 0, 0);
+    var w = comp_create_window(c, 40, 80, 100, 60, "client");
+    win_set_cfd(w, mine);
+    store64(load64(&chan_st + row * 8) + HS_ST_WIN, w);
+    store64(&chan_served + row * 8, 1);
+    return w;
+}
+
+# How many SETU_CLOSE client `i` has been sent and has not read.
+fn t_told(i): i64 {
+    var m[128];
+    var n = 0;
+    fd_set_nonblocking(load64(&t_peer + i * 8));
+    while (sys_read(load64(&t_peer + i * 8), &m, 128) > 0) {
+        if (setu_msg_kind(&m) == SETU_CLOSE) { n = n + 1; }
+    }
+    return n;
+}
+
+fn t_frame(c, now): i64 {
+    ae_clients_poll();
+    var i = 0;
+    while (i < chan_n) { ae_client_serve(c, i, 0, 0, now); i = i + 1; }
+    return ae_clients_leave(c, now);
+}
+
+fn t_clients(): i64 {
+    test_group("leave — the programs are told, and waited for");
+    var c = comp_new();
+    var a = t_client(c, 0);
+    var b = t_client(c, 1);
+    lv_power = 1;
+    lv_close();
+    assert_eq(ae_clients_live(), 2, "two clients");
+    assert_eq(lv_running(c), 2, "  two programs running");
+    assert_eq(t_frame(c, 10), 0, "nothing was asked: the desktop runs");
+    lv_open(0);
+    assert_eq(t_frame(c, 20), 0, "nor by the panel being up");
+    assert_eq(t_told(0) + t_told(1), 0, "  and nobody is told anything");
+    # Quitting does not wait; the teardown tells them, as it always has.
+    lv_choose(LvAct.LV_QUIT);
+    assert_eq(t_frame(c, 30), 1, "quit: now");
+    lv_open(0);
+    lv_choose(LvAct.LV_RESTART);
+    assert_eq(t_frame(c, 1000), 0, "restart: not yet");
+    assert_eq(t_told(0), 1, "  the first is told to close");
+    assert_eq(t_told(1), 1, "  and the second");
+    assert_eq(t_frame(c, 1020), 0, "the next frame");
+    assert_eq(t_told(0) + t_told(1), 0, "  does not tell them again");
+    var id = win_id(a);
+    sys_close(load64(&t_peer));
+    assert_eq(t_frame(c, 1040), 0, "the first goes");
+    assert_eq(comp_find_by_id(c, id), 0 - 1, "  and its window with it");
+    assert_eq(ae_clients_live(), 1, "  one is left");
+    # Somebody changes their mind.
+    t_key(HidUsage.HID_ESC, 0);
+    assert_eq(t_frame(c, 1060), 0, "Esc: the desktop runs on");
+    assert_eq(comp_find_by_id(c, win_id(b)) >= 0, 1, "  with the program that was still there");
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    assert_eq(t_frame(c, 90000), 0, "power off, later: it waits anew");
+    assert_eq(t_told(1), 1, "  and says so to who is there");
+    sys_close(load64(&t_peer + 8));
+    assert_eq(t_frame(c, 90020), 1, "the last one goes, and so does the machine");
+    assert_eq(comp_count(c), 0, "  with no window left");
+    assert_eq(lv_chosen(), LvAct.LV_OFF, "  off");
+    # One that does not close.
+    lv_close();
+    var s = t_client(c, 2);
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    t_frame(c, 200000);
+    assert_eq(t_frame(c, 200000 + LV_WAIT_MS - 1), 0, "one that hangs is given its time");
+    assert_eq(t_frame(c, 200000 + LV_WAIT_MS), 1, "  and no more");
+    lv_close();
+    assert_neq(s, 0, "(its window was there)");
+    assert_eq(ae_machine_stop(LvAct.LV_OFF), 0 - 1, "⛔ on Linux nothing is turned off from here");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    ae_theme_select(0);
+    t_words();
+    t_keys();
+    t_waits();
+    t_mouse();
+    t_looks();
+    t_clients();
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

@@ -33,6 +33,8 @@ What that supersedes, as each part ships:
 | **The panel** | Rust: gauges without a name | A window list, a clock, named status, a way to leave | SH1, SH2 |
 | **Ctrl+Tab** | Rust: the window raised longest ago | The window you were in before; again with Ctrl held, the one before that | SH1 |
 | **Two windows of one title** | Rust: the same caption | The second one is "puka 2", on its title bar and in the list | SH1 |
+| **Leaving** | Rust: no key of its own; here Ctrl+Q ended the desktop at once | Ctrl+Q and "Leave" ask, name what closes, and on agnos restart the machine or turn it off | SH2 |
+| **The mark for notices** | Rust: a red badge whatever they say | Their number in words, in the colour of what they are: to read, waiting for an answer, or something broke | SH2 |
 | **The welcome card** | Rust: a notice at every start that never leaves | Gone. An empty desktop says how to start instead | SH6 |
 
 A row counts from the release that ships it. Until then the old behaviour stands and its tests hold it.

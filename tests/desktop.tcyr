@@ -216,6 +216,26 @@ fn t_grp_accent_d(): i64 {
     lnch_close();
     render_desktop(bd, bfb);
     assert_eq(rend_band_y(), 0, "closing it repaints both again");
+    # ⛔ A window under the launcher's end gives the accent up as well, and the Leave panel takes it as the launcher does.
+    comp_close_window(desk_comp(bd), win_id(bw));
+    var low = comp_create_window(desk_comp(bd), 20, 480, 200, 60, "low");
+    var strip = win_body_y(low);
+    assert_eq(strip > lnch_panel_y(600) + lnch_panel_h() + TITLEBAR_H, 1, "a window far down");
+    var turn = 0;
+    while (turn < 4) {
+        i = 0;
+        while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
+        assert_eq(rend_band_y() + rend_band_h() < strip, 1, "nothing of it is painted");
+        if (turn == 0) { lnch_openp(); }
+        if (turn == 1) { lnch_close(); }
+        if (turn == 2) { lv_open(0); }
+        if (turn == 3) { lv_close(); }
+        render_desktop(bd, bfb);
+        assert_eq(rend_band_y() + rend_band_h() >= strip, 1, "  until the keys go, or come back");
+        render_desktop(bd, bfb);
+        assert_eq(rend_band_y() + rend_band_h() >= strip, 1, "  twice");
+        turn = turn + 1;
+    }
     # ⛔ A PANEL THAT CHANGES IS REPAINTED ON A DESKTOP WHERE NOTHING ELSE DOES, on two frames, one for each buffer.
     i = 0;
     while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
@@ -680,6 +700,26 @@ fn main() {
 
     # -----------------------------------------------------------------------
     test_group("desktop — the status tick is due every 5 s of the #95 clock");
+    # ⭐ THE CLOCK ON THE PANEL: read when the status is, and counted on from there on every frame.
+    var cd = desktop_new();
+    var had = desk_last_tick_us;
+    desk_last_tick_us = 0 - 1;
+    ae_clk_base = 0;
+    ae_clk_min = 0 - 1;
+    var c0 = clock_epoch_secs();
+    assert_eq(desktop_status_poll(cd, 1000000, 1, 120), 1, "a tick");
+    var c1 = clock_epoch_secs();
+    assert_eq((clk_at(1000000) >= c0 - 1) & (clk_at(1000000) <= c1), 1, "  reads what time it is");
+    assert_eq((clk_minute() == c0 / 60) | (clk_minute() == c1 / 60), 1, "  and shows it");
+    ae_clk_base = 1798295579;                        # 14:32:59
+    ae_clk_base_us = 1000000;
+    clk_step(1000000);
+    var m0 = clk_minute();
+    assert_eq(desktop_status_poll(cd, 1500000, 2, 120), 0, "half a second later there is no tick");
+    assert_eq(clk_minute(), m0, "  and no other minute");
+    assert_eq(desktop_status_poll(cd, 2000000, 3, 120), 0, "nor a whole one later");
+    assert_eq(clk_minute(), m0 + 1, "  ⛔ but the minute has turned");
+    desk_last_tick_us = had;
     assert_eq(desk_tick_due(0, 0 - 1, 0, 120), 1, "first frame ticks (tokio's first tick is immediate)");
     assert_eq(desk_tick_due(123456, 0 - 1, 7, 120), 1, "the first tick does not wait for a frame multiple");
     assert_eq(desk_tick_due(4999999, 0, 1, 120), 0, "4.999999 s after the last: not due");

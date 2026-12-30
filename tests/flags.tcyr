@@ -5,6 +5,7 @@
 # start refusing one of them without this going red.
 # Stdlib + [deps.*] auto-included via cyrius.cyml.
 include "src/version_str.cyr"
+include "src/clock.cyr"
 include "src/flags.cyr"
 # desktop_new and everything it instantiates (same set as tests/desktop.tcyr).
 include "src/frametime.cyr"
@@ -291,6 +292,26 @@ fn main() {
     assert_eq(desktop_apply_secure(0), 0, "a null desktop is refused, not dereferenced");
 
     # ----- the probe runs to its own budget, so a frame bound would end it short of a verdict ---------
+    test_group("flags — --utc-offset: the one value that may begin with a '-'");
+    assert_eq(flg_utc_offset(t_parse("aethersafha")), CLK_BAD, "not given");
+    var uo1 = t_parse("aethersafha --utc-offset -08:00 --frames 0");
+    assert_eq(flg_kind(uo1), FlgKind.FLG_RUN, "--utc-offset -08:00 runs");
+    assert_eq(flg_utc_offset(uo1), 0 - 28800, "  eight hours west");
+    assert_eq(flg_frames(uo1), 0, "  and the flag after it is read");
+    assert_eq(flg_utc_offset(t_parse("aethersafha --utc-offset +5:30")), 19800, "+5:30");
+    assert_eq(flg_utc_offset(t_parse("aethersafha --utc-offset 0")), 0, "0, which is an answer");
+    assert_eq(flg_utc_offset(t_parse("aethersafha --utc-offset -3 --utc-offset 2")), 0 - 10800, "the first one counts");
+    assert_eq(flg_err(t_parse("aethersafha --utc-offset")), FlgErr.FLG_E_NEEDS_VAL, "nothing after it");
+    var uo2 = t_parse("aethersafha --utc-offset --frames 0");
+    assert_eq(flg_err(uo2), FlgErr.FLG_E_NEEDS_VAL, "another flag after it");
+    assert_eq(streq(flg_err_arg(uo2), "--utc-offset"), 1, "  names --utc-offset");
+    var uo3 = t_parse("aethersafha --utc-offset Berlin");
+    assert_eq(flg_err(uo3), FlgErr.FLG_E_NOT_OFFSET, "a place is no offset");
+    assert_eq(streq(flg_err_arg(uo3), "Berlin"), 1, "  names what was given");
+    assert_eq(streq(flg_err_flag(uo3), "--utc-offset"), 1, "  and for what");
+    assert_eq(flg_err(t_parse("aethersafha --utc-offset -15")), FlgErr.FLG_E_NOT_OFFSET, "-15 is no place");
+    assert_eq(flg_err(t_parse("aethersafha --utc-offset 2 --utc-offset x")), FlgErr.FLG_E_NOT_OFFSET, "a second one is checked too");
+
     test_group("flags — --clients and --frames together are refused");
     var cf1 = t_parse("ae --clients --frames 5");
     assert_eq(flg_kind(cf1), FlgKind.FLG_ERROR, "--clients --frames 5 is refused");

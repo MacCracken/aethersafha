@@ -12,14 +12,14 @@
 # The record answers one of: RUN (the flags below), HELP, VERSION, or ERROR naming the argument.
 #   * Order matters only for the stop cases: the first `--help`/`--version` or the first bad argument
 #     ends the scan, as clap does. Beyond that, order matters only through the two rules below.
-#   * Booleans may repeat. Single-valued flags (`--opacity`, `--frames`, `--wallpaper`) keep the FIRST
+#   * Booleans may repeat. Single-valued flags (`--opacity`, `--frames`, `--utc-offset`, `--wallpaper`) keep the FIRST
 #     occurrence, which is what `ae_flag_int`/`ae_flag_str` did; a later one is still checked.
 #   * `--client` and `--spawn` repeat and keep every value, in order.
 #   * A value must not look like a flag (`-` plus anything): `--client --frames 5` is a missing value,
-#     not a client called `--frames` followed by a stray `5`.
+#     not a client called `--frames` followed by a stray `5`. Only an offset west of UTC may: `--utc-offset -08:00`.
 #   * `--clients` and `--frames` do not run together, in either order and whatever the count.
 #
-# ⚠ Needs `src/version_str.cyr` included first (`--version` prints `_VERSION_STR_AETHERSAFHA`).
+# ⚠ Needs `src/clock.cyr` (what an offset is) and `src/version_str.cyr` included first (`--version` prints `_VERSION_STR_AETHERSAFHA`).
 # ⚠ Rust's `--backend`, `--kiosk`, `--no-ai`, `--high-contrast` and `--accessibility` are RETIRED (ADR 0004)
 # and are unknown flags here, not silently accepted ones.
 
@@ -37,6 +37,7 @@ enum FlgErr {
     FLG_E_NOT_NUMBER = 3;   # a numeric flag whose value is not a non-negative decimal
     FLG_E_STRAY      = 4;   # a bare word no flag consumed
     FLG_E_CONFLICT   = 5;   # two flags that do not run together
+    FLG_E_NOT_OFFSET = 6;   # `--utc-offset` with something else than hours from UTC
 }
 
 enum FlgOff {
@@ -57,7 +58,8 @@ enum FlgOff {
     FLG_O_CLIENT_V  = 112;  # vec of cstr: every `--client PATH`, in order
     FLG_O_SPAWN_V   = 120;  # vec of cstr: every `--spawn NAME`, in order
     FLG_O_ROWFILL   = 128;  # 0/1
-    FLG_SZ          = 136;
+    FLG_O_UTC_OFF   = 136;  # CLK_BAD = not given, else seconds east of UTC (clock.cyr)
+    FLG_SZ          = 144;
 }
 
 fn flg_kind(f): i64      { return load64(f + FLG_O_KIND); }
@@ -71,6 +73,7 @@ fn flg_fullclear(f): i64 { return load64(f + FLG_O_FULLCLEAR); }
 fn flg_clearbg(f): i64   { return load64(f + FLG_O_CLEARBG); }
 fn flg_bandbg(f): i64    { return load64(f + FLG_O_BANDBG); }
 fn flg_rowfill(f): i64   { return load64(f + FLG_O_ROWFILL); }
+fn flg_utc_offset(f): i64 { return load64(f + FLG_O_UTC_OFF); }
 fn flg_opacity(f): i64   { return load64(f + FLG_O_OPACITY); }
 fn flg_frames(f): i64    { return load64(f + FLG_O_FRAMES); }
 fn flg_wallpaper(f): i64 { return load64(f + FLG_O_WALLPAPER); }
@@ -132,6 +135,7 @@ fn flg_parse(n, av): i64 {
     while (z < FLG_SZ) { store64(f + z, 0); z = z + 8; }
     store64(f + FLG_O_OPACITY, 0 - 1);
     store64(f + FLG_O_FRAMES, 0 - 1);
+    store64(f + FLG_O_UTC_OFF, CLK_BAD);
     store64(f + FLG_O_CLIENT_V, vec_new());
     store64(f + FLG_O_SPAWN_V, vec_new());
     var i = 1;
@@ -173,6 +177,20 @@ fn flg_parse(n, av): i64 {
             var vslot = FLG_O_SPAWN_V;
             if (streq(a, "--client") == 1) { vslot = FLG_O_CLIENT_V; }
             vec_push(load64(f + vslot), sv);
+            step = 2;
+        } elif (streq(a, "--utc-offset") == 1) {
+            # ⚠ THE ONE VALUE THAT MAY BEGIN WITH A `-`: west of Greenwich is `-08:00`. So it is read first, and only what
+            # is no offset is looked at as a flag.
+            var ov = 0;
+            if (i + 1 < n) { ov = load64(av + (i + 1) * 8); }
+            var off = clk_offset_parse(ov);
+            if (off == CLK_BAD) {
+                if (flg_value(n, av, i) == 0) {
+                    if ((ov == 0) || (load8(ov + 1) == 45)) { return flg_fail(f, FlgErr.FLG_E_NEEDS_VAL, a, 0); }
+                }
+                return flg_fail(f, FlgErr.FLG_E_NOT_OFFSET, ov, a);
+            }
+            if (flg_utc_offset(f) == CLK_BAD) { store64(f + FLG_O_UTC_OFF, off); }
             step = 2;
         } elif (streq(a, "--wallpaper") == 1) {
             # ⭐ The file is OPTIONAL: a following word is the file, anything else (end, or a flag) means
@@ -218,6 +236,7 @@ fn flg_usage_print(fd): i64 {
     flg_say(fd, "  --spawn NAME        (agnos) start a registered app at boot; repeatable\n");
     flg_say(fd, "  --frames N          (Linux) stop after N frames; 0 = run until quit; not with --clients\n");
     flg_say(fd, "  --opacity N         default window opacity, 0..255\n");
+    flg_say(fd, "  --utc-offset HH:MM  how far the clock here is from UTC: -08:00, +5:30, 2\n");
     flg_say(fd, "  --wallpaper [FILE]  PNG or JPEG backdrop; with no FILE, a gradient\n");
     flg_say(fd, "  --fullclear         diagnostic: repaint the whole frame every frame\n");
     flg_say(fd, "  --clearbg           diagnostic: full-screen background clear\n");
@@ -241,6 +260,11 @@ fn flg_error_print(f, fd): i64 {
         flg_say(fd, "aethersafha: ");
         flg_say(fd, flg_err_flag(f));
         flg_say(fd, " wants a number (0 or more), got: ");
+    }
+    elif (e == FlgErr.FLG_E_NOT_OFFSET) {
+        flg_say(fd, "aethersafha: ");
+        flg_say(fd, flg_err_flag(f));
+        flg_say(fd, " wants hours from UTC, -12:00 to +14:00, got: ");
     }
     elif (e == FlgErr.FLG_E_CONFLICT) {
         flg_say(fd, "aethersafha: ");

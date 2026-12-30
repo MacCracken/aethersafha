@@ -679,3 +679,14 @@ fn ae_client_accepted_say(why, state, ms, served, shown): i64 {
     }
     return 0;
 }
+
+# The clients that have not gone: the rows that are still served.
+fn ae_clients_live(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < chan_n) {
+        if (load64(&chan_dead + i * 8) == 0) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}

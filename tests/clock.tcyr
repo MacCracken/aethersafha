@@ -1,0 +1,153 @@
+# aethersafha — what time the panel says it is (src/clock.cyr).
+# Expected values are from `date -u -d @N`, not from the code.
+include "src/clock.cyr"
+
+fn t_eq_s(got, want, what): i64 { return assert_eq(streq(got, want), 1, what); }
+
+fn t_fresh(): i64 {
+    ae_clk_base = 0;
+    ae_clk_base_us = 0 - 1;
+    ae_clk_off = 0;
+    ae_clk_here = 0;
+    ae_clk_min = 0 - 1;
+    ae_clk_day = 0 - 1;
+    return 0;
+}
+
+# What is shown at `epoch`, with an offset of `off` seconds.
+fn t_at(epoch, off, date, time): i64 {
+    var s[8];
+    t_fresh();
+    clk_set_offset(off);
+    clk_read(epoch, 0);
+    clk_step(0);
+    t_eq_s(clk_date(), date, date);
+    return t_eq_s(clk_time_into(&s), time, time);
+}
+
+fn t_offsets(): i64 {
+    test_group("clock — how far from UTC");
+    assert_eq(clk_offset_parse("-08:00"), 0 - 28800, "-08:00");
+    assert_eq(clk_offset_parse("-8"), 0 - 28800, "-8");
+    assert_eq(clk_offset_parse("+5:30"), 19800, "+5:30");
+    assert_eq(clk_offset_parse("05:45"), 20700, "05:45, no sign");
+    assert_eq(clk_offset_parse("-3:30"), 0 - 12600, "-3:30: the minutes go the way the hours go");
+    assert_eq(clk_offset_parse("-0:30"), 0 - 1800, "-0:30");
+    assert_eq(clk_offset_parse("0"), 0, "0");
+    assert_eq(clk_offset_parse("+14:00"), 50400, "+14:00, as far east as it goes");
+    assert_eq(clk_offset_parse("-12"), 0 - 43200, "-12, as far west");
+    var bad = "+14:01|-12:01|15|-13|100|8:|8:5|8:60|8:5a|8:000|:30|+|-|--8|+-8|8h|UTC| 8|8 |08:00:00|";
+    var one[16];
+    var i = 0;
+    var n = 0;
+    var k = 0;
+    while (load8(bad + i) != 0) {
+        var c = load8(bad + i);
+        if (c == 124) {
+            store8(&one + k, 0);
+            assert_eq(clk_offset_parse(&one), CLK_BAD, &one);
+            n = n + 1;
+            k = 0;
+        } else { store8(&one + k, c); k = k + 1; }
+        i = i + 1;
+    }
+    assert_eq(n, 20, "twenty that are none");
+    assert_eq(clk_offset_parse(""), CLK_BAD, "nothing");
+    return assert_eq(clk_offset_parse(0), CLK_BAD, "no string");
+}
+
+fn t_dates(): i64 {
+    test_group("clock — the date and the time");
+    t_at(1798295520, 0, "Sat 26 Dec", "14:32");
+    t_at(1, 0, "Thu 1 Jan", "00:00");
+    t_at(1709164799, 0, "Wed 28 Feb", "23:59");
+    t_at(1709164800, 0, "Thu 29 Feb", "00:00");
+    t_at(1709251200, 0, "Fri 1 Mar", "00:00");
+    t_at(1798761599, 0, "Thu 31 Dec", "23:59");
+    t_at(1798761600, 0, "Fri 1 Jan", "00:00");
+    t_at(1791374709, 0, "Wed 7 Oct", "12:05");
+    # The day here is not the day in Greenwich.
+    t_at(1798761600, 0 - 28800, "Thu 31 Dec", "16:00");
+    t_at(1798761599, 19800, "Fri 1 Jan", "05:29");
+    # Each month and each day of the week, against the calendar: 2027 begins on a Friday.
+    var months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    var week = "FriSatSunMonTueWedThu";
+    var len = "312831303130313130313031";
+    var day = 0;
+    var m = 0;
+    var right = 0;
+    while (m < 12) {
+        var d = 1;
+        var last = (load8(len + m * 2) - 48) * 10 + load8(len + m * 2 + 1) - 48;
+        while (d <= last) {
+            t_fresh();
+            clk_read(1798761600 + day * 86400 + 43200, 0);
+            clk_step(0);
+            var s = clk_date();
+            var ok = memeq(s, week + (day % 7) * 3, 3) & memeq(s + strlen(s) - 3, months + m * 3, 3);
+            var num = load8(s + 4) - 48;
+            if (load8(s + 5) != 32) { num = num * 10 + load8(s + 5) - 48; }
+            right = right + (ok & (num == d));
+            day = day + 1;
+            d = d + 1;
+        }
+        m = m + 1;
+    }
+    return assert_eq(right, 365, "every day of 2027");
+}
+
+fn t_runs(): i64 {
+    test_group("clock — it goes on between two readings");
+    var s[8];
+    t_fresh();
+    assert_eq(clk_step(5), 0, "never read");
+    assert_eq(clk_minute(), CLK_NONE, "  nothing is shown");
+    assert_eq(clk_read(0, 100), 0, "agnos has no time between two seconds: 0");
+    clk_step(100);
+    assert_eq(clk_minute(), CLK_NONE, "  and still nothing is shown");
+    assert_eq(clk_is_here(), 0, "no offset was given");
+    clk_read(1798295577, 1000000);                          # 14:32:57
+    assert_eq(clk_step(1000000), 1, "read at 14:32:57");
+    assert_eq(clk_step(1000000), 0, "  once is enough");
+    assert_eq(clk_step(3999999), 0, "2.9 s later it is 14:32 still");
+    assert_eq(clk_step(4000000), 1, "3 s later the minute turns");
+    t_eq_s(clk_time_into(&s), "14:33", "  14:33");
+    # ⛔ The next reading is a second behind: the one Linux hands out can be a tick old.
+    assert_eq(clk_read(1798295579, 4000000), 0, "14:32:59 is read right after it turned");
+    assert_eq(clk_step(4000000), 0, "  it does not go back");
+    assert_eq(clk_at(4000000), 1798295580, "  14:33:00");
+    assert_eq(clk_read(0, 5000000), 0, "a reading that is none");
+    assert_eq(clk_at(6000000), 1798295582, "  changes nothing");
+    # A clock that is set is another matter.
+    assert_eq(clk_read(1798295578, 6000000), 1, "four seconds back");
+    clk_step(6000000);
+    t_eq_s(clk_time_into(&s), "14:32", "  are taken");
+    clk_read(1798299999, 7000000);
+    clk_step(7000000);
+    t_eq_s(clk_time_into(&s), "15:46", "and an hour on");
+    # Without a monotonic clock it is what was read last.
+    clk_read(1798295520, 0 - 1);
+    assert_eq(clk_at(99000000), 1798295520, "no clock to count with: the reading stands");
+    assert_eq(clk_at(0 - 1), 1798295520, "  and with none now");
+    clk_read(1798295520, 50000000);
+    assert_eq(clk_at(49000000), 1798295520, "a clock that went back counts nothing");
+    # A year of frames costs the heap one date a day.
+    clk_step(50000000);
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 1440) { clk_step(50000000 + i * 60000000); i = i + 1; }
+    return assert_eq(alloc_used() - h0 <= 96, 1, "a day of minutes: two dates at most");
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_offsets();
+    t_dates();
+    t_runs();
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

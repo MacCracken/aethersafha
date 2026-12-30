@@ -1,0 +1,58 @@
+# What a picture says: the ASCII text on one line of a framebuffer, read back off its pixels. For the suites that ask
+# "what is written there" and not "is there ink".
+
+# Does the 9 px wide cell at (x, y) hold the glyph of `ch`, and nothing else, on the ground `g`?
+fn rt__is(fb, x, y, ch, g): i64 {
+    var row = 0;
+    while (row < FONT_H) {
+        var bits = kashi_glyph_row(KASHI_FONT_VGA_8X16, ch, row);
+        var col = 0;
+        while (col < FONT_ADV) {
+            var on = 0;
+            if (col < FONT_W) { on = (bits & (1 << (7 - col))) != 0; }
+            if ((bhumi_fb_get(fb, x + col, y + row) != g) != on) { return 0; }
+            col = col + 1;
+        }
+        row = row + 1;
+    }
+    return 1;
+}
+
+# The text whose glyphs begin at row `y`, between the columns `x0` and `x1`, into `dst`. -> its bytes. Where there is a cell
+# or more of nothing between two letters there is one space. ⚠ The ground is the pixel above the text.
+fn rt_line(dst, fb, x0, x1, y): i64 {
+    var n = 0;
+    var last = 0 - 1;
+    var x = x0;
+    while (x + FONT_ADV <= x1) {
+        var g = bhumi_fb_get(fb, x, y - 1);
+        var got = 0;
+        var ch = 33;
+        while (ch < 127) {
+            if (rt__is(fb, x, y, ch, g) == 1) { got = ch; break; }
+            ch = ch + 1;
+        }
+        if (got == 0) { x = x + 1; continue; }
+        if ((last >= 0) && (x - last >= FONT_ADV)) { store8(dst + n, 32); n = n + 1; }
+        store8(dst + n, got);
+        n = n + 1;
+        x = x + FONT_ADV;
+        last = x;
+    }
+    store8(dst + n, 0);
+    return n;
+}
+
+# The colour of the first ink from the column `x` on, in the rows of a text that begins at `y`.
+fn rt_ink(fb, x, y): i64 {
+    var g = bhumi_fb_get(fb, x, y - 1);
+    while (x < bhumi_fb_width(fb)) {
+        var row = 0;
+        while (row < FONT_H) {
+            if (bhumi_fb_get(fb, x, y + row) != g) { return bhumi_fb_get(fb, x, y + row); }
+            row = row + 1;
+        }
+        x = x + 1;
+    }
+    return g;
+}

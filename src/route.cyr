@@ -24,6 +24,7 @@
 # file is included, and Cyrius resolves forward references to functions but not to variables.
 
 include "src/winlist.cyr"
+include "src/leave.cyr"
 
 # What the router decided, and the payload each kind carries in the outcome's fields (win, x, y, btn, val).
 # A button transition always names its wire button in `btn` and 1 down / 0 up in `val`.
@@ -56,6 +57,8 @@ enum RouteAct {
     RA_CHORD           = 12;
     # A press on the panel's window list, already applied: win has the focus.
     RA_LIST            = 13;
+    # A press that was the Leave panel's, or on "Leave", already applied: x = 1 when it chose something.
+    RA_LEAVE           = 14;
 }
 
 # One outcome record. ⚠ MODULE SCOPE: `var X[N]` is N x u64 here, so 48 slots = 8 records of RO_SZ bytes.
@@ -332,6 +335,10 @@ fn route_motion(comp, dx, dy, sw, sh): i64 {
     var px = input_ptr_x();
     var py = input_ptr_y();
     route_out_push(RouteAct.RA_POINTER_MOVE, 0, px, py, 0, 0);
+    if (lv_is_open() == 1) {
+        lv_hover(px, py);
+        return 0;
+    }
     var win = route_client_at(comp, px, py);
     if (win != 0) {
         route_out_push(RouteAct.RA_CLIENT_MOVE, win_id(win), px - win_x(win), py - win_body_y(win), 0, 0);
@@ -381,6 +388,7 @@ fn route_gesture_step(comp, sw, sh): i64 {
 # client a wakeup and a repaint for no change.
 fn route_scroll(comp, delta): i64 {
     if (delta == 0) { return 0; }
+    if (lv_is_open() == 1) { return 0; }
     var px = input_ptr_x();
     var py = input_ptr_y();
     var win = route_client_at(comp, px, py);
@@ -407,6 +415,9 @@ fn route_buttons(comp, cur, seen, sw, sh): i64 {
     # in the event is dropped: each would re-derive `comp_window_at` at the same point, find the window
     # UNDERNEATH (or the moved one) and hand its client a button at a point the user never clicked in it.
     var consumed = 0;
+    # ⚠ With the Leave panel up no press is a client's, whatever lies under it. The release of a button that was down
+    # before is still the client's that has it.
+    var up = lv_is_open();
     if (input_btn_pressed(tr) == 1) { consumed = route_left_press(comp, sw, sh); }
     if (input_btn_released(tr) == 1) { route_left_release(comp, consumed); }
     # ⭐⭐ THE OTHER BUTTONS (0.16.24). Until then every button but the left was discarded and no client on the
@@ -420,7 +431,7 @@ fn route_buttons(comp, cur, seen, sw, sh): i64 {
         var bmask = input_btn_mask(bit);
         var trb = input_btn_transitions(ae_ptr_btn & bmask, cur, seen, bmask);
         if (input_btn_pressed(trb) == 1) {
-            if (consumed == 0) { route_client_press(comp, bit); }
+            if ((consumed == 0) && (up == 0)) { route_client_press(comp, bit); }
         }
         # ⚠ `consumed` drops what a hit test would re-derive. A held grab derives nothing, and its client is
         # owed the release.
@@ -444,6 +455,14 @@ fn route_left_press(comp, sw, sh): i64 {
     ae_ptr_chrome = 0;
     var px = input_ptr_x();
     var py = input_ptr_y();
+    if (lv_is_open() == 1) {
+        var chose = lv_press(px, py);
+        return route_window_action(RouteAct.RA_LEAVE, 0, chose);
+    }
+    if ((py < PANEL_H) && (lv_button_at(px) == 1)) {
+        lv_open(0);
+        return route_window_action(RouteAct.RA_LEAVE, 0, 0);
+    }
     # ⭐ AN ENTRY OF THE WINDOW LIST: go to its window. A minimized one comes back; the one that has the focus keeps it.
     # ⚠ The list is where the last frame drew it, so a window that closed since is not there to be found.
     if (py < PANEL_H) {
@@ -452,7 +471,7 @@ fn route_left_press(comp, sw, sh): i64 {
         if (lid != 0) { li = comp_find_by_id(comp, lid); }
         if (li >= 0) {
             comp_focus(comp, li);
-            return route_window_action(RouteAct.RA_LIST, lid);
+            return route_window_action(RouteAct.RA_LIST, lid, 0);
         }
     }
     var win = route_window_at(comp, px, py);
@@ -470,17 +489,17 @@ fn route_left_press(comp, sw, sh): i64 {
     # and the point now lies over whatever was underneath it.
     if (hit == Deco.DECO_CLOSE) {
         comp_close_window(comp, id);
-        return route_window_action(RouteAct.RA_CLOSE, id);
+        return route_window_action(RouteAct.RA_CLOSE, id, 0);
     }
     # ⭐ THE MAXIMIZE AND MINIMIZE BUTTONS route through `input_apply_from`, so a click and Ctrl+F5 / Ctrl+F6
     # take the identical path — and the record says which SOURCE did it, so a capture can tell them apart.
     if (hit == Deco.DECO_MAX) {
         input_apply_from(comp, InputAction.IA_MAXIMIZE_FOCUSED, sw, bh, IA_SRC_BUTTON);
-        return route_window_action(RouteAct.RA_TOGGLE_MAX, id);
+        return route_window_action(RouteAct.RA_TOGGLE_MAX, id, 0);
     }
     if (hit == Deco.DECO_MIN) {
         input_apply_from(comp, InputAction.IA_MINIMIZE_FOCUSED, sw, bh, IA_SRC_BUTTON);
-        return route_window_action(RouteAct.RA_MINIMIZE, id);
+        return route_window_action(RouteAct.RA_MINIMIZE, id, 0);
     }
     # ⭐⭐ THE GRIPS. A resize is the SAME state machine as the titlebar drag, with the grip recorded so a
     # motion knows which edges move.
@@ -506,9 +525,10 @@ fn route_left_press(comp, sw, sh): i64 {
     return 0;
 }
 
-fn route_window_action(kind, id): i64 {
+# The press was chrome, and is done. `val` is 1 for a down edge, as everywhere; the Leave panel says in `x` whether it chose.
+fn route_window_action(kind, id, x): i64 {
     ae_ptr_chrome = 1;
-    route_out_push(kind, id, 0, 0, INPUT_BTN_LEFT, 1);
+    route_out_push(kind, id, x, 0, INPUT_BTN_LEFT, 1);
     return 1;
 }
 

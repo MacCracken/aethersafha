@@ -1468,6 +1468,23 @@ fn ae_gpu_emit_cursor(): i64 {
     #endif
 }
 
+# One layer over the windows: the rects [r0, r1) and then the runs of text [t0, t1). -> 1, or 0 when the frame is lost: the
+# path is demoted, and the caller presents by the CPU.
+fn ae_gpu_emit_layer(r0, r1, t0, t1): i64 {
+    if (ae_chrome_on_gpu() == 1) {
+        if (ae_gpu_emit_chrome_range(r0, r1) == 0 - 1) {
+            ae_gpu_demote();
+            return 0;
+        }
+    }
+    if (ae_gpu_emit_text_range(t0, t1) == 0 - 2) {
+        ae_gpu_batch_recover();
+        ae_gpu_demote();
+        return 0;
+    }
+    return 1;
+}
+
 # ae_gpu_present_frame — composite and flip one frame on the GPU.
 # Returns 1 if the frame was presented on the GPU, 0 if the caller must fall back to the CPU present.
 #
@@ -1720,16 +1737,9 @@ fn ae_gpu_present_frame(comp, fb): i64 {
     }
     # ⛔ The panel's picture FIRST: the notices and the launcher stand over it.
     ae_gpu_panel_emit(fw);
-    if (ae_chrome_on_gpu() == 1) {
-        if (ae_gpu_emit_chrome_range(post_lo, ae_rect_count()) == 0 - 1) {
-            ae_gpu_demote(); return 0;
-        }
-    }
-    if (ae_gpu_emit_text_range(tpost_lo, ae_text_count()) == 0 - 2) {
-        ae_gpu_batch_recover();
-        ae_gpu_demote();
-        return 0;
-    }
+    # ⚠ In two goes: what stands over everything else is a layer of its own, rects and text (`ae_mark_top`).
+    if (ae_gpu_emit_layer(post_lo, ae_rect_top_n(), tpost_lo, ae_text_top_n()) == 0) { return 0; }
+    if (ae_gpu_emit_layer(ae_rect_top_n(), ae_rect_count(), ae_text_top_n(), ae_text_count()) == 0) { return 0; }
 
     # 2d. THE POINTER, LAST. Op order is paint order, so this is what makes the arrow top-most — over
     #     chrome, over captions, over client surfaces. ⛔ It must stay AFTER the text drain for a second

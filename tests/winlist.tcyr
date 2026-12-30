@@ -573,12 +573,28 @@ fn t_picture(): i64 {
     t_pic(sh, c, "a battery is there");
     shell_status_set_battery(st, 53);
     t_pic(sh, c, "and drains");
-    shell_status_set_net(st, SH_NetStatus.SH_NET_CONNECTED);
-    t_pic(sh, c, "the net");
+    clk_read(1798295520, 0);
+    clk_step(0);
+    t_pic(sh, c, "it is 14:32");
+    clk_step(60000000);
+    t_pic(sh, c, "it is 14:33");
+    # ⚠ An offset of nothing moves no hand, and takes the "UTC" away.
+    clk_set_offset(0);
+    clk_step(60000000);
+    t_pic(sh, c, "it is the time here");
+    lv_open(0);
+    t_pic(sh, c, "the Leave panel is up");
+    lv_close();
+    t_pic(sh, c, "and is not");
     shell_set_agent_count(sh, 3);
     t_pic(sh, c, "agents");
     shell_show_notification(sh, shell_notif_new(1, "app", "title", "body", SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
     t_pic(sh, c, "a notice");
+    shell_status_set_net(st, SH_NetStatus.SH_NET_CONNECTED);
+    assert_eq(panel_refresh(T_W, sh, c), 0, "the net, which nobody measures, is not on it");
+    var note = vec_get(shell_get_notifications(sh), 0);
+    store64(note + N_REQ_ACTION, 1);
+    t_pic(sh, c, "it waits for an answer");
     var th = 1;
     while (th < 4) { ae_theme_select(th); t_pic(sh, c, "another theme"); th = th + 1; }
     ae_theme_select(0);
@@ -656,12 +672,11 @@ fn t_look(): i64 {
         assert_eq(bhumi_fb_get(fb, wl_x(2) + 1, 2), ae_bhumi(rupa_theme_widget(t)), "  the focused one stands on another ground");
         assert_eq(bhumi_fb_get(fb, wl_x(0) + 1, 2), ae_bhumi(rupa_theme_panel(t)), "  the others on the panel's");
         assert_eq(bhumi_fb_get(fb, wl_x(0) + wl_w(0), PANEL_H / 2), ae_bhumi(rupa_theme_line(t)), "  a line between them");
-        # The gauges and the badge are not written over.
-        assert_eq(wl_x(0) >= PANEL_PAD + IND_H + 4 + 2 * FONT_ADV, 1, "  right of the badge and two digits");
+        assert_eq(wl_x(0), 0, "  the first one begins in the corner of the screen");
         th = th + 1;
     }
     ae_theme_select(0);
-    # With agents counted the list ends before their label.
+    # With agents counted the list ends before their number.
     var sc = comp_new();
     var ss = shell_new();
     var sf = bhumi_fb_new(800, 40);
@@ -671,9 +686,7 @@ fn t_look(): i64 {
     render_shell_panel(sf, ss, sc);
     assert_eq(wl_count(), 16, "sixteen windows on a screen of 800");
     var right = wl_x(15) + wl_w(15) + WL_LINE;
-    assert_eq(right <= panel_status_x(800, shell_status(ss)), 1, "they end where the status begins");
-    return assert_eq(panel_status_x(800, shell_status(ss)) + 3 * FONT_ADV <= panel_net_dot_x(panel_slot_x(800, 3)), 1,
-      "and \"A12\" ends where the net dot begins");
+    return assert_eq(right <= panel_status(bhumi_fb_new(800, 40), ss) - PANEL_GAP, 1, "they end where what is said begins");
 }
 
 fn main(): i64 {

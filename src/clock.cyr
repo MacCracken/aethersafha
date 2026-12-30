@@ -1,0 +1,131 @@
+# aethersafha — the clock on the panel: what time it is here, "Sat 26 Dec" and "14:32" (SH2).
+#
+# ⭐ THE TIME IS READ EVERY FEW SECONDS AND COUNTED ON FROM THERE. The status tick reads the wall clock (desktop.cyr, every
+# 5 s; on agnos a trip to the CMOS). In between the monotonic clock says how far on it is, so the minute turns when it
+# turns and not up to 5 s later, and no frame reads the wall clock for it.
+#
+# ⛔ A CLOCK WITHOUT AN OFFSET SAYS THAT IT IS UTC. agnos has no time zone, and here nothing reads Linux's: what both hand
+# out is UTC. Until `--utc-offset` says how far from it this place is, the panel writes "UTC" after the time, because a
+# bare "22:32" is a claim about the time here. The setting that stays is SH5's.
+# ⚠ An offset is all it is. Where the clocks change in spring and autumn, somebody has to change it.
+#
+# ⚠ agnos answers 0 while its RTC is between two seconds. That is no time, and the one before it goes on.
+
+var CLK_NONE = 0 - 1;            # no time yet
+var CLK_BAD  = 0x7FFFFFFF;       # clk_offset_parse: not an offset
+
+var ae_clk_base = 0;             # the wall clock at the last reading, in seconds since 1970 (0 = never read)
+var ae_clk_base_us = 0 - 1;      # the monotonic clock at that reading, -1 = it did not answer
+var ae_clk_off = 0;              # seconds east of UTC
+var ae_clk_here = 0;             # 1 = the offset was given, so the time is the time here
+var ae_clk_min = 0 - 1;          # what is shown: the minute since 1970, by the clock here
+var ae_clk_day = 0 - 1;          # the day `ae_clk_date` is for
+var ae_clk_date[4];              # "Sat 26 Dec", made once a day
+
+# "-08:00", "+5:30", "2" -> seconds east of UTC, or CLK_BAD. Hours, one digit or two, and minutes after a ':', from
+# -12:00 to +14:00, which is as far as any place is.
+fn clk_offset_parse(s): i64 {
+    if (s == 0) { return CLK_BAD; }
+    var i = 0;
+    var sign = 1;
+    if (load8(s) == 45) { sign = 0 - 1; i = 1; }
+    if (load8(s) == 43) { i = 1; }
+    var h = 0;
+    var n = 0;
+    while ((load8(s + i) >= 48) && (load8(s + i) <= 57)) {
+        h = h * 10 + load8(s + i) - 48;
+        n = n + 1;
+        i = i + 1;
+        if (n > 2) { return CLK_BAD; }
+    }
+    if (n == 0) { return CLK_BAD; }
+    var m = 0;
+    if (load8(s + i) == 58) {
+        var a = load8(s + i + 1) - 48;
+        if ((a < 0) || (a > 5)) { return CLK_BAD; }
+        var b = load8(s + i + 2) - 48;
+        if ((b < 0) || (b > 9)) { return CLK_BAD; }
+        m = a * 10 + b;
+        i = i + 3;
+    }
+    if (load8(s + i) != 0) { return CLK_BAD; }
+    var off = sign * (h * 3600 + m * 60);
+    if ((off < 0 - 12 * 3600) || (off > 14 * 3600)) { return CLK_BAD; }
+    return off;
+}
+
+fn clk_set_offset(secs): i64 {
+    ae_clk_off = secs;
+    ae_clk_here = 1;
+    return 0;
+}
+
+fn clk_is_here(): i64 { return ae_clk_here; }
+# What is shown, as one number that is another one when the clock shows something else. CLK_NONE = nothing.
+fn clk_minute(): i64 { return ae_clk_min; }
+
+# The time at `now_us`, in seconds since 1970, counted on from the last reading. 0 = never read.
+fn clk_at(now_us): i64 {
+    if (ae_clk_base == 0) { return 0; }
+    if ((now_us < 0) || (ae_clk_base_us < 0) || (now_us < ae_clk_base_us)) { return ae_clk_base; }
+    return ae_clk_base + (now_us - ae_clk_base_us) / 1000000;
+}
+
+# The wall clock was read: `epoch` at `now_us` (-1 = no monotonic clock).
+# ⛔ ONE SECOND BACK IS NOT TAKEN. A reading is a whole second, and the one Linux hands out is up to a tick old, so right
+# after a second has turned it can be the one before: 14:33 would be 14:32 again for a moment. Anything more is a clock
+# that was set, and is taken.
+fn clk_read(epoch, now_us): i64 {
+    if (epoch <= 0) { return 0; }
+    if (clk_at(now_us) - epoch == 1) { return 0; }
+    ae_clk_base = epoch;
+    ae_clk_base_us = now_us;
+    return 1;
+}
+
+# Bring what is shown up to `now_us`. Called every frame: no system call, and an allocation once a day. -> 1 when it changed.
+fn clk_step(now_us): i64 {
+    var t = clk_at(now_us);
+    if (t == 0) { return 0; }
+    var m = (t + ae_clk_off) / 60;
+    if (m == ae_clk_min) { return 0; }
+    var day = m / 1440;
+    if (day != ae_clk_day) {
+        if (clk__date(day) == 0) { return 0; }
+        ae_clk_day = day;
+    }
+    ae_clk_min = m;
+    return 1;
+}
+
+# "Sat 26 Dec" of `day` (days since 1970) into `ae_clk_date`. -> 1, or 0 when there is no memory.
+fn clk__date(day): i64 {
+    var d = epoch_to_date(day * 86400);
+    if (d == 0) { return 0; }
+    # 1970 began on a Thursday.
+    memcpy(&ae_clk_date, "SunMonTueWedThuFriSat" + ((day + 4) % 7) * 3, 3);
+    store8(&ae_clk_date + 3, 32);
+    var dom = load64(d + 16);
+    var at = 4;
+    if (dom >= 10) { store8(&ae_clk_date + at, 48 + dom / 10); at = at + 1; }
+    store8(&ae_clk_date + at, 48 + dom % 10);
+    store8(&ae_clk_date + at + 1, 32);
+    memcpy(&ae_clk_date + at + 2, "JanFebMarAprMayJunJulAugSepOctNovDec" + (load64(d + 8) - 1) * 3, 3);
+    store8(&ae_clk_date + at + 5, 0);
+    return 1;
+}
+
+# The date that is shown, as a cstring. ⚠ Only where `clk_minute` is not CLK_NONE.
+fn clk_date(): i64 { return &ae_clk_date; }
+
+# The time that is shown, "14:32", into `dst` (6 bytes).
+fn clk_time_into(dst): i64 {
+    var m = ae_clk_min % 1440;
+    store8(dst, 48 + m / 600);
+    store8(dst + 1, 48 + (m / 60) % 10);
+    store8(dst + 2, 58);
+    store8(dst + 3, 48 + (m % 60) / 10);
+    store8(dst + 4, 48 + m % 10);
+    store8(dst + 5, 0);
+    return dst;
+}

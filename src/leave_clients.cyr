@@ -1,0 +1,37 @@
+# aethersafha — leaving, for the programs: they are told, and waited for where the machine is going to stop (SH2).
+#
+# The Leave panel itself is leave.cyr. This half needs the clients, so it comes after setu_clients.cyr.
+
+# Once a frame: what was chosen in the Leave panel. -> 1 when the frame loop is to end.
+# ⭐ TOLD ONCE, AND THEN SERVED AS BEFORE while the wait goes on, so a program that has something left to show or to ask can.
+# A window goes when its program has.
+fn ae_clients_leave(comp, now_ms): i64 {
+    if (lv_state == LvState.LV_WAIT) {
+        if (lv_told == 0) {
+            lv_told = 1;
+            println("aethersafha: programs told to close, before the machine stops:");
+            println_int(ae_clients_close_all(comp));
+        }
+        var i = comp_count(comp) - 1;
+        while (i >= 0) {
+            var win = comp_get(comp, i);
+            if (win_gone(win) > 0) { comp_close_window(comp, win_id(win)); }
+            i = i - 1;
+        }
+        lv_step(ae_clients_live(), now_ms);
+    }
+    return lv_is_going();
+}
+
+# Stop the machine: the kernel writes what is still in memory to the disks, and does not come back. -> its answer where it
+# does, which is a refusal. Everywhere but on agnos nothing is asked of it (leave.cyr says why): -1.
+fn ae_machine_stop(act): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    var cmd = PWR_OFF;
+    if (act == LvAct.LV_RESTART) { cmd = PWR_REBOOT; }
+    return sys_reboot(PWR_MAGIC1, PWR_MAGIC2, cmd, 0);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0 - 1;
+    #endif
+}
