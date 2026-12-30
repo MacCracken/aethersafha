@@ -205,6 +205,13 @@ fn t_keys(): i64 {
     assert_eq(desk_has_keys(), 1, "  and the keys");
     lv_close();
     assert_eq(desk_has_keys(), 0, "shut, a window has them");
+    # The launcher's "Power off" opens it on that row, and it asks all the same.
+    lv_open_at(HidUsage.HID_ENTER, LvAct.LV_OFF);
+    assert_eq(lv_sel, LvAct.LV_OFF, "opened for one of the three, that one is marked");
+    assert_eq(lv_is_going(), 0, "  and nothing is done yet");
+    t_key(HidUsage.HID_ENTER, 0);
+    assert_eq(lv_is_going(), 0, "  nor by the key that opened it, held down");
+    lv_close();
     # Without restart and power off there is one choice, and it stays marked.
     lv_power = 0;
     lv_open(0);

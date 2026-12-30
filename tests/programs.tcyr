@@ -1,0 +1,273 @@
+# aethersafha — the installed programs as they say it themselves (src/programs.cyr): which files are rows of the launcher, and
+# what is started for them.
+# The files are the ones zugot's recipes write, and ones that are wrong, in a directory of this run's own under /tmp.
+include "lib/bhumi.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/leave.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/programs.cyr"
+
+var t_root[16];
+var t_p[64];
+
+fn t_at(name): i64 {
+    var k = kf_put(&t_p, 0, &t_root);
+    k = kf_put(&t_p, k, name);
+    store8(&t_p + k, 0);
+    return &t_p;
+}
+fn t_write(name, s): i64 {
+    var fd = file_open(t_at(name), O_WRONLY | O_CREAT | O_TRUNC, 448);
+    file_write(fd, s, strlen(s));
+    return file_close(fd);
+}
+
+fn t_scan(): i64 {
+    var dir[256];
+    memcpy(&dir, t_at("/apps"), strlen(t_at("/apps")) + 1);
+    return prg_scan(&dir, &t_root);
+}
+
+# Is the file `s` a program for the launcher, and is this what is started for it?
+fn t_file(s, cmd): i64 {
+    if (prg_read(s, strlen(s)) == 0) { return 0; }
+    var n = prg_command(&t_root);
+    if (n == 0) { return 0; }
+    var k = strlen(&t_root);
+    if (streq(&prg_path + k, cmd) == 0) { println(&prg_path); return 0; }
+    return n == strlen(&prg_path);
+}
+
+fn t_reads(): i64 {
+    test_group("programs — what a file says");
+    # zugot/marketplace/jalwa.cyml and abacus.cyml, as they are
+    var jalwa = "[Desktop Entry]\nName=Jalwa\nComment=AI-native media player\nGenericName=Media Player\nExec=jalwa gui\nIcon=jalwa\nTerminal=false\nType=Application\nCategories=AudioVideo;Audio;Player;\nStartupNotify=true\nStartupWMClass=jalwa\n";  #skip-lint
+    assert_eq(t_file(jalwa, "/usr/bin/jalwa gui"), 1, "jalwa's");
+    assert_eq(streq(&prg_name, "Jalwa") & streq(&prg_about, "Media Player") & (load8(&prg_words) == 0), 1, "  its name and what it is");
+    assert_eq(t_file("[Desktop Entry]\nName=Abacus\nExec=abacus\nType=Application\n", "/bin/abacus"), 1, "one in /bin");
+    assert_eq(t_file("[Desktop Entry]\nName=A\nExec=/bin/abacus\n", "/bin/abacus"), 1, "one by its whole path, without a type");
+    assert_eq(t_file("# x\n\n[Desktop Entry]\r\nName = A \r\nExec = abacus \r\n", "/bin/abacus"), 1, "blanks, comments and other line ends");
+    assert_eq(streq(&prg_name, "A"), 1, "  are no part of a name");
+    assert_eq(t_file("[Desktop Entry]\nName=A\nExec=abacus %F --x %u y\n", "/bin/abacus --x y"), 1, "the places for files are left out");
+    assert_eq(t_file("[Desktop Entry]\nName=A\nName[de]=B\nName=C\nExec=abacus\n", "/bin/abacus"), 1, "a name in another language");
+    assert_eq(streq(&prg_name, "A"), 1, "  is another one, and the first counts");
+    assert_eq(t_file("[Desktop Entry]\nName[de]=B\nNameX=C\nName=A\nExec=abacus\n", "/bin/abacus"), 1, "the same names turned round");
+    assert_eq(streq(&prg_name, "A"), 1, "  and it is the same one");
+    assert_eq(t_file("[Desktop Entry]\nName=A\nExec=abacus\n[Desktop Action x]\nName=New\nExec=jalwa\nNoDisplay=true\n", "/bin/abacus"), 1,
+      "what stands under another heading is not read");
+    assert_eq(streq(&prg_name, "A"), 1, "  no");
+    test_group("programs — and which are left out");
+    var bad = "Name=A\nExec=abacus\n|[Desktop Entry]\nExec=abacus\n|[Desktop Entry]\nName=A\n|[Desktop Entry]\nName=A\nExec=abacus\nTerminal=true\n|[Desktop Entry]\nName=A\nExec=abacus\nNoDisplay=true\n|[Desktop Entry]\nName=A\nExec=abacus\nHidden=true\n|[Desktop Entry]\nName=A\nExec=abacus\nType=Link\n|[Desktop Entry]\nName=A\nExec=not-there\n|[Desktop Entry]\nName=A\nExec=/not/there\n|[Desktop Entry]\nName=A\nExec=\"abacus\" x\n|[Desktop Entry]\nName=A\nExec=abacus \"a b\"\n|[Desktop Entry]\nName=A\nExec=\n||[Desktop Entry]|garbage\x01\x02|";  #skip-lint
+    var i = 0;
+    var from = 0;
+    var none = 0;
+    while (load8(bad + i) != 0) {
+        if (load8(bad + i) == 124) {
+            var one = 0;
+            if (prg_read(bad + from, i - from) == 1) { one = prg_command(&t_root); }
+            if (one == 0) { none = none + 1; } else { println(&prg_path); }
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(none, 15, "without a heading, a name or a command, for a terminal, not to be shown, no program, not there, in quotes: fifteen");
+    var long = alloc(400);
+    var k = kf_put(long, 0, "[Desktop Entry]\nName=A\nExec=abacus ");
+    memset(long + k, 97, 200);
+    k = k + 200;
+    assert_eq(prg_read(long, k), 1, "a command of more than 127 bytes is read");
+    assert_eq(prg_command(&t_root), 0, "  and is none: #43 takes no more");
+    k = kf_put(long, 0, "[Desktop Entry]\nExec=abacus\nName=");
+    memset(long + k, 97, 100);
+    return assert_eq(prg_read(long, k + 100), 0, "a name that is too long is none, and not half of one");
+}
+
+# The pieces a line is taken apart with, each by itself.
+fn t_pieces(): i64 {
+    test_group("programs — a line of a file, piece by piece");
+    assert_eq(prg__trim("ab \t\r", 5), 2, "blanks at the end are no part of a line");
+    assert_eq(prg__trim("  ", 2), 0, "  and a line of blanks is empty");
+    assert_eq(prg__key("Name=A", 6, "Name"), 5, "where a value begins");
+    assert_eq(prg__key("Name = A", 8, "Name"), 7, "  behind the blanks around the =");
+    assert_eq(prg__key("Name=", 5, "Name"), 5, "  and where an empty one would");
+    assert_eq(prg__key("Names=A", 7, "Name"), 0 - 1, "a longer key is another one");
+    assert_eq(prg__key("Name", 4, "Name"), 0 - 1, "a key alone is none");
+    var v[16];
+    store8(&v, 0);
+    assert_eq(prg__take("Name=1234567", 12, "Name", &v, 7), 1, "seven bytes where six fit");
+    assert_eq(load8(&v), 0, "  are taken as none");
+    prg__take("Name=123456", 11, "Name", &v, 7);
+    assert_eq(streq(&v, "123456"), 1, "six fit");
+    assert_eq(prg__take("Name=9", 6, "Name", &v, 7), 0, "  and what is there stays");
+    assert_eq(prg__is_true("Hidden=true", 11, "Hidden"), 1, "true");
+    assert_eq(prg__is_true("Hidden=false", 12, "Hidden") | prg__is_true("Hidden=truer", 12, "Hidden") | prg__is_true("Hidden=", 7, "Hidden"), 0,
+      "  and nothing else is");
+    assert_eq(prg__after("b", "a") & prg__after("ab", "a"), 1, "b stands after a, and ab as well");
+    assert_eq(prg__after("a", "b") | prg__after("a", "a") | prg__after("a", "ab"), 0, "  and not the other way round, nor after itself");
+    # One program is one file: what it is given does not make it another.
+    lnch_reset();
+    lnch_register("/bin/jalwa gui", 14, "jalwa");
+    lnch_register("/bin/puka", 9, "puka");
+    memcpy(&prg_path, "/bin/puka --x", 14);
+    assert_eq(prg__same(), 1, "the row that starts the same file");
+    memcpy(&prg_path, "/bin/jalwa", 11);
+    assert_eq(prg__same(), 0, "  also without what it is given");
+    memcpy(&prg_path, "/bin/puk", 9);
+    assert_eq(prg__same(), 0 - 1, "  and not one whose name only begins so");
+    lnch_reset();
+    return 0;
+}
+
+fn t_scans(): i64 {
+    test_group("programs — the directory");
+    lnch_reset();
+    lnch_tell(lnch_register("/bin/puka", 9, "puka"), "Terminal", "terminal");
+    # As main.cyr registers what the desktop knows itself, with the test's root ahead of it.
+    var own[256];
+    memcpy(&own, t_at("/bin/abacus"), strlen(t_at("/bin/abacus")) + 1);
+    lnch_register(&own, strlen(&own), "abacus");
+    lnch_keep();
+    assert_eq(t_scan(), 0, "no directory is no fault");
+    assert_eq(lnch_count(), 2, "  and the desktop's own are there");
+    xmkdir(t_at("/apps"), 448);
+    assert_eq(t_scan(), 0, "an empty one");
+    t_write("/apps/zeta.desktop", "[Desktop Entry]\nName=Zeta\nExec=zeta\nKeywords=last;end;\n");
+    t_write("/apps/jalwa.desktop", "[Desktop Entry]\nName=Jalwa\nGenericName=Media Player\nExec=jalwa gui\n");
+    t_write("/apps/abacus.desktop", "[Desktop Entry]\nName=Abacus\nGenericName=Calculator\nKeywords=units;\nExec=abacus\n");
+    t_write("/apps/gone.desktop", "[Desktop Entry]\nName=Gone\nExec=gone\n");
+    t_write("/apps/readme.txt", "[Desktop Entry]\nName=No\nExec=abacus\n");
+    t_write("/apps/.desktop", "[Desktop Entry]\nName=No\nExec=abacus\n");
+    sys_mknodat(0 - 100, t_at("/apps/fifo.desktop"), 0x1180, 0);
+    assert_eq(t_scan(), 3, "three of seven are programs that are there");
+    assert_eq(lnch_count(), 4, "two new rows");
+    assert_eq(streq(lnch_name_at(2), "Jalwa") & streq(lnch_name_at(3), "Zeta"), 1, "  in the order of their files' names");
+    assert_eq(streq(lnch_name_at(1), "abacus"), 1, "the desktop's own row keeps its name");
+    var c = comp_new();
+    lnch_openp();
+    lnch_build(c);
+    assert_eq(lnch_rank("abacus", lnch__row(1) + LR_ALIAS, "calculator"), 4, "  and is found by what its file says");
+    assert_eq(lnch_rank("abacus", lnch__row(1) + LR_ALIAS, "units"), 4, "  by all of it");
+    assert_eq(streq(lnch_item_about(c, 1), "Calculator"), 1, "  which it shows");
+    assert_eq(streq(lnch_item_about(c, 3), "program"), 1, "one that does not say what it is is a program");
+    assert_eq(lnch_plen_at(2), strlen(lnch_path_at(2)), "the length is the path's");
+    # A program is installed, and one taken away.
+    t_write("/apps/beta.desktop", "[Desktop Entry]\nName=Beta\nExec=beta\n");
+    t_write("/usr/bin/beta", "x");
+    xunlink(t_at("/apps/zeta.desktop"));
+    t_scan();
+    assert_eq(lnch_count(), 4, "read again");
+    assert_eq(streq(lnch_name_at(2), "Beta") & streq(lnch_name_at(3), "Jalwa"), 1, "  the new one is there and the other one is not");
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 100) { t_scan(); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "opened a hundred times: 0 B");
+    # ⛔ And what it takes to read them goes back: five thousand times would fill its room.
+    i = 0;
+    while (i < 5000) { prg_scan("/not/there", ""); i = i + 1; }
+    assert_eq(t_scan(), 3, "opened five thousand times it still reads them");
+    # Neither the order they were made in, nor that turned round.
+    var made = "/apps/m2.desktop|/apps/m1.desktop|/apps/m4.desktop|/apps/m3.desktop|";
+    var nm[32];
+    var mi = 0;
+    while (mi < 8) {
+        memcpy(&nm, made + (mi % 4) * 17, 16);
+        store8(&nm + 16, 0);
+        var body[80];
+        var bk = kf_put(&body, 0, "[Desktop Entry]\nExec=/m0\nName=m0\n");
+        store8(&body + 23, load8(&nm + 7));
+        store8(&body + 31, load8(&nm + 7));
+        store8(&body + bk, 0);
+        var bin[8];
+        memcpy(&bin, "/m0", 4);
+        store8(&bin + 2, load8(&nm + 7));
+        if (mi < 4) { t_write(&nm, &body); t_write(&bin, "x"); }
+        if (mi == 3) {
+            assert_eq(t_scan(), 7, "four more");
+            assert_eq(streq(lnch_name_at(4), "m1") & streq(lnch_name_at(5), "m2") & streq(lnch_name_at(6), "m3") & streq(lnch_name_at(7), "m4"), 1,
+              "  by their names");
+        }
+        if (mi >= 4) { xunlink(t_at(&nm)); xunlink(t_at(&bin)); }
+        mi = mi + 1;
+    }
+    # With no room for all of them the first ones are in it, and nothing is written past its end.
+    lnch_reset();
+    var pp[16];
+    i = 0;
+    while (i < LNCH_MAX - 1) {
+        memcpy(&pp, "/bin/a00", 9);
+        store8(&pp + 6, 48 + i / 10);
+        store8(&pp + 7, 48 + i % 10);
+        lnch_register(&pp, 8, &pp + 5);
+        i = i + 1;
+    }
+    lnch_keep();
+    assert_eq(t_scan(), 1, "room for one more: one of three");
+    assert_eq(lnch_count(), LNCH_MAX, "  and the list is full");
+    lnch_reset();
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_register("/bin/crab", 9, "crab");
+    lnch_keep();
+    # ⚠ More files than are read: none, and it says so. The desktop's own stay.
+    i = 0;
+    while (i < 260) {
+        var k = kf_put(&nm, 0, "/apps/n");
+        store8(&nm + kf_put_int(&nm, k, i), 0);
+        t_write(&nm, "x");
+        i = i + 1;
+    }
+    assert_eq(t_scan(), 0, "with 266 files none is read");
+    assert_eq(lnch_count(), 2, "  and the desktop's own are there");
+    i = 0;
+    while (i < 260) {
+        var k2 = kf_put(&nm, 0, "/apps/n");
+        store8(&nm + kf_put_int(&nm, k2, i), 0);
+        xunlink(t_at(&nm));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var k = kf_put(&t_root, 0, "/tmp/ae-programs-test-");
+    k = kf_put_int(&t_root, k, sys_getpid());
+    store8(&t_root + k, 0);
+    xmkdir_p(t_at("/usr/bin"), 448);
+    xmkdir(t_at("/bin"), 448);
+    t_write("/bin/abacus", "x");
+    t_write("/usr/bin/jalwa", "x");
+    t_write("/usr/bin/zeta", "x");
+    t_reads();
+    t_pieces();
+    t_scans();
+    var files = "/apps/jalwa.desktop|/apps/abacus.desktop|/apps/gone.desktop|/apps/readme.txt|/apps/.desktop|/apps/fifo.desktop|/apps/beta.desktop|/bin/abacus|/usr/bin/jalwa|/usr/bin/zeta|/usr/bin/beta|";
+    var one[64];
+    var i = 0;
+    k = 0;
+    while (load8(files + i) != 0) {
+        if (load8(files + i) == 124) { store8(&one + k, 0); xunlink(t_at(&one)); k = 0 - 1; }
+        else { store8(&one + k, load8(files + i)); }
+        k = k + 1;
+        i = i + 1;
+    }
+    xrmdir(t_at("/apps"));
+    xrmdir(t_at("/bin"));
+    xrmdir(t_at("/usr/bin"));
+    xrmdir(t_at("/usr"));
+    assert_eq(xrmdir(&t_root), 0, "nothing is left behind");
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

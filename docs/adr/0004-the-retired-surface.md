@@ -30,6 +30,7 @@ programs, and some had no reader in either codebase. The operator decided which 
 | **`Touch*` input events.** | The Rust compositor ignored touch, and bhumi has no touch event kind. | With a touch path in bhumi. |
 | **The floating layer for agent windows** (`WS_FLOATING`, `agent_aware_mode`, `created_at`, `app_id`). | Written and never read in Rust; nothing can create an agent window over setu today. | With agent-owned surfaces (ADR 0001). |
 | **Renderer remnants**: `blit_clipped`, the `Layer` type, ResizeEdge T / TL / TR. | `blit_clipped` had no caller. Paint order is the window vector (ADR 0003). The top edges were unreachable in Rust too. | — |
+| **The shell's application registry** (`shell.rs`: `AppEntry`, `AppCategory`, `LauncherItem`, `LauncherAction`, `search_apps`, `launch_app`). Ported with its 14 fixed entries; deleted at 0.19.6. | Nothing drew it and nothing asked it, in Rust or here. Eight of its entries were web browsers, which speak Wayland or X11. `src/launcher.cyr` lists what can be started, and `src/programs.cyr` reads it from the files of the installed programs (ADR 0005). | — |
 | **Rust derive behaviour**: Clone, Debug, PartialEq, `serde` derives, and the tests that only check them. | Language facts, not behaviour; nothing serialized those types. | — |
 
 **Kept dormant, not retired: `gestures`.** It is ported and tested library code. No touch path exists in

@@ -56,6 +56,7 @@ fn lv_is_open(): i64 { return lv_state != LvState.LV_SHUT; }
 fn lv_is_going(): i64 { return lv_state == LvState.LV_GO; }
 fn lv_chosen(): i64 { return lv_act; }
 fn lv_rows(): i64 { return 1 + 2 * lv_power; }
+fn lv_can_stop(): i64 { return lv_power; }
 
 # Does the desktop itself have the keys? One answer for the title bars, the panel and what the clients are told.
 fn desk_has_keys(): i64 { return lnch_is_open() | lv_is_open(); }
@@ -66,7 +67,8 @@ fn lv_row_name(i) {
     return "Quit the desktop";
 }
 
-# `by` = the key that opens it, 0 for the mouse.
+# `by` = the key that opens it, 0 for the mouse. ⭐ The launcher's "Restart the machine" and "Power off" open it too, on that row
+# (`lv_open_at`), so that both ways ask the same.
 fn lv_open(by): i64 {
     lnch_close();
     lv_state = LvState.LV_OPEN;
@@ -74,6 +76,12 @@ fn lv_open(by): i64 {
     lv_told = 0;
     lv_since = 0 - 1;
     lv_held = by;
+    return 1;
+}
+
+fn lv_open_at(by, act): i64 {
+    lv_open(by);
+    lv_sel = act;
     return 1;
 }
 

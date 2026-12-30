@@ -43,7 +43,7 @@ fn main(): i64 {
     # -----------------------------------------------------------------------
     test_group("route — Rust's route_input: a click on the background is None");
     var cbg = comp_new();
-    assert_eq(t_press_at(cbg, 0, 0), 1, "a left press yields one outcome");
+    assert_eq(t_press_at(cbg, 0, PANEL_H), 1, "a left press yields one outcome");
     assert_eq(route_out_kind(0), RouteAct.RA_NONE,
       "a click on the background is None (route_input_click_on_background)");
     assert_eq(route_out_btn(0), INPUT_BTN_LEFT, "  ...and it names the left button");
@@ -672,8 +672,10 @@ fn main(): i64 {
         var ppx = 0;
         while (ppx < T_SW) {
             t_press_at(cp, ppx, ppy);
-            if (route_out_kind(0) != RouteAct.RA_NONE) { hits = hits + 1; }
+            # The mark opens the launcher, which is the panel's own.
+            if ((route_out_kind(0) != RouteAct.RA_NONE) && (route_out_kind(0) != RouteAct.RA_LAUNCHER)) { hits = hits + 1; }
             t_release(cp);
+            lnch_close();
             ppx = ppx + 1;
         }
         ppy = ppy + 1;

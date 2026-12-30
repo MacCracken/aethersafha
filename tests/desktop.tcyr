@@ -173,13 +173,13 @@ fn t_grp_accent_d(): i64 {
         assert_eq(t_count_d(fb, ac, wl_x(0), PANEL_H - 2, wl_w(0), 2), 2 * wl_w(0), "  to A's entry too");
         lnch_openp();
         render_desktop(d, fb);
-        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), lnch_panel_w() * 2, "  the open launcher takes it from the window");
-        assert_eq(t_count_d(fb, ac, lnch_panel_x(900), lnch_panel_y(600), lnch_panel_w(), 2), lnch_panel_w() * 2,
+        assert_eq(t_count_d(fb, ac, 0, 0, 900, 600), lnch_panel_w(900) * 2 + 2 * FONT_H, "  the open launcher takes it from the window");
+        assert_eq(t_count_d(fb, ac, lnch_panel_x(900), lnch_panel_y(600), lnch_panel_w(900), 2), lnch_panel_w(900) * 2,
           "  and shows it along its top");
         # The row that Enter starts can be told from the others: the text's colour and the ground's have changed places.
         var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
         var pan = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
-        var rx = lnch_panel_x(900) + lnch_panel_w() - 20;
+        var rx = lnch_panel_x(900) + lnch_panel_w(900) - 20;
         assert_eq(bhumi_fb_get(fb, rx, lnch_row_y(600, 0) + 4), ink, "  the selected row is a bar of ink");
         assert_eq(bhumi_fb_get(fb, rx, lnch_row_y(600, 1) + 4), pan, "  the next one is not");
         assert_eq(t_ne_d(t_count_d(fb, pan, lnch_panel_x(900) + LNCH_PAD, lnch_row_y(600, 0), 36, FONT_H), 0), 1,
@@ -216,6 +216,8 @@ fn t_grp_accent_d(): i64 {
     lnch_close();
     render_desktop(bd, bfb);
     assert_eq(rend_band_y(), 0, "closing it repaints both again");
+    render_desktop(bd, bfb);
+    assert_eq(rend_band_y() + rend_band_h() >= lnch_panel_y(600) + lnch_panel_h(), 1, "  and once more what was under it, for the other buffer");
     # ⛔ A window under the launcher's end gives the accent up as well, and the Leave panel takes it as the launcher does.
     comp_close_window(desk_comp(bd), win_id(bw));
     var low = comp_create_window(desk_comp(bd), 20, 480, 200, 60, "low");
@@ -405,7 +407,7 @@ fn main() {
     lnch_register("/bin/puka", 9, "puka");
     lnch_register("/bin/crab", 9, "crab");
     # Sample the centre of the panel's accent seal — a 2 px strip only the launcher draws.
-    var lpx = lnch_panel_x(400) + lnch_panel_w() / 2;
+    var lpx = lnch_panel_x(400) + lnch_panel_w(400) / 2;
     var lpy = lnch_panel_y(300);
     render_desktop(ld, lfb);
     var closed_px = bhumi_fb_get(lfb, lpx, lpy);
@@ -630,7 +632,7 @@ fn main() {
     if (shell_notification_count(wsh) == 1) { wn = vec_get(shell_get_notifications(wsh), 0); }
     assert_eq(t_streq(shell_notif_app_name(wn), "AGNOS Desktop"), 1, "app_name AGNOS Desktop");
     assert_eq(t_streq(shell_notif_title(wn), "Welcome to AGNOS"), 1, "title Welcome to AGNOS");
-    assert_eq(t_streq(shell_notif_body(wn), "Your AI-native desktop environment"), 1, "body");
+    assert_eq(t_streq(shell_notif_body(wn), "A General Networked Operating System"), 1, "body");
     assert_eq(shell_notif_priority(wn), SH_NotifPriority.SH_PRIO_NORMAL, "priority Normal");
     assert_eq(shell_notif_timestamp(wn), 1700000000, "timestamp is the caller's now");
     assert_eq(shell_notif_requires_action(wn), 0, "requires_action false");
@@ -817,6 +819,7 @@ fn main() {
     var pthd = desktop_new();
     var pthfb = bhumi_fb_new(400, 300);
     bhumi_fb_clear(pthfb, 0);
+    lnch_close();
     var pold_cur = ae_frame_dmg;
     var pold_prev = ae_prev_dmg;
     ae_frame_dmg = rend_dmg_new();

@@ -254,13 +254,10 @@ fn t_e2e_lock(): i64 {
     assert_eq(shell_is_locked(sh), 0, "unlocked at start");
     shell_lock_screen(sh);
     assert_eq(shell_is_locked(sh), 1, "locked");
-    # The shell does not enforce the lock on launch_app; a higher layer does (Rust's comment).
-    assert_eq(shell_launch_app(sh, "terminal"), SH_Err.SH_OK, "  launch_app(\"terminal\") still Ok while locked");
     shell_show_agent_notification(sh, "Background task", "Completed while locked", 0, T_NOW);
     assert_eq(shell_notification_count(sh), 1, "  a notification still accumulates");
     shell_unlock_screen(sh);
     assert_eq(shell_is_locked(sh), 0, "unlocked");
-    assert_eq(shell_launch_app(sh, "terminal"), SH_Err.SH_OK, "  launch_app Ok");
     return 0;
 }
 

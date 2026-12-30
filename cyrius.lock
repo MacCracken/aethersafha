@@ -5,7 +5,7 @@ commit	f9f17e327f7bb5963aa7e17e78c33a14b6adf7a5	kavach	https://github.com/MacCra
 commit	2fd7422a21fd7c51f42fb4903979c98f1f6f8dd3	mehman	https://github.com/MacCracken/mehman.git	1.2.0
 commit	c3d0a87ef766216f3b7c5eb33abbcfa6a9433e9a	rupa	https://github.com/MacCracken/rupa.git	0.2.3
 commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCracken/sankoch.git	2.10.2
-commit	203881f8e9860a96b9d627e28f5d7be7cd6ca1b6	setu	https://github.com/MacCracken/setu.git	0.11.0
+commit	59f29c76fda6b1e3c23e9ce48341c2662db50eb5	setu	https://github.com/MacCracken/setu.git	0.12.0
 commit	c8a1901f442ae644760c9d3e404bbda568902ebd	sigil	https://github.com/MacCracken/sigil.git	3.14.10
 commit	46b5874d074a90678dd19c9643f73496a4c15b82	takhti	https://github.com/MacCracken/takhti.git	0.1.0
 fa27785c5bd852b58a8194d8270d66595668fb48ef31ed9e5bdca903f6e3e474  lib/alloc.cyr
@@ -61,7 +61,7 @@ e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
 55e87116852324fb2d01db9d3b557f6576225959b3762a8d19f1a6e20c108ca5  lib/sakshi.cyr
 7f6f5cdc8041047ae451b2a4f8f3baf6b678fd2966ae2e250fdd8dde2d4269b2  lib/sandhi.cyr
 532c80abafb76c71b11dd8f2e8b35f1d801566d563f8d9f6720f44b36a514476  lib/sankoch.cyr
-9503dcf7ff93689e2567dc481f35dc4b109772fc81280d31d4ef4829c2080178  lib/setu.cyr
+54a90f9ca1aa9b18eb3c74292df7a85d87d2040f20d40178744602eb07d82c64  lib/setu.cyr
 073f397495b614c2661be1d92ab490bb1805ad57d2bcd1b827d21459dae7e27f  lib/sha1.cyr
 41bdb1f8e19d3d11134116166ac23cab9eb5710af4b0fab6cce91d5149d7bfbd  lib/sigil.cyr
 e544c6dbc67c9a23b2bb1848a7faaa4fc63c90154e3f10b9982f7431357da522  lib/slice.cyr

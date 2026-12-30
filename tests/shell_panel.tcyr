@@ -149,6 +149,66 @@ fn t_said(): i64 {
     }
     assert_eq(same, 1, "the processor's number arrives, and memory, disk and clock stand where they were");
 
+    test_group("panel — the mark of AGNOS in the corner");
+    var mt = 0;
+    while (mt < 4) {
+        ae_theme_select(mt);
+        var mth = rupa_theme_active();
+        var mfb = bhumi_fb_new(640, 40);
+        var msh = shell_new();
+        panel_draw(mfb, msh, 0);
+        var solid = 0;
+        var bare = 0;
+        var between = 0;
+        var wrong = 0;
+        var my = 0;
+        while (my < PANEL_H) {
+            var mx = 0;
+            while (mx < PANEL_MARK_W) {
+                var c = 48;
+                var ux = mx - (PANEL_MARK_W - MARK_W) / 2;
+                var uy = my - (PANEL_H - MARK_H) / 2;
+                if ((ux >= 0) && (ux < MARK_W) && (uy >= 0) && (uy < MARK_H)) { c = load8(MARK_BITS + uy * MARK_W + ux); }
+                var got = bhumi_fb_get(mfb, mx, my);
+                if (c == 102) { solid = solid + 1; if (got != ae_bhumi(rupa_theme_ink(mth))) { wrong = wrong + 1; } }
+                elif (c == 48) { bare = bare + 1; if (got != ae_bhumi(rupa_theme_panel(mth))) { wrong = wrong + 1; } }
+                else {
+                    between = between + 1;
+                    if ((got == ae_bhumi(rupa_theme_ink(mth))) || (got == ae_bhumi(rupa_theme_panel(mth)))) { wrong = wrong + 1; }
+                }
+                mx = mx + 1;
+            }
+            my = my + 1;
+        }
+        assert_eq(wrong, 0, rupa_theme_name(mth));
+        assert_eq((solid > 40) & (between > 80) & (bare > 700), 1, "  its strokes in the text's colour, their edges between that and the ground");
+        assert_eq(bhumi_fb_get(mfb, PANEL_MARK_W, 12), ae_bhumi(rupa_theme_line(mth)), "  and a hairline after it");
+        mt = mt + 1;
+    }
+    ae_theme_select(0);
+    # With the launcher up its place is the one that is open.
+    var lfb = bhumi_fb_new(640, 40);
+    lnch_openp();
+    panel_draw(lfb, shell_new(), 0);
+    var open_at = bhumi_fb_get(lfb, 1, 1);
+    lnch_close();
+    panel_draw(lfb, shell_new(), 0);
+    assert_eq(open_at, ae_bhumi(rupa_theme_widget(rupa_theme_active())), "with the launcher up the mark stands on the open entry's ground");
+    assert_eq(bhumi_fb_get(lfb, 1, 1), ae_bhumi(rupa_theme_panel(rupa_theme_active())), "  and without it on the panel's");
+    # ⛔ Without a picture of the panel a GPU frame queues it, and a run that is covered in part would be a shader each.
+    ae_gpu_frame_ok = 1;
+    ae_rect_reset();
+    panel_mark(bhumi_fb_new(640, 40), 0);
+    var soft = 0;
+    var r = 0;
+    while (r < ae_rect_count()) { if (ae_rect_get_a(r) < 255) { soft = soft + 1; } r = r + 1; }
+    assert_eq(soft, 0, "on a GPU frame none of its runs is see-through");
+    assert_eq((ae_rect_count() > 20) & (ae_rect_count() < 80), 1, "  and there are not many");
+    ae_rect_reset();
+    ae_gpu_frame_ok = 0;
+    assert_eq(strlen(MARK_BITS), MARK_W * MARK_H, "the drawing has a figure for each pixel");
+    assert_eq((MARK_W < PANEL_MARK_W) & (MARK_H < PANEL_H), 1, "  and fits its place");
+
     test_group("panel — the bars, and each colour's one meaning");
     var th = 0;
     while (th < 4) {
@@ -310,7 +370,7 @@ fn main() {
     var hsh = shell_new();
     var hfb = bhumi_fb_new(640, 400);
     shell_show_notification(hsh,
-      shell_notif_new(1, "AGNOS Desktop", "Welcome to AGNOS", "Your AI-native desktop environment",
+      shell_notif_new(1, "AGNOS Desktop", "Welcome to AGNOS", "A General Networked Operating System",
         SH_NotifPriority.SH_PRIO_NORMAL, 0, 0, 0));
     shell_set_agent_count(hsh, 37);
     render_shell_panel(hfb, hsh, 0);
@@ -329,13 +389,13 @@ fn main() {
     assert_eq(alloc_used() - h2, 0, "  ...and with the +N overflow row: 0 B");
 
     test_group("notifications — ⛔ A LINE IS CUT TO ITS CARD, NEVER DRAWN PAST IT");
-    # ⚠ Rust's welcome body (main.rs:119) is 34 cells and must fit whole; anything longer is cut with
+    # ⚠ The welcome body is 36 cells and must fit whole; anything longer is cut with
     # '…' (one cell, U+2026) inside `panel_note_text_w()`, clear of the requires-action marker 10 px
     # from the edge.
     var cap[AE_TEXT_CAP_B];
-    var wlen = panel_note_caption(&cap, "Your AI-native desktop environment");
-    assert_eq(wlen, 34, "the welcome body is drawn whole");
-    assert_eq(t_streq(&cap, "Your AI-native desktop environment"), 1, "  ...unchanged");
+    var wlen = panel_note_caption(&cap, "A General Networked Operating System");
+    assert_eq(wlen, 36, "the welcome body is drawn whole");
+    assert_eq(t_streq(&cap, "A General Networked Operating System"), 1, "  ...unchanged");
     var llen = panel_note_caption(&cap, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
     assert_eq(t_gt(llen * FONT_ADV, panel_note_text_w()), 0, "a long line's cells fit the text width");
     assert_eq(t_gt(10 + panel_note_text_w(), NOTE_W - 10), 0, "  ...which ends clear of the marker");

@@ -1,0 +1,127 @@
+# aethersafha — the things the desktop itself can do, each once: what it is called, which key does it, and what it does (SH3).
+#
+# ⭐ ONE TABLE. The keys are read out of it (`input_map`, `input_chrome_key`), the launcher lists it, and the tests walk it, so a
+# key and the launcher's row for it cannot come to do two different things.
+#
+# The keys are Ctrl with one of these. ⚠ Included by input.cyr, whose enums it uses.
+
+enum Act {
+    ACT_PREVIOUS = 0;
+    ACT_CLOSE    = 1;
+    ACT_WIDE     = 2;
+    ACT_AWAY     = 3;
+    ACT_THEME    = 4;
+    ACT_QUIT     = 5;
+    ACT_RESTART  = 6;
+    ACT_OFF      = 7;
+    ACT_LISTED   = 8;      # the ones before this one are in the launcher, in this order
+    ACT_LAUNCHER = 8;
+    ACT_LEFT     = 9;
+    ACT_RIGHT    = 10;
+    ACT_UP       = 11;
+    ACT_DOWN     = 12;
+    ACT_COUNT    = 13;
+}
+
+# What a person reads.
+fn act_name(a) {
+    switch (a) {
+        case ACT_PREVIOUS: return "Previous window";
+        case ACT_CLOSE:    return "Close this window";
+        case ACT_WIDE:     return "Maximize this window";
+        case ACT_AWAY:     return "Put this window away";
+        case ACT_THEME:    return "Next theme";
+        case ACT_QUIT:     return "Quit the desktop";
+        case ACT_RESTART:  return "Restart the machine";
+        case ACT_OFF:      return "Power off";
+        case ACT_LAUNCHER: return "Run or find";
+        case ACT_LEFT:     return "Move this window left";
+        case ACT_RIGHT:    return "Move this window right";
+        case ACT_UP:       return "Move this window up";
+        case ACT_DOWN:     return "Move this window down";
+    }
+    return "";
+}
+
+# Other words for it, which find it as well.
+fn act_alias(a) {
+    switch (a) {
+        case ACT_PREVIOUS: return "switch last back";
+        case ACT_WIDE:     return "restore fullscreen bigger";
+        case ACT_AWAY:     return "minimize hide";
+        case ACT_THEME:    return "colours colors dark light mudra shanta";
+        case ACT_QUIT:     return "leave exit logout";
+        case ACT_RESTART:  return "reboot";
+        case ACT_OFF:      return "shutdown halt";
+    }
+    return "";
+}
+
+# The key that does it, a HID usage, or 0 for none.
+fn act_usage(a): i64 {
+    switch (a) {
+        case ACT_PREVIOUS: return HidUsage.HID_TAB;
+        case ACT_CLOSE:    return HidUsage.HID_F4;
+        case ACT_WIDE:     return HidUsage.HID_F5;
+        case ACT_AWAY:     return HidUsage.HID_F6;
+        case ACT_THEME:    return HidUsage.HID_F3;
+        case ACT_QUIT:     return HidUsage.HID_Q;
+        case ACT_LAUNCHER: return HidUsage.HID_F2;
+        case ACT_LEFT:     return HidUsage.HID_F7;
+        case ACT_RIGHT:    return HidUsage.HID_F8;
+        case ACT_UP:       return HidUsage.HID_F9;
+        case ACT_DOWN:     return HidUsage.HID_F10;
+    }
+    return 0;
+}
+
+# What `input_apply` does for it, or IA_NONE where it is no matter of a window.
+fn act_input(a): i64 {
+    switch (a) {
+        case ACT_PREVIOUS: return InputAction.IA_FOCUS_LAST;
+        case ACT_CLOSE:    return InputAction.IA_CLOSE_FOCUSED;
+        case ACT_WIDE:     return InputAction.IA_MAXIMIZE_FOCUSED;
+        case ACT_AWAY:     return InputAction.IA_MINIMIZE_FOCUSED;
+        case ACT_QUIT:     return InputAction.IA_QUIT;
+        case ACT_LEFT:     return InputAction.IA_MOVE_LEFT;
+        case ACT_RIGHT:    return InputAction.IA_MOVE_RIGHT;
+        case ACT_UP:       return InputAction.IA_MOVE_UP;
+        case ACT_DOWN:     return InputAction.IA_MOVE_DOWN;
+    }
+    return InputAction.IA_NONE;
+}
+
+# The act that Ctrl with `usage` does, or -1.
+fn act_of_key(usage): i64 {
+    var a = 0;
+    while (a < ACT_COUNT) {
+        if ((act_usage(a) == usage) && (usage != 0)) { return a; }
+        a = a + 1;
+    }
+    return 0 - 1;
+}
+
+# Its key as a person reads it, "Ctrl+F4", into `dst` (16 bytes), or "".
+fn act_key_into(dst, a): i64 {
+    var u = act_usage(a);
+    store8(dst, 0);
+    if (u == 0) { return dst; }
+    memcpy(dst, "Ctrl+", 6);
+    if (u == HidUsage.HID_TAB) { memcpy(dst + 5, "Tab", 4); return dst; }
+    if (u == HidUsage.HID_Q) { memcpy(dst + 5, "Q", 2); return dst; }
+    var n = u - HidUsage.HID_F2 + 2;                     # the F keys are in a row
+    store8(dst + 5, 70);
+    var at = 6;
+    if (n >= 10) { store8(dst + at, 48 + n / 10); at = at + 1; }
+    store8(dst + at, 48 + n % 10);
+    store8(dst + at + 1, 0);
+    return dst;
+}
+
+# Is there anything for it to do on `comp` now?
+fn act_is_on(comp, a): i64 {
+    if (a == Act.ACT_PREVIOUS) { return comp_count(comp) > 1; }
+    if ((a == Act.ACT_CLOSE) || (a == Act.ACT_WIDE) || (a == Act.ACT_AWAY)) { return comp_focused_window(comp) != 0; }
+    if ((a == Act.ACT_RESTART) || (a == Act.ACT_OFF)) { return lv_can_stop(); }
+    return 1;
+}

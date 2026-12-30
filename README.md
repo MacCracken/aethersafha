@@ -33,8 +33,8 @@ when wanted, through the **mehman** swallow backend (kavach-sandboxed).
 - **Accessibility** — accessibility tree, tab navigation, screen-reader
   announcements, high-contrast theme.
 - **Security UI** — permission dialogs, threat alerts, agent audit dashboard.
-- **Launcher** — Ctrl+F2 opens a launcher for windowed clients (puka, crab,
-  thoth, abacus, jalwa, DOOM). Every window on the desktop belongs to a real client process.
+- **Launcher** — Ctrl+F2, or a click on the mark in the corner: programs, open windows and what the desktop can do,
+  found by typing. A program is in it by its `.desktop` file. Every window on the desktop belongs to a real client process.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ full module map. In brief, the Cyrius source (`src/`) is:
   `main`, `flags`, `sigint`: the window model, software renderer over the bhumi
   framebuffer, UTF-8 text, input routing, the command line (`aethersafha
   --help`), and the frame loop.
-- **Shell + leaf** — `desktop`, `shell`, `shell_render`, `launcher`,
+- **Shell + leaf** — `desktop`, `shell`, `shell_render`, `launcher`, `acts`, `programs`,
   `gestures`, `accessibility`, `ai_features`, `daimon_client` (the agent list
   from daimon), `security_ui`, `plugin_host`.
 - **Capture** — `screen_capture`, `screen_recording` (library code, not yet

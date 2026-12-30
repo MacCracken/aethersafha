@@ -1,78 +1,154 @@
-# launcher.cyr — the application launcher: start apps FROM the desktop instead of pre-loading them.
+# launcher.cyr — run or find: one list of the programs, the open windows and what the desktop itself can do (acts.cyr),
+# narrowed by typing, and picked with the keys or the mouse (SH3).
 #
-# ⛔⛔ WHY THIS EXISTS. Until now every windowed app was spawned in a hardcoded `while (ci < 2)` loop
-# inside `main()` at boot — `/bin/puka` and `/bin/crab`, always both, always at startup, with the
-# mint -> endow -> `spawn_path_env` sequence written INLINE. Nothing could start a client afterwards,
-# because the only code that knew how was a loop that had already finished. Operator: *"an application
-# launcher of some sort so we don't have to pre load programs on start."*
+# Ctrl+F2 or a click on the mark in the corner opens it. Typing narrows it; Up, Down and the wheel move the bar, Enter or a
+# click does the row, Tab writes the row's name into the field, Esc or a click beside it goes back.
 #
-# ⭐ THE PURE HALF LIVES HERE AND IS TESTABLE WITHOUT A COMPOSITOR. Everything below — the registry,
-# the open/close state, the selection, the key semantics — is arithmetic over module state with no
-# syscalls and no framebuffer. `main.cyr` owns the two impure edges (spawning a client, drawing the
-# panel) and asks this file what to do. That split is deliberate: on agnos the spawn path needs a real
-# kernel and the draw needs a real screen, so anything left in those two places is untestable on a host,
-# and the failure would only ever show up on iron.
+# ⭐ ONE RULE FOR WHAT IS FOUND AND WHERE IT STANDS (`lnch_rank`), best first:
+#   5  its name is what was typed          "puka" finds puka
+#   4  another word for it is              "calculator" finds abacus
+#   3  its name begins with it             "pu"
+#   2  a word of its name does, or one of those other words      "off" finds Power off, "term" finds puka
+#   1  it is anywhere in its name          "bacus"
+# Several words that are not found as they stand are looked for one by one, and all of them have to be there: "close win".
+# Capital letters are the same as small ones. Rows of one rank stand by kind, open windows and then programs and then the
+# desktop's own, and within a kind in their own order. With nothing typed the programs come first.
+# ⛔ NOTHING IS MOVED BY USE. What was typed yesterday finds the same row today.
 #
-# ⚠ NOT the Rust port's Command Palette (`src/apps.cyr`, retired at 0.17.0 by ADR 0004), and the
-# difference is not cosmetic. That palette ran SHELL UTILITIES — a 30-entry allowlist (`ls`, `cat`,
-# `grep` …) executed with fork+execve to capture stdout. This launches WINDOWED CLIENTS, which on agnos
-# means the compositor must mint a `#97` channel, endow one end to the child and announce it as
-# `AGNOS_CHAN` before `spawn_path_env`. agnos has no fork, and a captured stdout is not a window. Same
-# word, different operation.
+# ⛔ WHAT ENTER DOES IS THE ROW THAT IS MARKED, ALWAYS. The list can change under it, when a window closes: the mark stays on its
+# row, and goes to the first one only when something was typed.
+#
+# No system call here but the drawing. `main.cyr` starts the programs, and reads the files of the installed ones
+# (programs.cyr) when it opens.
+
+include "src/acts.cyr"
 
 # ============================================================================================
-# THE REGISTRY — what can be launched
+# THE PROGRAMS
 # ============================================================================================
-# ⛔ PATH LENGTH IS STORED, NOT COMPUTED, because `sys_spawn_path #43` takes an explicit length and the
-# two hardcoded call sites both passed a literal `9` for "/bin/puka" and "/bin/crab". A registry that
-# recomputed it with `strlen` would be a second source of truth for a number the kernel is strict about;
-# a registry that stored a wrong one would fail identically for every app. It is stored ONCE, beside the
+# ⛔ PATH LENGTH IS STORED, NOT COMPUTED, because `sys_spawn_path #43` takes an explicit length. It is stored ONCE, beside the
 # path it belongs to, and `lnch_register` is the only writer.
-# ⚠ MODULE-SCOPE `var X[N]` IS N x u64 (8N bytes) — the opposite of the function-local rule that already
-# cost this repo a corrupted spawn (`main.cyr:800`: two clients, one 4-BYTE array, client 1 ran off the
-# end). 16 slots is 128 bytes each here, which is what the indexing below assumes.
-var LNCH_MAX = 16;
-var lnch_path[16];        # cstr, e.g. "/bin/puka"
-var lnch_plen[16];        # BYTES of that path, as #43 wants it
-var lnch_name[16];        # window title / list label, e.g. "puka"
+# ⚠ A row's texts are copied in: the ones from a file live in a buffer that the next file is read into.
+enum LnchRow {
+    LNCH_MAX   = 64;
+    LR_PATH    = 0;      # "/bin/thoth gui", as `#43` wants it: 127 bytes at most
+    LR_NAME    = 128;    # what its window is called: 63
+    LR_ABOUT   = 192;    # what it is, "Calculator": 47
+    LR_ALIAS   = 240;    # other words for it, with a blank between them: 127
+    LR_PLEN    = 368;
+    LR_SZ      = 376;
+}
+
+var lnch_rows[3008];     # ⚠ module scope: LNCH_MAX x LR_SZ bytes
 var lnch_n = 0;
+var lnch_fixed = 0;      # the ones before this one stay when the files are read again
+var LNCH_ENV_CAP     = 1024;   # the kernel's blob cap, and the buffer size `lnch_env_pack` needs
+var LNCH_ENV_VAL_MAX = 255;    # longest inherited HOME / PWD passed through as-is
+var lnch_it_kind[128];
+var lnch_it_id[128];         # the program's index, the window's id, or the Act
+var lnch_it_rank[128];
+var lnch_items = 0;
+var lnch_q[8];               # 64 bytes: what is typed
+var lnch_qn = 0;
+var lnch_open = 0;           # 1 = it is up and has the keys
+var lnch_sel = 0;            # the row that is marked, of all of them
+var lnch_top = 0;            # the first one that is shown
+# ⛔ THE KEY THAT DID THE LAST THING DOES NOTHING MORE UNTIL IT IS LET GO: a held key repeats.
+var lnch_held = 0;
+var lnch_run_kind = 0;
+var lnch_run_id = 0;
+var ae_ln_x = 0;
+var ae_ln_y = 0;
+var ae_ln_w = 0;
+var ae_ln_h = 0;             # 0 = it is not on the screen
 
-# ⭐ OPEN/CLOSED, SELECTION, AND NOTHING ELSE. The launcher owns no window, no surface and no client
-# list — it is a chooser. What it produces is an INDEX; `main.cyr` turns that into a process.
-var lnch_open = 0;        # 1 = the panel is up and eating keys
-var lnch_sel = 0;         # highlighted row, always in [0, lnch_n)
+var lnch_titles[64];
+var lnch_titles_n = 0;
 
-fn lnch_reset(): i64 { lnch_n = 0; lnch_open = 0; lnch_sel = 0; return 0; }
+fn lnch__row(i): i64 { return &lnch_rows + i * LR_SZ; }
 
-# Register one launchable app. -> its index, or -1 if the table is full.
-# ⚠ REFUSES A DUPLICATE PATH. Registering the same binary twice would put two identical rows in the
-# list and let one keypress launch either — the kind of thing that looks like a spawn bug from the
-# outside. Names may repeat; paths may not.
+# `s` into `dst` of `cap` bytes, cut to a whole character.
+fn lnch__copy(dst, s, cap): i64 {
+    var n = 0;
+    if (s != 0) { n = strlen(s); }
+    if (n >= cap) {
+        n = cap - 1;
+        while ((n > 0) && ((load8(s + n) & 0xC0) == 0x80)) { n = n - 1; }
+    }
+    memcpy(dst, s, n);
+    return store8(dst + n, 0);
+}
+
+fn lnch_reset(): i64 {
+    lnch_n = 0;
+    lnch_fixed = 0;
+    lnch_open = 0;
+    lnch_sel = 0;
+    lnch_qn = 0;
+    store8(&lnch_q, 0);
+    lnch_items = 0;
+    lnch_held = 0;
+    ae_ln_h = 0;
+    return 0;
+}
+
+# Register one launchable program. -> its index, or -1 if the table is full or its path does not fit.
+# ⚠ REFUSES A DUPLICATE PATH: two rows that start the same thing. Names may repeat; paths may not.
 fn lnch_register(path, plen, name): i64 {
-    if (path == 0) { return 0 - 1; }
-    if (plen < 1) { return 0 - 1; }
+    if ((path == 0) || (plen < 1) || (plen > 127)) { return 0 - 1; }
     if (lnch_n >= LNCH_MAX) { return 0 - 1; }
     var i = 0;
     while (i < lnch_n) {
-        if (streq(load64(&lnch_path + i * 8), path) == 1) { return 0 - 1; }
+        if (streq(lnch_path_at(i), path) == 1) { return 0 - 1; }
         i = i + 1;
     }
-    store64(&lnch_path + lnch_n * 8, path);
-    store64(&lnch_plen + lnch_n * 8, plen);
-    store64(&lnch_name + lnch_n * 8, name);
+    var r = lnch__row(lnch_n);
+    lnch__copy(r + LR_PATH, path, 128);
+    lnch__copy(r + LR_NAME, name, 64);
+    store8(r + LR_ABOUT, 0);
+    store8(r + LR_ALIAS, 0);
+    store64(r + LR_PLEN, plen);
     lnch_n = lnch_n + 1;
     return lnch_n - 1;
 }
 
+# What program `i` is, and other words that find it. A 0 leaves what is there.
+fn lnch_tell(i, about, alias): i64 {
+    if ((i < 0) || (i >= lnch_n)) { return 0; }
+    if (about != 0) { lnch__copy(lnch__row(i) + LR_ABOUT, about, 48); }
+    if (alias != 0) { lnch__copy(lnch__row(i) + LR_ALIAS, alias, 128); }
+    return 1;
+}
+
+# The programs so far stay; the ones that come after are taken out by `lnch_unread` when the files are read anew.
+fn lnch_keep(): i64 { lnch_fixed = lnch_n; return 0; }
+fn lnch_unread(): i64 { lnch_n = lnch_fixed; return 0; }
+
 fn lnch_count(): i64 { return lnch_n; }
 fn lnch_is_open(): i64 { return lnch_open; }
-fn lnch_selected(): i64 { return lnch_sel; }
-fn lnch_path_at(i): i64 { if (i < 0) { return 0; } if (i >= lnch_n) { return 0; } return load64(&lnch_path + i * 8); }
-fn lnch_plen_at(i): i64 { if (i < 0) { return 0; } if (i >= lnch_n) { return 0; } return load64(&lnch_plen + i * 8); }
+fn lnch_path_at(i): i64 { if ((i < 0) || (i >= lnch_n)) { return 0; } return lnch__row(i) + LR_PATH; }
+fn lnch_plen_at(i): i64 { if ((i < 0) || (i >= lnch_n)) { return 0; } return load64(lnch__row(i) + LR_PLEN); }
 # ⚠ NO `: i64` ON PURPOSE (0.16.25): annotated, `println(lnch_name_at(sel))` took the INTEGER path and
 # the launcher announced the app it started as an address (`9671447`), which is how a QEMU harness
 # could not read which app it had launched. `rupa_theme_name` is the precedent.
-fn lnch_name_at(i) { if (i < 0) { return 0; } if (i >= lnch_n) { return 0; } return load64(&lnch_name + i * 8); }
+fn lnch_name_at(i) { if ((i < 0) || (i >= lnch_n)) { return 0; } return lnch__row(i) + LR_NAME; }
+
+# The same name in memory that stays: a window keeps it as its title, and the row it came from is written over when the files are
+# read again. ⭐ One for each name there ever is, so a program that is opened all day costs its name once.
+fn lnch_title(name) {
+    var i = 0;
+    while (i < lnch_titles_n) {
+        if (streq(load64(&lnch_titles + i * 8), name) == 1) { return load64(&lnch_titles + i * 8); }
+        i = i + 1;
+    }
+    var p = 0;
+    if (lnch_titles_n < 64) { p = alloc(strlen(name) + 1); }
+    if (p == 0) { return "program"; }
+    memcpy(p, name, strlen(name) + 1);
+    store64(&lnch_titles + lnch_titles_n * 8, p);
+    lnch_titles_n = lnch_titles_n + 1;
+    return p;
+}
 
 # The index of the first app registered under `name`, or -1. What `--spawn NAME` resolves through, so a
 # harness can start an app by what it is called rather than by its row — rows move when a
@@ -81,7 +157,7 @@ fn lnch_find(name): i64 {
     if (name == 0) { return 0 - 1; }
     var i = 0;
     while (i < lnch_n) {
-        if (streq(load64(&lnch_name + i * 8), name) == 1) { return i; }
+        if (streq(lnch_name_at(i), name) == 1) { return i; }
         i = i + 1;
     }
     return 0 - 1;
@@ -104,8 +180,6 @@ fn lnch_find(name): i64 {
 # `LNCH_ENV_VAL_MAX` is passed as "/" rather than cut, because a truncated path names a different
 # directory. Worst case 11+19+1 + 5+255+1 + 4+255+1 = 552 B, so a `LNCH_ENV_CAP` buffer always holds it
 # and nothing can fail between endowing a channel and spawning the child it is armed for.
-var LNCH_ENV_CAP     = 1024;   # the kernel's blob cap, and the buffer size `lnch_env_pack` needs
-var LNCH_ENV_VAL_MAX = 255;    # longest inherited HOME / PWD passed through as-is
 
 fn _lnch_env_put(buf, w, s): i64 {
     var i = 0;
@@ -144,115 +218,414 @@ fn lnch_env_pack(buf, afd, home, pwd): i64 {
     return w;
 }
 
-# ⚠ OPENING ON AN EMPTY REGISTRY IS REFUSED. A panel listing nothing, that swallows every key until
-# Escape, is indistinguishable from a hung desktop — and it is exactly what a boot with no staged apps
-# would produce. (Ctrl+F2 opens it since 0.16.26; bare F2 before, and bare F2 is the client's now.)
-fn lnch_openp(): i64 {
-    if (lnch_n == 0) { return 0; }
-    lnch_open = 1;
-    lnch_sel = 0;
+# ============================================================================================
+# WHAT IS FOUND
+# ============================================================================================
+
+fn lnch__low(c): i64 {
+    if ((c >= 65) && (c <= 90)) { return c + 32; }
+    return c;
+}
+
+# How many bytes of `q` (`n` of them) stand at `s`, capitals or not: all of them, or 0.
+fn lnch__at(s, q, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (lnch__low(load8(s + i)) != lnch__low(load8(q + i))) { return 0; }
+        i = i + 1;
+    }
+    return n;
+}
+
+# How well the `n` bytes at `q` find a row of this name and these other words. -> 5 to 1, or 0.
+fn lnch__rank(name, alias, q, n): i64 {
+    var best = 0;
+    var first = 1;                           # a word begins here
+    var i = 0;
+    while (load8(name + i) != 0) {
+        if (lnch__at(name + i, q, n) == n) {
+            var r = 1;
+            if (first == 1) { r = 2; }
+            if (i == 0) { r = 3; if (load8(name + n) == 0) { r = 5; } }
+            if (r > best) { best = r; }
+        }
+        first = load8(name + i) == 32;
+        i = i + 1;
+    }
+    first = 1;
+    i = 0;
+    while (load8(alias + i) != 0) {
+        if ((first == 1) && (lnch__at(alias + i, q, n) == n)) {
+            var w = 2;
+            if ((load8(alias + i + n) == 0) || (load8(alias + i + n) == 32)) { w = 4; }
+            if (w > best) { best = w; }
+        }
+        first = load8(alias + i) == 32;
+        i = i + 1;
+    }
+    return best;
+}
+
+# How well what is typed at `q` finds the row. ⚠ Blanks around it are not part of it. Nothing finds everything: 1.
+fn lnch_rank(name, alias, q): i64 {
+    while (load8(q) == 32) { q = q + 1; }
+    var n = strlen(q);
+    while ((n > 0) && (load8(q + n - 1) == 32)) { n = n - 1; }
+    if (n == 0) { return 1; }
+    var r = lnch__rank(name, alias, q, n);
+    if (r > 0) { return r; }
+    # Word by word.
+    var words = 0;
+    var i = 0;
+    while (i < n) {
+        var k = 0;
+        while ((i + k < n) && (load8(q + i + k) != 32)) { k = k + 1; }
+        if (k > 0) {
+            if (lnch__rank(name, alias, q + i, k) == 0) { return 0; }
+            words = words + 1;
+        }
+        i = i + k + 1;
+    }
+    return words > 1;
+}
+
+enum LnchKind { LK_PROG = 0; LK_WIN = 1; LK_ACT = 2; }
+enum LnchList { LNCH_ITEMS = 128; LNCH_Q_MAX = 40; }
+
+fn lnch_item_n(): i64 { return lnch_items; }
+fn lnch_item_kind(i): i64 { return load64(&lnch_it_kind + i * 8); }
+fn lnch_item_id(i): i64 { return load64(&lnch_it_id + i * 8); }
+fn lnch_selected(): i64 { return lnch_sel; }
+fn lnch_query() { return &lnch_q; }
+
+# Where row `i` stands before row `j`: by rank, then by kind.
+fn lnch__place(kind): i64 {
+    if (lnch_qn == 0) { return kind; }                   # nothing typed: the programs first
+    if (kind == LnchKind.LK_WIN) { return 0; }
+    if (kind == LnchKind.LK_PROG) { return 1; }
+    return 2;
+}
+
+# One more row, if what is typed finds it: behind all that rank as well as it does.
+fn lnch__add(kind, id, name, alias): i64 {
+    if (lnch_items >= LNCH_ITEMS) { return 0; }
+    var r = lnch_rank(name, alias, &lnch_q);
+    if (r == 0) { return 0; }
+    var key = r * 4 - lnch__place(kind);
+    var i = lnch_items;
+    while ((i > 0) && (load64(&lnch_it_rank + (i - 1) * 8) < key)) {
+        store64(&lnch_it_rank + i * 8, load64(&lnch_it_rank + (i - 1) * 8));
+        store64(&lnch_it_kind + i * 8, load64(&lnch_it_kind + (i - 1) * 8));
+        store64(&lnch_it_id + i * 8, load64(&lnch_it_id + (i - 1) * 8));
+        i = i - 1;
+    }
+    store64(&lnch_it_rank + i * 8, key);
+    store64(&lnch_it_kind + i * 8, kind);
+    store64(&lnch_it_id + i * 8, id);
+    lnch_items = lnch_items + 1;
     return 1;
 }
+
+# Make the list for what is typed. The mark stays on the row it is on, if that is still there.
+fn lnch_build(comp): i64 {
+    var kind = 0 - 1;
+    var id = 0;
+    if (lnch_sel < lnch_items) { kind = lnch_item_kind(lnch_sel); id = lnch_item_id(lnch_sel); }
+    lnch_items = 0;
+    var i = 0;
+    while (i < lnch_n) {
+        var r = lnch__row(i);
+        lnch__add(LnchKind.LK_PROG, i, r + LR_NAME, r + LR_ALIAS);
+        i = i + 1;
+    }
+    var name[AE_NAME_CAP_B];
+    var v = comp_order(comp);
+    i = 0;
+    while (i < vec_len(v)) {
+        lnch__add(LnchKind.LK_WIN, win_id(vec_get(v, i)), rend_name_into(&name, vec_get(v, i)), "");
+        i = i + 1;
+    }
+    i = 0;
+    while (i < ACT_LISTED) {
+        if (act_is_on(comp, i) == 1) { lnch__add(LnchKind.LK_ACT, i, act_name(i), act_alias(i)); }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < lnch_items) {
+        if ((lnch_item_kind(i) == kind) && (lnch_item_id(i) == id)) { lnch_sel = i; return lnch__show(); }
+        i = i + 1;
+    }
+    if (lnch_sel >= lnch_items) { lnch_sel = lnch_items - 1; }
+    if (lnch_sel < 0) { lnch_sel = 0; }
+    return lnch__show();
+}
+
+# Bring the row that is marked into sight.
+fn lnch__show(): i64 {
+    if (lnch_top > lnch_items - LNCH_SEEN) { lnch_top = lnch_items - LNCH_SEEN; }
+    if (lnch_top < 0) { lnch_top = 0; }
+    if (lnch_sel < lnch_top) { lnch_top = lnch_sel; }
+    if (lnch_sel >= lnch_top + LNCH_SEEN) { lnch_top = lnch_sel - LNCH_SEEN + 1; }
+    return lnch_items;
+}
+
+# `by` = the key that opens it, 0 for the mouse. -> 1.
+fn lnch_open_by(by): i64 {
+    lnch_open = 1;
+    lnch_sel = 0;
+    lnch_top = 0;
+    lnch_qn = 0;
+    store8(&lnch_q, 0);
+    lnch_items = 0;
+    lnch_held = by;
+    return 1;
+}
+fn lnch_openp(): i64 { return lnch_open_by(0); }
 fn lnch_close(): i64 { lnch_open = 0; return 0; }
 
 # ============================================================================================
-# KEY SEMANTICS
+# THE KEYS AND THE MOUSE
 # ============================================================================================
-# What a key does while the panel is up. Returned as an outcome so `main.cyr` holds no policy:
-#   LNCH_K_NONE    the key is not ours — pass it on to the focused window
-#   LNCH_K_CONSUMED we handled it (moved the selection, or closed) and nothing else should see it
-#   LNCH_K_LAUNCH   the operator chose `lnch_selected()`; the caller spawns it
+# -> LNCH_K_RUN when somebody chose the row that is marked: `lnch_run_kind` and `lnch_run_id` say what it is, and it is shut.
 enum LnchKey {
-    LNCH_K_NONE     = 0;
+    LNCH_K_NONE     = 0;    # it is not up, so the key is somebody else's
     LNCH_K_CONSUMED = 1;
-    LNCH_K_LAUNCH   = 2;
+    LNCH_K_RUN      = 2;
 }
 
-# ⛔ WRAPPING, NOT CLAMPING, and it is the difference between a list and a dead end. A 2-entry launcher
-# clamped at both ends means Down does nothing on the last row, which reads as a dropped keypress.
-# ⚠ Enter LAUNCHES AND CLOSES. Leaving the panel open would put a fresh window under a panel that is
-# still eating keys, and the next Enter would launch a second copy of the same app.
-fn lnch_key(usage): i64 {
+fn lnch__run(): i64 {
+    if (lnch_items == 0) { return LnchKey.LNCH_K_CONSUMED; }
+    lnch_run_kind = lnch_item_kind(lnch_sel);
+    lnch_run_id = lnch_item_id(lnch_sel);
+    lnch_open = 0;
+    return LnchKey.LNCH_K_RUN;
+}
+
+# Something else is typed: the list is made anew, and its first row is marked.
+fn lnch__typed(comp): i64 {
+    store8(&lnch_q + lnch_qn, 0);
+    lnch_items = 0;
+    lnch_sel = 0;
+    lnch_top = 0;
+    lnch_build(comp);
+    return LnchKey.LNCH_K_CONSUMED;
+}
+
+# A key while it is up, presses and releases both: none of them is a window's. `shift` and `ctrl` = they are held.
+# ⚠ Round at both ends: a list that stops at its last row reads as a key that was not taken.
+fn lnch_key(comp, usage, pressed, shift, ctrl): i64 {
     if (lnch_open == 0) { return LnchKey.LNCH_K_NONE; }
-    if (lnch_n == 0) { lnch_open = 0; return LnchKey.LNCH_K_CONSUMED; }
+    if (pressed == 0) {
+        if (usage == lnch_held) { lnch_held = 0; }
+        return LnchKey.LNCH_K_CONSUMED;
+    }
+    if (usage == lnch_held) { return LnchKey.LNCH_K_CONSUMED; }
+    if (lnch_items == 0) { lnch_build(comp); }
+    if (ctrl == 1) {
+        # ⭐ Its own key once more starts over, and does not shut it: agnos's checks press it until they see it up, and a person who
+        # is not sure whether it was taken does the same.
+        if (act_of_key(usage) == Act.ACT_LAUNCHER) { lnch_open_by(usage); }
+        return LnchKey.LNCH_K_CONSUMED;
+    }
     if (usage == HidUsage.HID_ESC) { lnch_open = 0; return LnchKey.LNCH_K_CONSUMED; }
-    if (usage == HidUsage.HID_DOWN) {
-        lnch_sel = lnch_sel + 1;
-        if (lnch_sel >= lnch_n) { lnch_sel = 0; }
+    if (usage == HidUsage.HID_ENTER) { return lnch__run(); }
+    if (usage == HidUsage.HID_DOWN) { return lnch_step(1); }
+    if (usage == HidUsage.HID_UP) { return lnch_step(0 - 1); }
+    if (usage == HidUsage.HID_TAB) { return lnch__fill(comp); }
+    if (usage == HidUsage.HID_BACKSPACE) {
+        if (lnch_qn > 0) {
+            lnch_qn = lnch_qn - 1;
+            while ((lnch_qn > 0) && ((load8(&lnch_q + lnch_qn) & 0xC0) == 0x80)) { lnch_qn = lnch_qn - 1; }
+            return lnch__typed(comp);
+        }
         return LnchKey.LNCH_K_CONSUMED;
     }
-    if (usage == HidUsage.HID_UP) {
-        lnch_sel = lnch_sel - 1;
-        if (lnch_sel < 0) { lnch_sel = lnch_n - 1; }
+    var c = setu_key_char(usage, shift, 0);
+    if ((c == 0) || (lnch_qn >= LNCH_Q_MAX)) { return LnchKey.LNCH_K_CONSUMED; }
+    if ((c == 32) && (lnch_qn == 0)) { return LnchKey.LNCH_K_CONSUMED; }
+    store8(&lnch_q + lnch_qn, c);
+    lnch_qn = lnch_qn + 1;
+    return lnch__typed(comp);
+}
+
+# The mark one row on, or back with -1.
+fn lnch_step(by): i64 {
+    if (lnch_items > 0) { lnch_sel = (lnch_sel + by + lnch_items) % lnch_items; }
+    lnch__show();
+    return LnchKey.LNCH_K_CONSUMED;
+}
+
+# The name of the row that is marked goes into the field, and the mark stays on it.
+fn lnch__fill(comp): i64 {
+    if (lnch_items == 0) { return LnchKey.LNCH_K_CONSUMED; }
+    var name[AE_NAME_CAP_B];
+    lnch_item_name(&name, comp, lnch_sel);
+    lnch__copy(&lnch_q, &name, LNCH_Q_MAX + 1);
+    lnch_qn = strlen(&lnch_q);
+    lnch_build(comp);
+    return LnchKey.LNCH_K_CONSUMED;
+}
+
+# Where it was drawn last. A click asks these: what is there is what was seen.
+
+# The row at (px, py) of the screen, of all of them, or -1.
+fn lnch_row_at(px, py): i64 {
+    if ((lnch_open == 0) || (ae_ln_h == 0)) { return 0 - 1; }
+    var y = py - (ae_ln_y + LNCH_LIST_Y);
+    if ((px < ae_ln_x) || (px >= ae_ln_x + ae_ln_w) || (y < 0) || (y >= LNCH_SEEN * LNCH_ROW_H)) { return 0 - 1; }
+    var i = lnch_top + y / LNCH_ROW_H;
+    if (i >= lnch_items) { return 0 - 1; }
+    return i;
+}
+
+# The pointer moved: the row under it is the one that Enter does.
+fn lnch_hover(px, py): i64 {
+    var i = lnch_row_at(px, py);
+    if (i >= 0) { lnch_sel = i; }
+    return i;
+}
+
+# A left press while it is up: a row is done, and beside it it shuts. -> as lnch_key.
+fn lnch_press(px, py): i64 {
+    var i = lnch_row_at(px, py);
+    if (i >= 0) { lnch_sel = i; return lnch__run(); }
+    if ((px >= ae_ln_x) && (px < ae_ln_x + ae_ln_w) && (py >= ae_ln_y) && (py < ae_ln_y + ae_ln_h)) {
         return LnchKey.LNCH_K_CONSUMED;
     }
-    if (usage == HidUsage.HID_ENTER) {
-        lnch_open = 0;
-        return LnchKey.LNCH_K_LAUNCH;
-    }
-    # ⚠ EVERY OTHER KEY IS SWALLOWED, DELIBERATELY. A modal chooser that lets stray keys through to the
-    # window underneath types into that window while the operator believes they are picking an app.
+    lnch_open = 0;
     return LnchKey.LNCH_K_CONSUMED;
 }
 
 # ============================================================================================
-# GEOMETRY — computed here so the renderer draws and does not decide
+# WHERE IT IS, AND WHAT IT LOOKS LIKE
 # ============================================================================================
-# ⚠ Pure arithmetic, so the panel's placement is assertable without a framebuffer. `main.cyr` reads
-# these and fills rects; if it computed them itself the tests could not see a mis-placed panel.
-var LNCH_ROW_H = 22;
-var LNCH_PAD   = 10;
-var LNCH_W     = 260;
-
-fn lnch_panel_h(): i64 { return LNCH_PAD * 2 + lnch_n * LNCH_ROW_H; }
-fn lnch_panel_w(): i64 { return LNCH_W; }
-# Centred horizontally, one third down — not centred vertically, so the list does not sit on top of the
-# window it is about to be launched beside.
-fn lnch_panel_x(screen_w): i64 { return (screen_w - LNCH_W) / 2; }
-fn lnch_panel_y(screen_h): i64 {
-    var y = (screen_h - lnch_panel_h()) / 3;
-    if (y < 0) { return 0; }
-    return y;
+# ⭐ IT HAS ONE SIZE, whatever it lists: a panel that gets shorter as somebody types moves under their eyes.
+enum LnchLook {
+    LNCH_W      = 640;
+    LNCH_PAD    = 14;
+    LNCH_ROW_H  = 22;
+    LNCH_SEEN   = 8;         # rows in sight
+    LNCH_LIST_Y = 47;        # from its top to the first row: the field, and a hairline
+    LNCH_H      = 262;       # the list, a hairline, and what the keys do
 }
-fn lnch_row_y(screen_h, i): i64 { return lnch_panel_y(screen_h) + LNCH_PAD + i * LNCH_ROW_H; }
 
-# ============================================================================================
-# RENDERING — the impure half that needs a framebuffer
-# ============================================================================================
-# ⛔ SEPARATE FROM THE GEOMETRY ABOVE ON PURPOSE. Everything this function needs to know about WHERE
-# things go it asks `lnch_panel_*` / `lnch_row_y` for, so a mis-placed panel is catchable by
-# `tests/launcher.tcyr` on a host. What is left here — fills and glyphs — is the part that genuinely
-# needs a screen, and it is deliberately as small as it can be.
-#
-# ⚠ DRAWN BY `render_desktop` AFTER every window and the shell panel, BEFORE the cursor. The launcher
-# is MODAL — `lnch_key` swallows every key while it is up — so under a window it would hide the list
-# that is eating the operator's keystrokes while showing them a window they cannot type into.
-fn render_launcher(fb): i64 {
-    if (lnch_is_open() == 0) { return 0; }
-    if (lnch_count() == 0) { return 0; }
+fn lnch_panel_w(sw): i64 {
+    if (sw < LNCH_W + 40) { return sw - 40; }
+    return LNCH_W;
+}
+fn lnch_panel_h(): i64 { return LNCH_H; }
+fn lnch_panel_x(sw): i64 { return (sw - lnch_panel_w(sw)) / 2; }
+fn lnch_panel_y(sh): i64 { return PANEL_H + (sh - PANEL_H) / 8; }
+# The first pixel row of shown row `i`.
+fn lnch_row_y(sh, i): i64 { return lnch_panel_y(sh) + LNCH_LIST_Y + i * LNCH_ROW_H; }
+
+# The name of row `i`, into `dst` (AE_NAME_CAP_B bytes). -> `dst`.
+fn lnch_item_name(dst, comp, i): i64 {
+    var id = lnch_item_id(i);
+    store8(dst, 0);
+    if (lnch_item_kind(i) == LnchKind.LK_PROG) { return lnch__name(dst, lnch_name_at(id)); }
+    if (lnch_item_kind(i) == LnchKind.LK_ACT) { return lnch__name(dst, act_name(id)); }
+    var at = comp_find_by_id(comp, id);
+    if (at < 0) { return dst; }
+    return rend_name_into(dst, comp_get(comp, at));
+}
+fn lnch__name(dst, s): i64 { memcpy(dst, s, strlen(s) + 1); return dst; }
+
+# What row `i` is, for the second column.
+fn lnch_item_about(comp, i) {
+    var id = lnch_item_id(i);
+    if (lnch_item_kind(i) == LnchKind.LK_PROG) {
+        if (load8(lnch__row(id) + LR_ABOUT) == 0) { return "program"; }
+        return lnch__row(id) + LR_ABOUT;
+    }
+    if (lnch_item_kind(i) == LnchKind.LK_ACT) {
+        if ((id == Act.ACT_RESTART) || (id == Act.ACT_OFF) || (id == Act.ACT_QUIT)) { return "desktop, asks first"; }
+        return "desktop";
+    }
+    var at = comp_find_by_id(comp, id);
+    if (at < 0) { return ""; }
+    if (win_gone(comp_get(comp, at)) > 0) { return "open window, program gone"; }
+    if (win_state(comp_get(comp, at)) == WinState.WS_MINIMIZED) { return "open window, put away"; }
+    return "open window";
+}
+
+# `s` cut to `cells`, then blanks, then `end` at the last of them, into `dst`. One run of text for two columns: a GPU frame has
+# room for 48 of them.
+fn lnch__line(dst, s, end, cells): i64 {
+    var room = cells - utf8_count(end);
+    if (load8(end) != 0) { room = room - 1; }
+    var n = utf8_count(s);
+    if (n > room) { n = room; }
+    if (n < 0) { n = 0; }
+    var k = utf8_offset(s, n);
+    memcpy(dst, s, k);
+    while (n < cells - utf8_count(end)) { store8(dst + k, 32); k = k + 1; n = n + 1; }
+    memcpy(dst + k, end, strlen(end) + 1);
+    return dst;
+}
+
+# ⚠ DRAWN BY `render_desktop` AFTER every window and the shell panel, BEFORE the cursor, and as a layer of its own on a GPU frame
+# (`ae_mark_top`). It has every key while it is up.
+fn render_launcher(fb, comp): i64 {
+    ae_ln_h = 0;
+    if (lnch_open == 0) { return 0; }
+    lnch_build(comp);
     var th = rupa_theme_active();
-    var sw = bhumi_fb_width(fb);
-    var sh = bhumi_fb_height(fb);
-    var px = lnch_panel_x(sw);
-    var py = lnch_panel_y(sh);
-    var pw = lnch_panel_w();
-    var ph = lnch_panel_h();
-    # The panel body, then a 2 px accent strip along the top: the keys go here now. The focused window gives its own up
-    # for as long as the panel is open (`rend_keys_in_window`), so the accent is in one place.
-    fill_rect(fb, px, py, pw, ph, ae_bhumi(rupa_theme_panel(th)));
-    fill_rect(fb, px, py, pw, 2, ae_bhumi(rupa_theme_accent(th)));
+    var ink = ae_bhumi(rupa_theme_ink(th));
+    var mute = ae_bhumi(rupa_theme_mute(th));
+    var line = ae_bhumi(rupa_theme_line(th));
+    var paper = ae_bhumi(rupa_theme_panel(th));
+    var ac = ae_bhumi(rupa_theme_accent(th));
+    var x = lnch_panel_x(bhumi_fb_width(fb));
+    var y = lnch_panel_y(bhumi_fb_height(fb));
+    var w = lnch_panel_w(bhumi_fb_width(fb));
+    ae_ln_x = x;
+    ae_ln_y = y;
+    ae_ln_w = w;
+    ae_ln_h = LNCH_H;
+    # The keys go here: the accent along the top, and where the next letter goes. A hairline around the rest.
+    fill_rect(fb, x, y, w, LNCH_H, line);
+    fill_rect(fb, x + 1, y, w - 2, LNCH_H - 1, paper);
+    fill_rect(fb, x, y, w, 2, ac);
+    var tx = x + LNCH_PAD;
+    var ty = y + 15;
+    fill_rect(fb, tx + lnch_qn * FONT_ADV, ty, 2, FONT_H, ac);
+    if (lnch_qn == 0) { draw_text(fb, act_name(ACT_LAUNCHER), tx + 6, ty, mute); }
+    else { draw_text(fb, &lnch_q, tx, ty, ink); }
+    fill_rect(fb, tx, y + LNCH_LIST_Y - 5, w - 2 * LNCH_PAD, 1, line);
+    var cells = (w - 2 * LNCH_PAD) / FONT_ADV;
+    var left = cells * 2 / 5;
+    var s[AE_NAME_CAP_B];
+    var k[16];
+    var dy = (LNCH_ROW_H - FONT_H) / 2;
     var i = 0;
-    while (i < lnch_count()) {
-        var ry = lnch_row_y(sh, i);
-        var ink = ae_bhumi(rupa_theme_ink(th));
-        # ⛔ THE SELECTED ROW IS INVERTED: a bar of ink with the panel's colour as its text. It was a fill of `widget`, which
-        # is 1.04 to 1.08:1 on the panel, so what Enter would start could hardly be seen.
-        if (i == lnch_selected()) {
-            fill_rect(fb, px + 4, ry - 3, pw - 8, LNCH_ROW_H, ink);
-            ink = ae_bhumi(rupa_theme_panel(th));
+    while ((i < LNCH_SEEN) && (lnch_top + i < lnch_items)) {
+        var it = lnch_top + i;
+        var ry = lnch_row_y(bhumi_fb_height(fb), i);
+        var c = ink;
+        var m = mute;
+        # ⛔ THE ROW THAT IS MARKED IS INVERTED: a bar of ink with the panel's colour as its text.
+        if (it == lnch_sel) {
+            fill_rect(fb, x + 4, ry, w - 8, LNCH_ROW_H, ink);
+            c = paper;
+            m = paper;
         }
-        draw_text(fb, lnch_name_at(i), px + LNCH_PAD, ry, ink);
+        lnch_item_name(&s, comp, it);
+        if (utf8_count(&s) > left - 1) { store8(&s + utf8_offset(&s, left - 1), 0); }
+        draw_text(fb, &s, tx, ry + dy, c);
+        store8(&k, 0);
+        if (lnch_item_kind(it) == LnchKind.LK_ACT) { act_key_into(&k, lnch_item_id(it)); }
+        lnch__line(&s, lnch_item_about(comp, it), &k, cells - left);
+        draw_text(fb, &s, tx + left * FONT_ADV, ry + dy, m);
         i = i + 1;
     }
-    return 0;
+    if (lnch_items == 0) { draw_text(fb, "Nothing is called that.", tx, y + LNCH_LIST_Y + dy, mute); }
+    var fy = y + LNCH_LIST_Y + LNCH_SEEN * LNCH_ROW_H + 5;
+    fill_rect(fb, tx, fy, w - 2 * LNCH_PAD, 1, line);
+    draw_text(fb, "Enter: do it   Tab: fill in   Esc: go back", tx, fy + 9, mute);
+    if (lnch_items <= LNCH_SEEN) { return 0; }
+    # How many there are, at the right: the ones out of sight are reached by going on.
+    var at = panel_u2s(&k, lnch_items);
+    memcpy(&k + at, " in all", 8);
+    return draw_text(fb, &k, tx + (cells - at - 7) * FONT_ADV, fy + 9, mute);
 }

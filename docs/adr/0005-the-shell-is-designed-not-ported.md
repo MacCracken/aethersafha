@@ -29,6 +29,9 @@ What that supersedes, as each part ships:
 | **Title-bar buttons** | Rust: three filled squares in red, amber and grey | A line, a box and a cross in the title's ink | SH4 |
 | **A title too long for a very narrow window** | Rust: drawn whole when its box has two cells or fewer, so under the buttons and past the window's edge | Ends where the buttons begin (ADR 0003, *Window captions*, no longer holds there) | SH4 |
 | **The launcher's selected row** | a slightly lighter fill | A bar of ink with the text in the panel's colour | SH4 |
+| **The launcher** | Rust: a registry that nothing drew; here a list of programs, by the arrow keys | One list of programs, open windows and what the desktop does, narrowed by typing, and by the mouse as well. Every key is its own while it is up | SH3 |
+| **What can be started** | Rust: 14 fixed entries | The desktop's own rows, and a `.desktop` file for each installed program | SH3 |
+| **The panel's corner** | Rust: nothing | The mark of AGNOS (operator, 2026-12-29), in the text's colour alone: its amber disk would be a spot of colour that is always there, and each colour on the panel says one thing. It opens the launcher | SH3 |
 | **Notice stripes** | critical, high, normal, low in alert, accent, hairline, mute | in alert, ink, mute, hairline: each quieter than the one before | SH4 |
 | **The panel** | Rust: gauges without a name | A window list, a clock, named status, a way to leave | SH1, SH2 |
 | **Ctrl+Tab** | Rust: the window raised longest ago | The window you were in before; again with Ctrl held, the one before that | SH1 |

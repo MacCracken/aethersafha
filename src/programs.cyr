@@ -1,0 +1,269 @@
+# aethersafha — the installed programs, as they say it themselves: one small file each, which their package puts into
+# /usr/share/applications (SH3). A program that is installed while the desktop runs is there when the launcher opens next.
+#
+# The files are freedesktop.org's desktop entries, which the recipes in zugot write already:
+#
+#   [Desktop Entry]
+#   Name=Abacus
+#   GenericName=Calculator
+#   Keywords=maths;units;
+#   Exec=abacus
+#
+# What is read of them is Name, GenericName, Keywords, Exec, and Type, Terminal, NoDisplay and Hidden, which leave one out. The
+# rest is passed over. ⛔ A program that is not there is left out as well: its row would take an Enter and do nothing.
+#
+# ⚠ ON agnos ONLY, where whatever has a window speaks setu. On Linux these files are of programs that speak something else.
+#
+# ⛔ NOTHING TAKES HEAP THAT STAYS TAKEN: this runs each time the launcher opens.
+
+include "src/keepfile.cyr"
+include "src/launcher.cyr"
+
+enum PrgK {
+    PRG_FILES = 256;       # names in the directory; with more it is not read at all, and says so
+    PRG_NAMES = 16384;
+    PRG_FILE  = 8192;      # bytes of one file that are looked at
+    PRG_PATH  = 512;
+}
+
+var prg_scratch[512];      # ⚠ module scope: 4096 bytes
+var prg_names[2048];
+var prg_offs[256];
+var prg_buf[1024];
+var prg_path[128];         # 1024 bytes
+var prg_told = 0;
+var prg_full = 0;
+
+# What one file says. "" where it says nothing.
+var prg_name[32];          # 256 bytes each
+var prg_about[32];
+var prg_words[64];
+var prg_exec[64];
+var prg_off = 0;           # 1 = it is not for the launcher
+
+fn prg__trim(s, n): i64 {
+    while ((n > 0) && ((load8(s + n - 1) == 32) || (load8(s + n - 1) == 9) || (load8(s + n - 1) == 13))) { n = n - 1; }
+    return n;
+}
+
+# Is `key` what stands at `s`, up to the '='? -> where its value begins, or -1.
+fn prg__key(s, n, key): i64 {
+    var k = strlen(key);
+    if (n <= k) { return 0 - 1; }
+    if (memeq(s, key, k) == 0) { return 0 - 1; }
+    while ((k < n) && (load8(s + k) == 32)) { k = k + 1; }
+    if ((k >= n) || (load8(s + k) != 61)) { return 0 - 1; }
+    k = k + 1;
+    while ((k < n) && (load8(s + k) == 32)) { k = k + 1; }
+    return k;
+}
+
+# The value of `key` in the line of `n` bytes at `s` into `dst` of `cap` bytes, if the line is one. The first one counts.
+fn prg__take(s, n, key, dst, cap): i64 {
+    var v = prg__key(s, n, key);
+    if ((v < 0) || (load8(dst) != 0)) { return 0; }
+    n = n - v;
+    if (n >= cap) { n = 0; }                 # one that does not fit is none, and not half of one
+    memcpy(dst, s + v, n);
+    store8(dst + n, 0);
+    return 1;
+}
+
+fn prg__is_true(s, n, key): i64 {
+    var v = prg__key(s, n, key);
+    if (v < 0) { return 0; }
+    return (n - v == 4) & (memeq(s + v, "true", 4) == 1);
+}
+
+# Take the `n` bytes of a file at `t` apart. -> 1 when it is a program for the launcher.
+fn prg_read(t, n): i64 {
+    store8(&prg_name, 0);
+    store8(&prg_about, 0);
+    store8(&prg_words, 0);
+    store8(&prg_exec, 0);
+    prg_off = 0;
+    var in_it = 0;                           # the lines of [Desktop Entry]; the ones of its actions come after
+    var at = 0;
+    while (at < n) {
+        var end = kf_line_end(t, n, at);
+        var s = t + at;
+        var k = prg__trim(s, end - at);
+        at = end + 1;
+        if ((k == 0) || (load8(s) == 35)) { continue; }
+        if (load8(s) == 91) { in_it = (k == 15) & (memeq(s, "[Desktop Entry]", 15) == 1); continue; }
+        if (in_it == 0) { continue; }
+        prg__take(s, k, "Name", &prg_name, 64);
+        prg__take(s, k, "GenericName", &prg_about, 48);
+        prg__take(s, k, "Keywords", &prg_words, 80);
+        prg__take(s, k, "Exec", &prg_exec, 256);
+        if ((prg__is_true(s, k, "Terminal") | prg__is_true(s, k, "NoDisplay") | prg__is_true(s, k, "Hidden")) == 1) { prg_off = 1; }
+        var v = prg__key(s, k, "Type");
+        if (v >= 0) { if (((k - v == 11) & (memeq(s + v, "Application", 11) == 1)) == 0) { prg_off = 1; } }
+    }
+    if ((load8(&prg_name) == 0) || (load8(&prg_exec) == 0)) { return 0; }
+    return prg_off == 0;
+}
+
+# What `#43` takes for the Exec line, into prg_path: the program by its whole path, and its arguments, without the places
+# for files (`%F`). `root` stands ahead of the directories that are looked through. -> its bytes, or 0 when the program is not
+# there or the line is more than `#43` can say: it knows no quotes, and 127 bytes.
+fn prg_command(root): i64 {
+    var i = 0;
+    while (load8(&prg_exec + i) != 0) {
+        var q = load8(&prg_exec + i);
+        if ((q == 34) || (q == 39) || (q == 92)) { return 0; }
+        i = i + 1;
+    }
+    var w = 0;
+    while ((load8(&prg_exec + w) != 0) && (load8(&prg_exec + w) != 32)) { w = w + 1; }
+    if (w == 0) { return 0; }
+    var k = 0;
+    if (load8(&prg_exec) == 47) {
+        k = kf_put(&prg_path, 0, root);
+        memcpy(&prg_path + k, &prg_exec, w);
+        k = k + w;
+        store8(&prg_path + k, 0);
+        if (file_exists(&prg_path) == 0) { return 0; }
+    } else {
+        var d = 0;
+        while (d < 3) {
+            k = kf_put(&prg_path, 0, root);
+            if (d == 0) { k = kf_put(&prg_path, k, "/bin/"); }
+            if (d == 1) { k = kf_put(&prg_path, k, "/usr/bin/"); }
+            if (d == 2) { k = kf_put(&prg_path, k, "/usr/local/bin/"); }
+            memcpy(&prg_path + k, &prg_exec, w);
+            k = k + w;
+            store8(&prg_path + k, 0);
+            if (file_exists(&prg_path) == 1) { break; }
+            d = d + 1;
+        }
+        if (d == 3) { return 0; }
+    }
+    # The arguments.
+    while (load8(&prg_exec + w) != 0) {
+        while (load8(&prg_exec + w) == 32) { w = w + 1; }
+        var a = w;
+        while ((load8(&prg_exec + w) != 0) && (load8(&prg_exec + w) != 32)) { w = w + 1; }
+        if ((w == a) || (load8(&prg_exec + a) == 37)) { continue; }
+        store8(&prg_path + k, 32);
+        memcpy(&prg_path + k + 1, &prg_exec + a, w - a);
+        k = k + 1 + w - a;
+    }
+    store8(&prg_path + k, 0);
+    if (k > 127) { return 0; }
+    return k;
+}
+
+# The program that starts the same file as the `n` bytes at prg_path up to their first blank, or -1.
+fn prg__same(): i64 {
+    var i = 0;
+    while (i < lnch_count()) {
+        var p = lnch_path_at(i);
+        var k = 0;
+        while ((load8(p + k) == load8(&prg_path + k)) && (load8(p + k) != 0) && (load8(p + k) != 32)) { k = k + 1; }
+        var a = load8(p + k);
+        var b = load8(&prg_path + k);
+        if (((a == 0) || (a == 32)) && ((b == 0) || (b == 32))) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# What was read is a row of the launcher. ⭐ A program that has a row already keeps it, with its name: the file says what it is.
+fn prg_add(root): i64 {
+    var n = prg_command(root);
+    if (n == 0) { return 0; }
+    # GenericName and Keywords find it: "Media Player" and "a;b;" -> "Media Player a b".
+    var words[136];
+    var k = kf_put(&words, 0, &prg_about);
+    var i = 0;
+    if (load8(&prg_words) != 0) { store8(&words + k, 32); k = k + 1; }
+    while (load8(&prg_words + i) != 0) {
+        var c = load8(&prg_words + i);
+        if (c == 59) { c = 32; }
+        store8(&words + k, c);
+        k = k + 1;
+        i = i + 1;
+    }
+    store8(&words + k, 0);
+    var row = prg__same();
+    if (row < 0) { row = lnch_register(&prg_path, n, &prg_name); }
+    if (row < 0) {
+        # The list is full: said once, by the first one that is left out.
+        if (prg_full == 0) {
+            prg_full = 1;
+            println("aethersafha: the launcher is full, this program and the ones after it are not in it:");
+            kf_say(&prg_name);
+        }
+        return 0;
+    }
+    var about = 0;
+    if (load8(&prg_about) != 0) { about = &prg_about; }
+    var alias = 0;
+    if (k > 0) { alias = &words; }
+    return lnch_tell(row, about, alias);
+}
+
+# Does the name `a` stand after `b`?
+fn prg__after(a, b): i64 {
+    while ((load8(a) == load8(b)) && (load8(a) != 0)) { a = a + 1; b = b + 1; }
+    return load8(a) > load8(b);
+}
+
+# Read the files of `dir` anew, in the order of their names. `root` as in prg_command: "" but for the tests. -> how many
+# of them are programs for the launcher.
+fn prg_scan(dir, root): i64 {
+    lnch_unread();
+    if (kf_arena == 0) { kf_arena = arena_allocator(32768); }
+    if (alloc_push(kf_arena) != 0) { return 0; }
+    var n = dir_list_into(str_from(dir), &prg_scratch, 4096, &prg_names, PRG_NAMES, &prg_offs, PRG_FILES);
+    alloc_pop();
+    reset_via(kf_arena);
+    if (n < 0) {
+        # ⚠ -1 is no directory, which is no fault.
+        if ((n < 0 - 1) && (prg_told == 0)) {
+            prg_told = 1;
+            println("aethersafha: too many files of programs, none of them is read:");
+            kf_say(dir);
+        }
+        return 0;
+    }
+    # By name, so that the order is not the disk's.
+    var i = 1;
+    while (i < n) {
+        var o = load64(&prg_offs + i * 8);
+        var j = i;
+        while ((j > 0) && (prg__after(&prg_names + load64(&prg_offs + (j - 1) * 8), &prg_names + o) == 1)) {
+            store64(&prg_offs + j * 8, load64(&prg_offs + (j - 1) * 8));
+            j = j - 1;
+        }
+        store64(&prg_offs + j * 8, o);
+        i = i + 1;
+    }
+    var got = 0;
+    i = 0;
+    while (i < n) {
+        got = got + prg__file(dir, &prg_names + load64(&prg_offs + i * 8), root);
+        i = i + 1;
+    }
+    return got;
+}
+
+fn prg__file(dir, name, root): i64 {
+    var n = strlen(name);
+    if (n < 9) { return 0; }
+    if (streq(name + n - 8, ".desktop") == 0) { return 0; }
+    if (strlen(dir) + n + 2 > PRG_PATH) { return 0; }
+    var path[PRG_PATH];
+    var k = kf_put(&path, 0, dir);
+    store8(&path + k, 47);
+    memcpy(&path + k + 1, name, n + 1);
+    # A FIFO of that name would stop the desktop.
+    var st[STAT_BUFSZ];
+    if (xstat(&path, &st) != 0) { return 0; }
+    if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { return 0; }
+    var got = file_read_all(&path, &prg_buf, PRG_FILE);
+    if (got <= 0) { return 0; }
+    if (prg_read(&prg_buf, got) == 0) { return 0; }
+    return prg_add(root);
+}

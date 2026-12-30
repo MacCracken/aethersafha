@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.6] - 2026-12-29 — a launcher you can search and click
+
+> SH3 of the 0.19.x line.
+
+### Added
+
+- **The launcher finds what you type**: programs, open windows, and what the desktop can do. "calc" finds abacus, "2" the second puka, "off" Power off. One
+  rule says what stands first: the whole name, another word for it, the start of the name, the start of a word in it, anywhere in it. Several words have to be there
+  all of them: "close win". Capitals do not matter, and nothing is moved by use.
+- **The mouse works in it.** A click does a row, the wheel moves the bar, a click beside it goes back.
+- **The mark of AGNOS in the corner of the panel**, in the text's colour. A click opens the launcher, another one shuts it. The window list begins beside it.
+- **What the desktop does is in the list with its key**: previous window, close, maximize, put away, next theme, quit, and on agnos restart and power off, which
+  ask as the Leave panel does. The keys and these rows are one table (`src/acts.cyr`).
+- **An installed program is in the launcher by its own file**, a freedesktop.org `.desktop` in `/usr/share/applications`, on agnos ([guide](docs/guides/a-program-in-the-launcher.md)).
+  They are read each time it opens. A program that is not there is not listed.
+- On Linux the programs that `--client` starts are in the list, so one that was closed can be opened again.
+
+### Changed
+
+- **The launcher has one size**, 640 x 262, whatever it lists, and stands higher. ⚠ A script that looks for it on the screen has to look there.
+- **While it is up every key is the launcher's, press and release**, as with the Leave panel. Until now releases reached the window under it. Ctrl+F2 once more starts it over.
+- **A click outside it shuts it.** A click on a window gave that window the focus while the launcher kept the keys.
+- The welcome card says "A General Networked Operating System", and cards are 348 pixels wide, not 330.
+- A window's name stands in the middle of its place on the panel.
+- The key table is setu's (`setu_key_char`, setu 0.12.0).
+
+### Removed
+
+- The application registry, launcher items and search in `src/shell.cyr`, ported from Rust. Nothing drew them and nothing asked them (ADR 0004).
+
+### Tests
+
+`tests/launcher.tcyr` is new from the ground up (413) and `tests/programs.tcyr` is new (58). The suites are 47 with 7,016 assertions. 88 faults put in on
+purpose each make a test fail. `scripts/qemu-linux-input.sh launcher` is new: the mark, a program, a window, the theme and quitting, each found by typing. All twelve
+scenarios pass. On agnos `scripts/harness/launcher-panel-test.py` types "other" and starts a program that only its file says is there. ⚠ Not run on iron.
+
 ## [0.19.5] - 2026-12-29 — the desktop remembers
 
 > SH5 of the 0.19.x line.

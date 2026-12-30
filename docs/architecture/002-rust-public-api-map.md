@@ -73,11 +73,9 @@ Test-only `ClipboardManager` and `tile_windows` are retired (ADR 0004).
 
 | Rust | Cyrius (`src/shell.cyr`) |
 |---|---|
-| `AppCategory` | `enum SH_AppCategory` |
-| `AppEntry` | `shell_app_new`, `SH_AppOff`; the registry is `shell_registry_put` / `_get` / `_count` |
+| `AppCategory`, `AppEntry` | retired (ADR 0004). What can be started is `lnch_register` / `lnch_tell`, `src/launcher.cyr`, and `prg_scan`, `src/programs.cyr` |
 | `DesktopShell` | `shell_new`, `SH_ShellOff`; owned by the desktop aggregate (`desktop_new`, `src/desktop.cyr`) |
-| `LauncherAction` | `shell_action_new`, `SH_ActionOff`, `enum SH_LauncherActionKind` |
-| `LauncherItem` | `shell_item_new`, `SH_ItemOff` |
+| `LauncherAction`, `LauncherItem` | retired (ADR 0004). A row is a program, a window or an act: `enum LnchKind`, `src/launcher.cyr`, and `enum Act`, `src/acts.cyr` |
 | `NetworkStatus` | `enum SH_NetStatus`, plus the port's `SH_NET_UNKNOWN` (ADR 0003) |
 | `Notification` | `shell_notif_new`, `SH_NotifOff`; drawn by `render_notifications`, `src/shell_render.cyr` |
 | `NotificationId` (= `Uuid`) | a monotonic `i64` |

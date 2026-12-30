@@ -26,7 +26,6 @@ enum SH_Limits {
 enum SH_Err {
     SH_OK                    = 0;
     SH_ERR_NOTIF_NOT_FOUND   = 1;   # NotificationNotFound(id)
-    SH_ERR_APP_NOT_FOUND     = 2;   # AppNotFound(name) / setting not found
     SH_ERR_PERMISSION_DENIED = 3;   # PermissionDenied(_)
 }
 
@@ -47,27 +46,6 @@ enum SH_NetStatus {
     SH_NET_CONNECTING   = 2;
     SH_NET_ERROR        = 3;
     SH_NET_UNKNOWN      = 4;   # no producer has answered — never drawn as Connected
-}
-
-# rust: AppCategory
-enum SH_AppCategory {
-    SH_CAT_SYSTEM        = 0;
-    SH_CAT_INTERNET      = 1;
-    SH_CAT_OFFICE        = 2;
-    SH_CAT_DEVELOPMENT   = 3;
-    SH_CAT_COMMUNICATION = 4;
-    SH_CAT_MEDIA         = 5;
-    SH_CAT_GRAPHICS      = 6;
-    SH_CAT_AI            = 7;
-    SH_CAT_OTHER         = 8;
-}
-
-# rust: LauncherAction — modeled as a heap object {kind, arg-cstr}.
-enum SH_LauncherActionKind {
-    SH_ACT_OPEN_APP     = 0;   # OpenApp(String)
-    SH_ACT_RUN_COMMAND  = 1;   # RunCommand(String)
-    SH_ACT_SEARCH_FILES = 2;   # SearchFiles(String)
-    SH_ACT_WEB_SEARCH   = 3;   # WebSearch(String)
 }
 
 # ================================================================
@@ -181,125 +159,19 @@ fn sh_permille_to_pct(pm): i64 {
 }
 
 # ================================================================
-# AppEntry (rust: struct AppEntry)
-# ================================================================
-enum SH_AppOff {
-    A_ID       = 0;    # cstr pointer (app id)
-    A_NAME     = 8;    # cstr pointer (display name)
-    A_ICON     = 16;   # cstr pointer
-    A_CATEGORY = 24;   # SH_AppCategory
-    A_IS_AI    = 32;   # bool (0/1) is_ai_app
-    A_SZ       = 40;
-}
-
-fn shell_app_new(id, name, icon, category, is_ai): i64 {
-    var p = alloc(A_SZ);
-    if (p == 0) { return 0; }
-    store64(p + A_ID, id);
-    store64(p + A_NAME, name);
-    store64(p + A_ICON, icon);
-    store64(p + A_CATEGORY, category);
-    store64(p + A_IS_AI, is_ai);
-    return p;
-}
-
-fn shell_app_id(p)       { return load64(p + A_ID); }
-fn shell_app_name(p)     { return load64(p + A_NAME); }
-fn shell_app_icon(p)     { return load64(p + A_ICON); }
-fn shell_app_category(p) { return load64(p + A_CATEGORY); }
-fn shell_app_is_ai(p)    { return load64(p + A_IS_AI); }
-
-# ================================================================
-# LauncherAction (rust: enum LauncherAction) — heap object {kind, arg}.
-# ================================================================
-enum SH_ActionOff {
-    LA_KIND = 0;   # SH_LauncherActionKind
-    LA_ARG  = 8;   # cstr pointer (the wrapped String)
-    LA_SZ   = 16;
-}
-
-fn shell_action_new(kind, arg): i64 {
-    var p = alloc(LA_SZ);
-    if (p == 0) { return 0; }
-    store64(p + LA_KIND, kind);
-    store64(p + LA_ARG, arg);
-    return p;
-}
-
-fn shell_action_kind(p) { return load64(p + LA_KIND); }
-fn shell_action_arg(p)  { return load64(p + LA_ARG); }
-
-# ================================================================
-# LauncherItem (rust: struct LauncherItem)
-# ================================================================
-enum SH_ItemOff {
-    L_ID         = 0;    # cstr / Str-data pointer
-    L_NAME       = 8;    # cstr / Str-data pointer
-    L_DESC       = 16;   # cstr / Str-data pointer
-    L_ICON       = 24;   # cstr / Str-data pointer
-    L_APP        = 32;   # *AppEntry or 0 (parity: Option<AppEntry>)
-    L_ACTION     = 40;   # *LauncherAction or 0 (parity: Option<LauncherAction>)
-    L_SUGGESTED  = 48;   # bool (0/1)
-    L_RELEVANCE  = 56;   # relevance_score permille (rust f32; 1.0 == 1000)
-    L_SZ         = 64;
-}
-
-fn shell_item_new(id, name, desc, icon, app, action, suggested, relevance): i64 {
-    var p = alloc(L_SZ);
-    if (p == 0) { return 0; }
-    store64(p + L_ID, id);
-    store64(p + L_NAME, name);
-    store64(p + L_DESC, desc);
-    store64(p + L_ICON, icon);
-    store64(p + L_APP, app);
-    store64(p + L_ACTION, action);
-    store64(p + L_SUGGESTED, suggested);
-    store64(p + L_RELEVANCE, relevance);
-    return p;
-}
-
-fn shell_item_id(p)         { return load64(p + L_ID); }
-fn shell_item_name(p)       { return load64(p + L_NAME); }
-fn shell_item_desc(p)       { return load64(p + L_DESC); }
-fn shell_item_icon(p)       { return load64(p + L_ICON); }
-fn shell_item_app(p)        { return load64(p + L_APP); }
-fn shell_item_action(p)     { return load64(p + L_ACTION); }
-fn shell_item_suggested(p)  { return load64(p + L_SUGGESTED); }
-fn shell_item_relevance(p)  { return load64(p + L_RELEVANCE); }
-fn shell_item_set_relevance(p, v) { store64(p + L_RELEVANCE, v); return 0; }
-# rust: item.app.is_some() / item.action.is_some()
-fn shell_item_has_app(p): i64    { if (load64(p + L_APP) != 0) { return 1; } return 0; }
-fn shell_item_has_action(p): i64 { if (load64(p + L_ACTION) != 0) { return 1; } return 0; }
-
-# shell_item_clone: shallow copy of a *LauncherItem (rust: LauncherItem
-# derives Clone; search_launcher clones matched items before boosting the
-# clones' relevance so the live items are never mutated). Str / *AppEntry /
-# *LauncherAction fields are shared pointers — fine for read-only results.
-# -> *LauncherItem (0 on OOM).
-fn shell_item_clone(p): i64 {
-    if (p == 0) { return 0; }
-    return shell_item_new(load64(p + L_ID), load64(p + L_NAME), load64(p + L_DESC),
-      load64(p + L_ICON), load64(p + L_APP), load64(p + L_ACTION),
-      load64(p + L_SUGGESTED), load64(p + L_RELEVANCE));
-}
-
-# ================================================================
 # DesktopShell (rust: struct DesktopShell)
 # ================================================================
 enum SH_ShellOff {
     SH_NOTIFS      = 0;    # vec of *Notification (rust: HashMap<Uuid,_>)
     SH_STATUS      = 8;    # *SystemStatus
-    SH_ITEMS       = 16;   # vec of *LauncherItem
-    SH_REGISTRY    = 24;   # cstr-keyed map: app id -> *AppEntry
-    SH_LOCKED      = 32;   # bool (0/1) is_locked
-    SH_PANEL       = 40;   # bool (0/1) panel_visible
-    SH_NEXT_NOTIF  = 48;   # monotonic notification id counter (parity: Uuid)
-    SH_SZ          = 56;
+    SH_LOCKED      = 16;   # bool (0/1) is_locked
+    SH_PANEL       = 24;   # bool (0/1) panel_visible
+    SH_NEXT_NOTIF  = 32;   # monotonic notification id counter (parity: Uuid)
+    SH_SZ          = 40;
 }
 
-# shell_new(): rust DesktopShell::new() — build state, then seed the app registry
-# and launcher items. -> *DesktopShell (0 on OOM). Quick settings were retired at
-# 0.17.0 (ADR 0004): no backing service and no reader in either codebase.
+# shell_new(): rust DesktopShell::new(). -> *DesktopShell (0 on OOM). ⚠ Its app registry and launcher items are retired with the
+# search over them (ADR 0004): fourteen names that nothing could start. The launcher is launcher.cyr's.
 fn shell_new(): i64 {
     var sh = alloc(SH_SZ);
     if (sh == 0) { return 0; }
@@ -313,14 +185,9 @@ fn shell_new(): i64 {
     var st = shell_status_new(0 - 1, 0 - 1, 0 - 1, shell_battery_none(), SH_NetStatus.SH_NET_UNKNOWN, 0);
     if (st == 0) { return 0; }
     store64(sh + SH_STATUS, st);
-    store64(sh + SH_ITEMS, vec_new());
-    store64(sh + SH_REGISTRY, map_new());
     store64(sh + SH_LOCKED, 0);
     store64(sh + SH_PANEL, 1);
     store64(sh + SH_NEXT_NOTIF, 1);
-
-    shell_init_app_registry(sh);
-    shell_populate_launcher_items(sh);
     return sh;
 }
 
@@ -330,91 +197,12 @@ fn shell_notes_serial(): i64 { return sh_notes_ser; }
 
 fn shell_notifs(sh)    { return load64(sh + SH_NOTIFS); }
 fn shell_status(sh)    { return load64(sh + SH_STATUS); }
-fn shell_items(sh)     { return load64(sh + SH_ITEMS); }
-fn shell_registry(sh)  { return load64(sh + SH_REGISTRY); }
 
 # shell_next_notif_id: mint a fresh monotonic notification id (parity: Uuid::new_v4).
 fn shell_next_notif_id(sh): i64 {
     var id = load64(sh + SH_NEXT_NOTIF);
     store64(sh + SH_NEXT_NOTIF, id + 1);
     return id;
-}
-
-# shell_registry_put: helper — insert one AppEntry keyed by its id cstr.
-fn shell_registry_put(sh, id, name, icon, category, is_ai): i64 {
-    var reg = load64(sh + SH_REGISTRY);
-    var app = shell_app_new(id, name, icon, category, is_ai);
-    if (app == 0) { return 0 - 1; }
-    map_set(reg, id, app);
-    return 0;
-}
-
-# rust: initialize_app_registry — 14 entries (order matches rust array).
-# ⛔ ENTRY 0 IS "terminal", NOT THE COMMAND PALETTE. The palette was a renamed apps.rs window
-# (retired, ADR 0004); this registry is shell.rs's own list, and Rust registers a terminal here.
-fn shell_init_app_registry(sh): i64 {
-    shell_registry_put(sh, "terminal",      "Terminal",      "terminal",     SH_AppCategory.SH_CAT_SYSTEM,   1);
-    shell_registry_put(sh, "filemanager",   "File Manager",  "folder",       SH_AppCategory.SH_CAT_SYSTEM,   0);
-    shell_registry_put(sh, "settings",      "Settings",      "settings",     SH_AppCategory.SH_CAT_SYSTEM,   0);
-    shell_registry_put(sh, "agent-manager", "Agent Manager", "bot",          SH_AppCategory.SH_CAT_AI,       1);
-    shell_registry_put(sh, "audit-viewer",  "Audit Viewer",  "shield",       SH_AppCategory.SH_CAT_SYSTEM,   1);
-    shell_registry_put(sh, "model-manager", "Model Manager", "cpu",          SH_AppCategory.SH_CAT_AI,       1);
-    shell_registry_put(sh, "firefox",       "Firefox",       "firefox",      SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "chromium",      "Chromium",      "chromium",     SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "zen-browser",   "Zen Browser",   "zen-browser",  SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "brave",         "Brave",         "brave",        SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "librewolf",     "LibreWolf",     "librewolf",    SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "vivaldi",       "Vivaldi",       "vivaldi",      SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "falkon",        "Falkon",        "falkon",       SH_AppCategory.SH_CAT_INTERNET, 0);
-    shell_registry_put(sh, "midori",        "Midori",        "midori",       SH_AppCategory.SH_CAT_INTERNET, 0);
-    return 0;
-}
-
-# shell_launcher_desc: build "Launch <name>" description as a Str (rust:
-# format!("Launch {}", app.name)). name is a cstr pointer.
-fn shell_launcher_desc(name): i64 {
-    var prefix = str_from("Launch ");
-    var nm = str_from(name);
-    return str_cat(prefix, nm);
-}
-
-# shell_launcher_id: build "app-<id>" id as a Str (rust: format!("app-{}", app.id)).
-fn shell_launcher_id(id): i64 {
-    var prefix = str_from("app-");
-    var ids = str_from(id);
-    return str_cat(prefix, ids);
-}
-
-# rust: populate_launcher_items — one item per registered app, plus a
-# "Search Files" item. relevance_score 1.0 -> 1000, 0.8 -> 800.
-fn shell_populate_launcher_items(sh): i64 {
-    var reg = load64(sh + SH_REGISTRY);
-    var items = load64(sh + SH_ITEMS);
-    var apps = map_values(reg);
-    var n = vec_len(apps);
-    var i = 0;
-    # Launcher fields are stored uniformly as Str fat pointers so search
-    # (shell_str_lower_str / str_contains) can treat every field the same.
-    while (i < n) {
-        var app = vec_get(apps, i);
-        var lid = shell_launcher_id(shell_app_id(app));
-        var name = str_from(shell_app_name(app));
-        var desc = shell_launcher_desc(shell_app_name(app));
-        var icon = str_from(shell_app_icon(app));
-        var action = shell_action_new(SH_LauncherActionKind.SH_ACT_OPEN_APP, shell_app_id(app));
-        var it = shell_item_new(lid, name, desc, icon, app, action, 0, 1000);
-        vec_push(items, it);
-        i = i + 1;
-    }
-
-    var sfa = shell_action_new(SH_LauncherActionKind.SH_ACT_SEARCH_FILES, "");
-    var sf_id = str_from("search-files");
-    var sf_name = str_from("Search Files");
-    var sf_desc = str_from("Search for files on the system");
-    var sf_icon = str_from("search");
-    var sf = shell_item_new(sf_id, sf_name, sf_desc, sf_icon, 0, sfa, 0, 800);
-    vec_push(items, sf);
-    return 0;
 }
 
 # ================================================================
@@ -534,139 +322,6 @@ fn shell_get_notifications(sh): i64 {
 
 fn shell_notification_count(sh): i64 {
     return vec_len(load64(sh + SH_NOTIFS));
-}
-
-# ================================================================
-# Launcher search
-# ================================================================
-
-# shell_ascii_lower_byte: ASCII lowercase one byte ('A'..'Z' -> +32).
-fn shell_ascii_lower_byte(c): i64 {
-    var upper = ((c >= 65) && (c <= 90));
-    if (upper) { return c + 32; }
-    return c;
-}
-
-# shell_str_lower: allocate a new Str that is `s` (a cstr pointer)
-# ASCII-lowercased. rust: to_lowercase() (ASCII subset). -> Str.
-fn shell_str_lower(s): i64 {
-    var n = strlen(s);
-    var buf = alloc(n + 1);
-    if (buf == 0) { return str_from(""); }
-    var i = 0;
-    while (i < n) {
-        store8(buf + i, shell_ascii_lower_byte(load8(s + i)));
-        i = i + 1;
-    }
-    store8(buf + n, 0);
-    return str_new(buf, n);
-}
-
-# shell_str_lower_str: lowercase a Str (fat pointer). -> Str.
-fn shell_str_lower_str(s): i64 {
-    var n = str_len(s);
-    var data = str_data(s);
-    var buf = alloc(n + 1);
-    if (buf == 0) { return str_from(""); }
-    var i = 0;
-    while (i < n) {
-        store8(buf + i, shell_ascii_lower_byte(load8(data + i)));
-        i = i + 1;
-    }
-    store8(buf + n, 0);
-    return str_new(buf, n);
-}
-
-# rust: search_launcher — case-insensitive contains match on name/desc,
-# prefix boost (*1.5), sort by relevance desc. Returns a NEW vec of CLONED
-# matching *LauncherItem. Rust does `.cloned().collect()` then boosts the
-# clones, leaving the live launcher_items untouched — we clone each match
-# (shell_item_clone) and boost only the clone, so repeated searches never
-# compound the relevance of the shared items.
-#
-# query is a cstr pointer. -> vec of *LauncherItem (relevance-sorted).
-fn shell_search_launcher(sh, query): i64 {
-    var items = load64(sh + SH_ITEMS);
-    var n = vec_len(items);
-    var qlc = shell_str_lower(query);
-    var qlen = str_len(qlc);
-    var qempty = (qlen == 0);
-
-    var results = vec_new();
-    var i = 0;
-    while (i < n) {
-        var it = vec_get(items, i);
-        var name_lc = shell_str_lower_str(shell_item_name(it));
-        var desc_lc = shell_str_lower_str(shell_item_desc(it));
-        var in_name = str_contains(name_lc, qlc);
-        var in_desc = str_contains(desc_lc, qlc);
-        var hit = ((in_name == 1) || (in_desc == 1));
-        if (hit) {
-            var clone = shell_item_clone(it);
-            vec_push(results, clone);
-            # prefix boost: name starts with query -> *1.5 (permille * 3 / 2).
-            # Applied to the clone only; the live item keeps its base score.
-            if (qempty == 0) {
-                var pref = str_starts_with(name_lc, qlc);
-                if (pref == 1) {
-                    var rel = shell_item_relevance(clone);
-                    shell_item_set_relevance(clone, rel * 3 / 2);
-                }
-            }
-        }
-        i = i + 1;
-    }
-
-    shell_sort_by_relevance(results);
-    return results;
-}
-
-# shell_sort_by_relevance: descending insertion sort on relevance permille
-# (rust: sort_by relevance desc; stable enough for the small item set).
-fn shell_sort_by_relevance(v): i64 {
-    var n = vec_len(v);
-    var i = 1;
-    while (i < n) {
-        var cur = vec_get(v, i);
-        var cur_rel = shell_item_relevance(cur);
-        var j = i - 1;
-        var placed = 0;
-        while ((j >= 0) && (placed == 0)) {
-            var other = vec_get(v, j);
-            var other_rel = shell_item_relevance(other);
-            var swap = (other_rel < cur_rel);
-            if (swap) {
-                vec_set(v, j + 1, other);
-                j = j - 1;
-            } else {
-                placed = 1;
-            }
-        }
-        vec_set(v, j + 1, cur);
-        i = i + 1;
-    }
-    return 0;
-}
-
-# ================================================================
-# App launch + registry
-# ================================================================
-
-# rust: launch_app — must exist in registry. -> SH_OK / SH_ERR_APP_NOT_FOUND.
-fn shell_launch_app(sh, app_id): i64 {
-    var reg = load64(sh + SH_REGISTRY);
-    var has = map_has(reg, app_id);
-    if (has == 0) { return SH_Err.SH_ERR_APP_NOT_FOUND; }
-    return SH_Err.SH_OK;
-}
-
-# shell_registry_get: fetch an *AppEntry by id, or 0.
-fn shell_registry_get(sh, app_id): i64 {
-    return map_get(load64(sh + SH_REGISTRY), app_id);
-}
-
-fn shell_registry_count(sh): i64 {
-    return map_size(load64(sh + SH_REGISTRY));
 }
 
 # ================================================================

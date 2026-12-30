@@ -1,21 +1,33 @@
-# aethersafha launcher test — the pure half of the application launcher.
-#
-# ⭐ EVERYTHING ASSERTED HERE RUNS WITHOUT A COMPOSITOR, A KERNEL OR A SCREEN, which is the reason
-# `src/launcher.cyr` was split the way it was. The two impure edges — minting a `#97` channel and
-# spawning the client, and painting the panel — live in `main.cyr`; if the registry, the selection
-# semantics or the geometry lived there too, none of it could be tested anywhere but on iron.
-# Stdlib + [deps.*] auto-included via cyrius.cyml.
-# ⚠ input.cyr reaches into the window/compositor types (WinState, win_*, comp_*), so its own
-# dependencies come along — the launcher itself needs none of them.
+# aethersafha — the launcher: what is found and where it stands, each key and click, what it says on the screen, and what a
+# program is started with (src/launcher.cyr, src/acts.cyr).
 include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/sysprobe.cyr"
 include "src/geom.cyr"
 include "src/window.cyr"
 include "src/compositor.cyr"
-include "src/input.cyr"      # HidUsage — the launcher keys are real usage codes, not private constants
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
 include "src/launcher.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "tests/read_text.cyr"
 
-fn t_gt(a, b): i64 { if (a > b) { return 1; } return 0; }
-fn t_ge(a, b): i64 { if (a >= b) { return 1; } return 0; }
+var T_W = 1280;
+var T_H = 800;
+var t_s[256];                  # module scope: 2048 bytes
+
 fn t_le(a, b): i64 { if (a <= b) { return 1; } return 0; }
 
 # The idx-th `KEY=VALUE` entry of a packed env blob `len` bytes long, or 0 if it has fewer.
@@ -82,133 +94,579 @@ fn t_long_path(n): i64 {
     return p;
 }
 
-fn main() {
-    alloc_init();
-
-    test_group("launcher — the registry");
+# The programs of an image that has them all.
+fn t_programs(): i64 {
     lnch_reset();
-    assert_eq(lnch_count(), 0, "a fresh launcher lists nothing");
-    # ⛔ AND IT REFUSES TO OPEN ON NOTHING. A panel with no rows that still eats every key until Escape
-    # is indistinguishable from a hung desktop — and an image staged with no apps produces exactly that.
-    assert_eq(lnch_openp(), 0, "opening an EMPTY launcher is refused");
-    assert_eq(lnch_is_open(), 0, "  ...and it stays closed");
+    lnch_tell(lnch_register("/bin/puka", 9, "puka"), "Terminal", "terminal shell console");
+    lnch_tell(lnch_register("/bin/crab", 9, "crab"), "Files", "files folders");
+    lnch_tell(lnch_register("/bin/abacus", 11, "abacus"), "Calculator", "calculator units");
+    return lnch_register("/bin/jalwa gui", 14, "jalwa");
+}
 
-    assert_eq(lnch_register("/bin/puka", 9, "puka"), 0, "first app registers at index 0");
-    assert_eq(lnch_register("/bin/crab", 9, "crab"), 1, "second at index 1");
-    assert_eq(lnch_count(), 2, "both are listed");
-    assert_eq(lnch_path_at(0), "/bin/puka", "path round-trips");
-    assert_eq(lnch_plen_at(0), 9, "the stored LENGTH round-trips — #43 takes it explicitly");
-    assert_eq(lnch_name_at(1), "crab", "name round-trips");
-    # ⚠ Out-of-range reads answer 0 rather than walking off the table: the renderer iterates by index
-    # and a stale count would otherwise read whatever follows the array.
-    assert_eq(lnch_path_at(2), 0, "past the end reads 0, not garbage");
-    assert_eq(lnch_path_at(0 - 1), 0, "negative reads 0");
+fn t_put(at, s): i64 { memcpy(&t_s + at, s, strlen(s) + 1); return at + strlen(s); }
 
-    # ⛔ A DUPLICATE PATH IS REFUSED. Two identical rows let one keypress launch either, which looks
-    # like a spawn bug from the outside rather than a registry one.
-    assert_eq(lnch_register("/bin/puka", 9, "puka again"), 0 - 1, "the same PATH cannot register twice");
-    assert_eq(lnch_count(), 2, "  ...and the table is unchanged");
-    assert_eq(lnch_register("/bin/agnsh", 10, "puka"), 2, "but a repeated NAME is fine");
-    assert_eq(lnch_register(0, 9, "null"), 0 - 1, "a null path is refused");
-    assert_eq(lnch_register("/bin/x", 0, "zerolen"), 0 - 1, "a zero-length path is refused");
+# The names of the list as it stands, with a '/' after each, are `want`.
+fn t_list(c, want): i64 {
+    var name[AE_NAME_CAP_B];
+    var at = t_put(0, "");
+    var i = 0;
+    while (i < lnch_item_n()) {
+        at = t_put(at, lnch_item_name(&name, c, i));
+        at = t_put(at, "/");
+        i = i + 1;
+    }
+    if (streq(&t_s, want) == 0) { println(&t_s); }
+    return assert_eq(streq(&t_s, want), 1, want);
+}
 
-    test_group("launcher — open, select, close");
-    lnch_reset();
-    lnch_register("/bin/puka", 9, "puka");
-    lnch_register("/bin/crab", 9, "crab");
-    lnch_register("/bin/agnsh", 10, "agnsh");
-    assert_eq(lnch_openp(), 1, "opening a populated launcher succeeds");
-    assert_eq(lnch_is_open(), 1, "  ...and it is up");
-    assert_eq(lnch_selected(), 0, "  ...with the first row selected");
+# The usage that types `ch` on a US keyboard, and 256 beside it with Shift.
+fn t_usage(ch): i64 {
+    var u = 4;
+    while (u < 0x68) {
+        if (setu_key_char(u, 0, 0) == ch) { return u; }
+        if (setu_key_char(u, 1, 0) == ch) { return u + 256; }
+        u = u + 1;
+    }
+    return 0;
+}
 
-    assert_eq(lnch_key(HidUsage.HID_DOWN), LnchKey.LNCH_K_CONSUMED, "Down is consumed");
-    assert_eq(lnch_selected(), 1, "  ...and moves the selection");
-    lnch_key(HidUsage.HID_DOWN);
-    assert_eq(lnch_selected(), 2, "  ...again");
-    # ⛔ WRAPPING, NOT CLAMPING. Clamped, Down on the last row does nothing and reads as a dropped key.
-    lnch_key(HidUsage.HID_DOWN);
-    assert_eq(lnch_selected(), 0, "Down WRAPS off the end to the first row");
-    lnch_key(HidUsage.HID_UP);
-    assert_eq(lnch_selected(), 2, "Up wraps the other way");
+fn t_key(c, u): i64 {
+    var r = lnch_key(c, u & 255, 1, u >> 8, 0);
+    lnch_key(c, u & 255, 0, u >> 8, 0);
+    return r;
+}
 
-    assert_eq(lnch_key(HidUsage.HID_ESC), LnchKey.LNCH_K_CONSUMED, "Escape is consumed");
-    assert_eq(lnch_is_open(), 0, "  ...and closes the panel");
+fn t_type(c, s): i64 {
+    while (load8(s) != 0) { t_key(c, t_usage(load8(s))); s = s + 1; }
+    return 0;
+}
 
-    test_group("launcher — launching");
-    lnch_reset();
-    lnch_register("/bin/puka", 9, "puka");
-    lnch_register("/bin/crab", 9, "crab");
+# Opened anew, with `s` typed: the list is `want`.
+fn t_finds(c, s, want): i64 {
     lnch_openp();
-    lnch_key(HidUsage.HID_DOWN);
-    assert_eq(lnch_key(HidUsage.HID_ENTER), LnchKey.LNCH_K_LAUNCH, "Enter asks the caller to LAUNCH");
-    assert_eq(lnch_selected(), 1, "  ...the row that was highlighted");
-    assert_eq(lnch_path_at(lnch_selected()), "/bin/crab", "  ...which resolves to its path");
-    # ⛔ ENTER ALSO CLOSES. Left open, the panel sits over the window it just created and still eats
-    # keys — and the next Enter launches a SECOND copy of the same app.
-    assert_eq(lnch_is_open(), 0, "Enter closes the panel as well as launching");
+    lnch_build(c);
+    t_type(c, s);
+    assert_eq(streq(lnch_query(), s), 1, s);
+    return t_list(c, want);
+}
 
-    test_group("launcher — a closed launcher is inert");
-    # ⚠ THE NON-VACUITY THAT MATTERS FOR THE WHOLE FEATURE: if a closed launcher consumed keys, the
-    # desktop would silently stop responding to typing and every other binding would look broken.
+fn t_rules(): i64 {
+    test_group("launcher — how well a word finds a row");
+    var al = "shutdown halt";
+    assert_eq(lnch_rank("Power off", al, "power off"), 5, "its name");
+    assert_eq(lnch_rank("Power off", al, "POWER OFF"), 5, "  in capitals");
+    assert_eq(lnch_rank("Power off", al, "  power off "), 5, "  with blanks around it");
+    assert_eq(lnch_rank("Power off", al, "halt"), 4, "another word for it");
+    assert_eq(lnch_rank("Power off", al, "shutdown"), 4, "  the first of them");
+    assert_eq(lnch_rank("Power off", al, "power"), 3, "the beginning of its name");
+    assert_eq(lnch_rank("Power off", al, "p"), 3, "  one letter of it");
+    assert_eq(lnch_rank("Power off", al, "off"), 2, "a word of it");
+    assert_eq(lnch_rank("Power off", al, "o"), 2, "  the beginning of one");
+    assert_eq(lnch_rank("Power off", al, "shut"), 2, "  or of another word for it");
+    assert_eq(lnch_rank("Power off", al, "ower"), 1, "anywhere in its name");
+    assert_eq(lnch_rank("Power off", al, "down"), 0, "in the middle of another word it is not");
+    assert_eq(lnch_rank("Power off", al, "powers"), 0, "nor what goes on where the name has ended");
+    assert_eq(lnch_rank("Power off", al, "power offf"), 0, "  at its end either");
+    assert_eq(lnch_rank("Power off", al, "off power"), 1, "each word by itself");
+    assert_eq(lnch_rank("Power off", al, "halt pow"), 1, "  another word for it among them");
+    assert_eq(lnch_rank("Power off", al, "power x"), 0, "  and all of them have to be there");
+    assert_eq(lnch_rank("Power off", al, ""), 1, "nothing finds everything");
+    assert_eq(lnch_rank("Power off", al, "   "), 1, "  and so do blanks");
+    assert_eq(lnch_rank("Power off", "", "halt"), 0, "without another word there is none");
+    assert_eq(lnch_rank("offoff", "", "off"), 3, "the best place counts and not the last");
+    assert_eq(lnch_rank("x off", "off", "off"), 4, "  also between a name and another word");
+    return assert_eq(lnch_rank("é tude", "", "é"), 3, "letters of more than one byte are as they are");
+}
+
+fn t_lists(): i64 {
+    test_group("launcher — what is in the list, and in which order");
+    t_programs();
+    lv_power = 0;
+    var c = comp_new();
+    t_finds(c, "", "puka/crab/abacus/jalwa/Next theme/Quit the desktop/");
+    lv_power = 1;
+    var a = comp_create_window(c, 40, 80, 100, 60, "puka");
+    t_finds(c, "", "puka/crab/abacus/jalwa/puka/Close this window/Maximize this window/Put this window away/Next theme/Quit the desktop/Restart the machine/Power off/");
+    comp_create_window(c, 40, 80, 100, 60, "crab");
+    comp_create_window(c, 40, 80, 100, 60, "puka");
+    # ⛔ Programs first with nothing typed: the harnesses open it and press Down and Enter, which is crab.
+    t_finds(c, "", "puka/crab/abacus/jalwa/puka/crab/puka 2/Previous window/Close this window/Maximize this window/Put this window away/Next theme/Quit the desktop/Restart the machine/Power off/");
+    # An open window stands ahead of the program it is of, where both are found as well.
+    t_finds(c, "p", "puka/puka 2/puka/Previous window/Put this window away/Power off/Quit the desktop/");
+    t_finds(c, "puka", "puka/puka/puka 2/");
+    assert_eq(lnch_item_kind(0), LnchKind.LK_WIN, "  the window that is called that, then the program");
+    assert_eq(lnch_item_kind(1), LnchKind.LK_PROG, "  and then the window whose name goes on");
+    t_finds(c, "calc", "abacus/");
+    t_finds(c, "reboot", "Restart the machine/");
+    t_finds(c, "win", "Previous window/Close this window/Maximize this window/Put this window away/");
+    t_finds(c, "close win", "Close this window/");
+    t_finds(c, "minimize", "Put this window away/");
+    t_finds(c, "zzz", "");
+    assert_eq(lnch_key(c, HidUsage.HID_ENTER, 1, 0, 0), LnchKey.LNCH_K_CONSUMED, "Enter on an empty list does nothing");
+    assert_eq(lnch_is_open(), 1, "  and it stays up");
+    t_key(c, HidUsage.HID_DOWN);
+    t_key(c, HidUsage.HID_TAB);
+    assert_eq(lnch_selected(), 0, "  nor do Down and Tab");
+    # What there is nothing to do for is not there.
+    while (comp_count(c) > 0) { comp_close_window(c, win_id(comp_get(c, 0))); }
+    t_finds(c, "window", "");
+    lv_power = 0;
+    t_finds(c, "power", "");
+    assert_neq(a, 0, "(there was a window)");
+    # More rows than there is room for.
+    var d = comp_new();
+    var i = 0;
+    while (i < 50) { comp_create_window(d, 40, 80, 100, 60, "w"); i = i + 1; }
     lnch_reset();
-    lnch_register("/bin/puka", 9, "puka");
-    assert_eq(lnch_is_open(), 0, "precondition: closed");
-    assert_eq(lnch_key(HidUsage.HID_DOWN), LnchKey.LNCH_K_NONE, "Down passes through when closed");
-    assert_eq(lnch_key(HidUsage.HID_ENTER), LnchKey.LNCH_K_NONE, "Enter passes through when closed");
-    assert_eq(lnch_key(HidUsage.HID_ESC), LnchKey.LNCH_K_NONE, "Escape passes through — QUIT still works");
-    # ⛔ ESCAPE IS THE COMPOSITOR'S QUIT. If the launcher swallowed it while closed, the desktop could
-    # never be exited — the single worst outcome of getting this predicate backwards.
-
-    test_group("launcher — an open launcher swallows unrelated keys");
+    var p[16];
+    i = 0;
+    while (i < LNCH_MAX) {
+        memcpy(&p, "/bin/a", 7);
+        store8(&p + 6, 48 + i / 10);
+        store8(&p + 7, 48 + i % 10);
+        store8(&p + 8, 0);
+        assert_eq(lnch_register(&p, 8, &p + 5), i, "a program");
+        i = i + 1;
+    }
+    assert_eq(lnch_register("/bin/one-more", 13, "x"), 0 - 1, "one more is refused");
     lnch_openp();
-    assert_eq(lnch_key(HidUsage.HID_TAB), LnchKey.LNCH_K_CONSUMED, "TAB does not cycle windows behind the panel");
-    assert_eq(lnch_key(HidUsage.HID_F4), LnchKey.LNCH_K_CONSUMED, "F4 does not close a window behind the panel");
-    assert_eq(lnch_is_open(), 1, "  ...and neither closes the launcher");
-    lnch_key(HidUsage.HID_ESC);
+    lnch_build(d);
+    assert_eq(lnch_item_n(), 64 + 50 + 6, "120 rows");
+    i = 0;
+    while (i < 20) { comp_create_window(d, 40, 80, 100, 60, "w"); i = i + 1; }
+    lnch_build(d);
+    return assert_eq(lnch_item_n(), 128, "with more than there is room for: 128, and nothing runs over");
+}
 
-    test_group("launcher — panel geometry");
+fn t_registry(): i64 {
+    test_group("launcher — the programs");
+    lnch_reset();
+    assert_eq(lnch_register("/bin/puka", 9, "puka"), 0, "the first");
+    assert_eq(lnch_register("/bin/puka", 9, "again"), 0 - 1, "the same path twice is one row");
+    assert_eq(lnch_register(0, 9, "x"), 0 - 1, "no path");
+    assert_eq(lnch_register("", 0, "x"), 0 - 1, "an empty one");
+    assert_eq(lnch_register("/x", 128, "x"), 0 - 1, "one longer than #43 takes");
+    assert_eq(lnch_count(), 1, "one row");
+    assert_eq(lnch_tell(5, "a", "b"), 0, "a row that is not there is told nothing");
+    assert_eq(lnch_tell(0 - 1, "a", "b"), 0, "  nor the answer of a refusal");
+    assert_eq(lnch_path_at(0 - 1) | lnch_path_at(1) | lnch_plen_at(1) | lnch_name_at(1), 0, "and it has no path, length or name");
+    # The names are copies: a file's texts are written over by the next file's.
+    var b[16];
+    memcpy(&b, "/bin/xyz", 9);
+    lnch_register(&b, 8, &b + 5);
+    memset(&b, 90, 8);
+    assert_eq(streq(lnch_name_at(1), "xyz"), 1, "a row keeps its own copy");
     lnch_reset();
     lnch_register("/bin/puka", 9, "puka");
-    lnch_register("/bin/crab", 9, "crab");
-    # Height follows the row count, so a 3-app desktop and a 1-app desktop do not share a panel size.
-    assert_eq(lnch_panel_h(), LNCH_PAD * 2 + 2 * LNCH_ROW_H, "height = padding + rows");
-    var h2 = lnch_panel_h();
-    lnch_register("/bin/agnsh", 10, "agnsh");
-    assert_eq(t_gt(lnch_panel_h(), h2), 1, "  ...and grows with another app");
-    # Centred horizontally; a third down rather than centred, so the list does not sit on the window
-    # it is about to be launched beside.
-    assert_eq(lnch_panel_x(2560), (2560 - LNCH_W) / 2, "centred horizontally");
-    assert_eq(t_gt(lnch_panel_y(1440), 0), 1, "placed below the top edge");
-    assert_eq(lnch_row_y(1440, 0), lnch_panel_y(1440) + LNCH_PAD, "row 0 sits after the padding");
-    assert_eq(lnch_row_y(1440, 1) - lnch_row_y(1440, 0), LNCH_ROW_H, "rows are one row-height apart");
-    # ⚠ A panel taller than the screen must not be placed off the top — a launcher you cannot see is
-    # worse than one that overflows the bottom, because Escape is the only way out and it is invisible.
-    assert_eq(lnch_panel_y(10), 0, "an over-tall panel clamps to the top edge, never negative");
+    lnch_keep();
+    lnch_register("/usr/bin/a", 10, "a");
+    lnch_unread();
+    assert_eq(lnch_count(), 1, "the ones from files go when they are read anew, and the others stay");
+    # A window's title outlives its row.
+    memcpy(&b, "abc", 4);
+    var t = lnch_title(&b);
+    memcpy(&b, "xyz", 4);
+    assert_eq(streq(t, "abc"), 1, "a title stays what it was");
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 100) { lnch_title("abc"); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "  and the same one again costs nothing");
+    var long = "a name that is much longer than the sixty-three bytes a row has room for, é";
+    lnch_register("/bin/long", 9, long);
+    assert_eq(strlen(lnch_name_at(1)), 63, "a long name is cut");
+    return assert_eq(lnch_find("puka"), 0, "and one is found by its name");
+}
 
-    test_group("launcher — ⛔ THE PANEL MUST REGISTER DAMAGE, or the frame flashes");
-    # ⛔⛔ THE 2026-08-18 BURN: "f2 brought up launcher but started flashing background".
-    # `render_launcher` paints the panel every frame, but launcher.cyr registered NO damage — and NO
-    # WINDOW MOVES when it opens. So `rend_band_compute` banded the frame to whatever the windows
-    # produced and the `#39` blit copied only that: the panel was drawn into the framebuffer and then
-    # partially not copied to the screen, frame after frame.
-    # ⚠ Asserted on the RETIRE UNION, which is what carries a region that changed without a window
-    # moving — the same mechanism F4-close, F6-minimize and un-maximize each needed.
-    comp_retire_clear();
-    assert_eq(comp_retire_valid(), 0, "nothing retired yet");
-    var sw = 1280;
-    var sh = 800;
-    comp_retire_add(lnch_panel_x(sw), lnch_panel_y(sh), lnch_panel_w(), lnch_panel_h());
-    assert_eq(comp_retire_valid(), 1, "the launcher panel rect is retired");
-    # The retired union must actually COVER the panel — a union that misses it repaints nothing.
-    assert_eq(t_le(comp_retire_x(), lnch_panel_x(sw)), 1, "union starts at or left of the panel");
-    assert_eq(t_le(comp_retire_y(), lnch_panel_y(sh)), 1, "  ...at or above it");
-    assert_eq(t_ge(comp_retire_x() + comp_retire_w(), lnch_panel_x(sw) + lnch_panel_w()), 1,
-      "  ...and reaches its right edge");
-    assert_eq(t_ge(comp_retire_y() + comp_retire_h(), lnch_panel_y(sh) + lnch_panel_h()), 1, "  ...and its bottom");
-    # ⚠ The panel must be ON SCREEN for any of this to matter.
-    assert_eq(t_ge(lnch_panel_x(sw), 0), 1, "panel starts on screen");
-    assert_eq(t_le(lnch_panel_x(sw) + lnch_panel_w(), sw), 1, "  ...and ends on screen");
+fn t_keys(): i64 {
+    test_group("launcher — the keys");
+    t_programs();
+    lv_power = 1;
+    var c = comp_new();
+    assert_eq(lnch_key(c, HidUsage.HID_DOWN, 1, 0, 0), LnchKey.LNCH_K_NONE, "shut, no key is its own");
+    lnch_open_by(HidUsage.HID_F2);
+    # ⛔ Held, the key repeats.
+    assert_eq(lnch_key(c, HidUsage.HID_F2, 1, 0, 1), LnchKey.LNCH_K_CONSUMED, "the press that opened it goes on");
+    t_key(c, t_usage(112));
+    lnch_key(c, HidUsage.HID_F2, 1, 0, 1);
+    assert_eq(strlen(lnch_query()), 1, "⛔ and takes nothing back that was typed");
+    lnch_key(c, HidUsage.HID_F2, 0, 0, 1);
+    t_key(c, HidUsage.HID_DOWN);
+    lnch_key(c, HidUsage.HID_F2, 1, 0, 1);
+    assert_eq(lnch_is_open(), 1, "Ctrl+F2 again");
+    assert_eq((strlen(lnch_query()) == 0) & (lnch_selected() == 0), 1, "  starts over");
+    lnch_key(c, HidUsage.HID_F2, 0, 0, 1);
+    lnch_openp();
+    assert_eq(lnch_key(c, HidUsage.HID_Q, 1, 0, 1), LnchKey.LNCH_K_CONSUMED, "any other Ctrl key is swallowed");
+    assert_eq(strlen(lnch_query()), 0, "  and types nothing");
+    assert_eq(t_key(c, HidUsage.HID_DOWN), LnchKey.LNCH_K_CONSUMED, "Down");
+    assert_eq(lnch_selected(), 1, "  the second row");
+    t_key(c, HidUsage.HID_UP);
+    t_key(c, HidUsage.HID_UP);
+    assert_eq(lnch_selected(), lnch_item_n() - 1, "Up from the first is the last");
+    t_key(c, HidUsage.HID_DOWN);
+    assert_eq(lnch_selected(), 0, "  and round");
+    t_key(c, HidUsage.HID_DOWN);
+    assert_eq(t_key(c, HidUsage.HID_ENTER), LnchKey.LNCH_K_RUN, "Enter");
+    assert_eq(lnch_is_open(), 0, "  shuts it");
+    assert_eq((lnch_run_kind == LnchKind.LK_PROG) & (lnch_run_id == 1), 1, "  and it is crab: open, Down, Enter");
+    # What is typed.
+    lnch_openp();
+    t_key(c, HidUsage.HID_DOWN);
+    t_key(c, t_usage(112));
+    assert_eq(lnch_selected(), 0, "a letter: the first row is marked again");
+    t_type(c, "Ow e_7:");
+    assert_eq(streq(lnch_query(), "pOw e_7:"), 1, "letters, capitals, a blank, figures and signs");
+    t_key(c, HidUsage.HID_BACKSPACE);
+    t_key(c, HidUsage.HID_BACKSPACE);
+    assert_eq(streq(lnch_query(), "pOw e_"), 1, "Backspace takes one back");
+    var i = 0;
+    while (i < 20) { t_key(c, HidUsage.HID_BACKSPACE); i = i + 1; }
+    assert_eq(strlen(lnch_query()), 0, "  down to none");
+    assert_eq(lnch_item_n() > 4, 1, "  and everything is there again");
+    t_key(c, t_usage(32));
+    assert_eq(strlen(lnch_query()), 0, "a blank ahead of everything is none");
+    i = 0;
+    while (i < 80) { t_key(c, t_usage(97)); i = i + 1; }
+    assert_eq(strlen(lnch_query()), LNCH_Q_MAX, "forty letters is all it takes");
+    t_key(c, 0xE1);
+    t_key(c, 0x3A);
+    assert_eq(strlen(lnch_query()), LNCH_Q_MAX, "Shift by itself and F1 type nothing");
+    lnch_openp();
+    lnch_key(c, t_usage(97), 0, 0, 0);
+    assert_eq(strlen(lnch_query()), 0, "nor does letting a key go");
+    # Tab writes the row that is marked.
+    lnch_openp();
+    t_type(c, "po");
+    t_key(c, HidUsage.HID_TAB);
+    assert_eq(streq(lnch_query(), "Power off"), 1, "Tab: the row's name is in the field");
+    assert_eq((lnch_item_kind(lnch_selected()) == LnchKind.LK_ACT) & (lnch_item_id(lnch_selected()) == Act.ACT_OFF), 1, "  and it is marked");
+    # ⛔ The mark stays on its row when the list changes under it.
+    comp_create_window(c, 40, 80, 100, 60, "puka");
+    var b = comp_create_window(c, 40, 80, 100, 60, "puka");
+    lnch_openp();
+    t_type(c, "puka");
+    t_key(c, HidUsage.HID_DOWN);
+    assert_eq(lnch_item_kind(lnch_selected()), LnchKind.LK_PROG, "the program puka is marked, the second row");
+    comp_close_window(c, win_id(comp_get(c, 0)));
+    lnch_build(c);
+    assert_eq(lnch_item_kind(lnch_selected()), LnchKind.LK_PROG, "a window ahead of it closes: it is still the program");
+    assert_eq(lnch_selected(), 0, "  now the first row");
+    t_key(c, HidUsage.HID_DOWN);
+    comp_close_window(c, win_id(b));
+    lnch_build(c);
+    assert_eq(lnch_selected(), 0, "the marked one closes: the last one there is");
+    t_key(c, HidUsage.HID_ESC);
+    assert_eq(lnch_is_open(), 0, "Esc: back");
+    lnch_openp();
+    assert_eq(strlen(lnch_query()), 0, "opened anew nothing is typed");
+    return lnch_close();
+}
 
+fn t_acts(): i64 {
+    test_group("launcher — a key and its row are one thing");
+    var a = 0;
+    var keys = 0;
+    while (a < ACT_COUNT) {
+        assert_eq(strlen(act_name(a)) > 0, 1, act_name(a));
+        var u = act_usage(a);
+        if (u != 0) {
+            keys = keys + 1;
+            assert_eq(act_of_key(u), a, "  no other one has its key");
+            var ev = bhumi_key_event(1, u);
+            assert_eq(input_map(ev, 1), act_input(a), "  which does it");
+            if (act_input(a) == InputAction.IA_NONE) { assert_neq(input_chrome_key(ev, 1), ChromeKey.CHROME_NONE, "  as chrome"); }
+            assert_eq(input_map(ev, 0), InputAction.IA_NONE, "  with Ctrl only");
+        }
+        a = a + 1;
+    }
+    assert_eq(keys, 11, "eleven keys");
+    var k[16];
+    assert_eq(streq(act_key_into(&k, Act.ACT_PREVIOUS), "Ctrl+Tab"), 1, "Ctrl+Tab");
+    assert_eq(streq(act_key_into(&k, Act.ACT_QUIT), "Ctrl+Q"), 1, "Ctrl+Q");
+    assert_eq(streq(act_key_into(&k, Act.ACT_THEME), "Ctrl+F3"), 1, "Ctrl+F3");
+    assert_eq(streq(act_key_into(&k, Act.ACT_DOWN), "Ctrl+F10"), 1, "Ctrl+F10");
+    assert_eq(streq(act_key_into(&k, Act.ACT_OFF), ""), 1, "and power off has none");
+    assert_eq(act_of_key(0), 0 - 1, "no key is no act");
+    return assert_eq(act_of_key(HidUsage.HID_ESC), 0 - 1, "nor is Esc");
+}
+
+# Press and let go at (x, y). -> what the press was.
+fn t_click(c, x, y): i64 {
+    input_ptr_set(x, y);
+    route_pointer(c, bhumi_button_event(1, 1), T_W, T_H);
+    var k = route_out_kind(0) * 16 + route_out_x(0);
+    if (route_out_kind(0) != RouteAct.RA_LAUNCHER) { k = route_out_kind(0) * 16; }
+    route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(route_out_kind(0) == RouteAct.RA_CLIENT_CLICK, 0, "  its release is no client's");
+    return k;
+}
+
+# The pieces, each by itself.
+fn t_pieces(): i64 {
+    test_group("launcher — two columns in one line, a text that is cut, and what can be done now");
+    var s[64];
+    assert_eq(streq(lnch__line(&s, "desktop", "Ctrl+Q", 20), "desktop       Ctrl+Q"), 1, "the key ends at the last cell");
+    assert_eq(streq(lnch__line(&s, "desktop, asks first", "Ctrl+Q", 20), "desktop, asks Ctrl+Q"), 1, "  and what stands before it ends a cell ahead");
+    assert_eq(streq(lnch__line(&s, "open window", "", 14), "open window   "), 1, "with no key it is blanks to the end");
+    assert_eq(streq(lnch__line(&s, "caf\xC3\xA9s", "", 4), "caf\xC3\xA9"), 1, "cells are characters");
+    lnch__copy(&s, "caf\xC3\xA9", 5);
+    assert_eq(streq(&s, "caf"), 1, "a text that does not fit ends with a whole character");
+    lnch__copy(&s, "caf\xC3\xA9", 6);
+    assert_eq(strlen(&s), 5, "  and one that just fits is whole");
+    lnch__copy(&s, 0, 8);
+    assert_eq(load8(&s), 0, "none is empty");
+    # What the list offers is what there is to do.
+    var c = comp_new();
+    assert_eq(act_is_on(c, Act.ACT_CLOSE) | act_is_on(c, Act.ACT_WIDE) | act_is_on(c, Act.ACT_AWAY) | act_is_on(c, Act.ACT_PREVIOUS), 0,
+      "with no window there is none to close, to maximize, to put away or to go back to");
+    assert_eq(act_is_on(c, Act.ACT_THEME) & act_is_on(c, Act.ACT_QUIT), 1, "  but a theme to change and a desktop to quit");
+    comp_create_window(c, 40, 80, 100, 60, "w");
+    assert_eq(act_is_on(c, Act.ACT_CLOSE) & act_is_on(c, Act.ACT_WIDE) & act_is_on(c, Act.ACT_AWAY), 1, "with one there is");
+    assert_eq(act_is_on(c, Act.ACT_PREVIOUS), 0, "  and none before it");
+    comp_create_window(c, 60, 90, 100, 60, "w");
+    assert_eq(act_is_on(c, Act.ACT_PREVIOUS), 1, "with two there is that as well");
+    var power = lv_power;
+    lv_power = 0;
+    assert_eq(lv_can_stop() | act_is_on(c, Act.ACT_RESTART) | act_is_on(c, Act.ACT_OFF), 0, "where the desktop cannot stop the machine it does not offer to");
+    assert_eq(lv_rows(), 1, "  nor does the Leave panel");
+    lv_power = 1;
+    assert_eq(lv_can_stop() & act_is_on(c, Act.ACT_RESTART) & act_is_on(c, Act.ACT_OFF), 1, "where it can it does");
+    assert_eq(lv_rows(), 3, "  and so does the Leave panel");
+    lv_power = power;
+    # Every other word for an act is a word: no blank at an end, none twice, and none that is its name already.
+    var a = 0;
+    while (a < ACT_COUNT) {
+        var w = act_alias(a);
+        var n = strlen(w);
+        var ok = 1;
+        if (n > 0) { ok = (load8(w) != 32) & (load8(w + n - 1) != 32) & (streq(w, act_name(a)) == 0); }
+        var i = 1;
+        while (i < n) { if ((load8(w + i) == 32) && (load8(w + i - 1) == 32)) { ok = 0; } i = i + 1; }
+        assert_eq(ok, 1, act_name(a));
+        a = a + 1;
+    }
+    return 0;
+}
+
+fn t_mouse(): i64 {
+    test_group("launcher — the mouse");
+    t_programs();
+    lv_power = 1;
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(T_W, T_H);
+    var win = comp_create_window(c, 0, 60, T_W, T_H - 100, "puka");
+    var did = RouteAct.RA_LAUNCHER * 16 + LnchKey.LNCH_K_CONSUMED;
+    var ran = RouteAct.RA_LAUNCHER * 16 + LnchKey.LNCH_K_RUN;
+    render_desktop(d, fb);
+    assert_eq(t_click(c, 0, 0), did, "a click in the corner of the screen, on the mark");
+    assert_eq(lnch_is_open(), 1, "  opens it");
+    render_desktop(d, fb);
+    assert_eq(t_click(c, PANEL_MARK_W - 1, PANEL_H - 1), did, "another, on the mark's last pixel");
+    assert_eq(lnch_is_open(), 0, "  shuts it");
+    assert_eq(t_click(c, PANEL_MARK_W, 5) == did, 0, "the hairline beside it is not it");
+    assert_eq(t_click(c, 0, PANEL_H) == did, 0, "nor is the row under the panel");
+    assert_eq(lnch_is_open(), 0, "  no");
+    # A row.
+    lnch_openp();
+    render_desktop(d, fb);
+    var x = lnch_panel_x(T_W);
+    var y = lnch_row_y(T_H, 0);
+    input_ptr_set(x + 50, y + 2 * LNCH_ROW_H + 3);
+    route_pointer(c, bhumi_motion_event(1, 0), T_W, T_H);
+    assert_eq(lnch_selected(), 2, "the pointer on the third row marks it");
+    assert_eq(route_out_n(), 1, "⛔ and the window under it hears nothing of it");
+    route_pointer(c, bhumi_scroll_event(0 - 1), T_W, T_H);
+    assert_eq(lnch_selected(), 3, "the wheel towards the hand: one on");
+    route_pointer(c, bhumi_scroll_event(1), T_W, T_H);
+    assert_eq(lnch_selected(), 2, "  and back");
+    assert_eq(route_out_n(), 0, "  which is no window's");
+    route_pointer(c, bhumi_button_event(2, 2), T_W, T_H);
+    assert_eq(route_out_kind(0) == RouteAct.RA_CLIENT_CLICK, 0, "a right press is no window's");
+    route_pointer(c, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(lnch_is_open(), 1, "  and does nothing");
+    var row = 0;
+    while (row < LNCH_SEEN) {
+        lnch_openp();
+        render_desktop(d, fb);
+        assert_eq(t_click(c, x, y + row * LNCH_ROW_H), ran, "a click on a row's first pixel does it");
+        assert_eq((lnch_run_kind == lnch_item_kind(row)) & (lnch_run_id == lnch_item_id(row)), 1, "  that row");
+        lnch_openp();
+        render_desktop(d, fb);
+        assert_eq(t_click(c, x + LNCH_W - 1, y + row * LNCH_ROW_H + LNCH_ROW_H - 1), ran, "and one on its last");
+        assert_eq(lnch_run_id, lnch_item_id(row), "  too");
+        row = row + 1;
+    }
+    lnch_openp();
+    render_desktop(d, fb);
+    assert_eq(t_click(c, x + 5, y - 1), did, "over the first row");
+    assert_eq(t_click(c, x + 5, y + LNCH_SEEN * LNCH_ROW_H), did, "  and under the last");
+    assert_eq(lnch_is_open(), 1, "  there is nothing to do");
+    # Fewer rows than there is room for.
+    t_type(c, "calc");
+    render_desktop(d, fb);
+    t_click(c, x + 5, y + LNCH_ROW_H);
+    assert_eq(lnch_is_open(), 1, "a row that is empty does nothing");
+    # Beside it.
+    assert_eq(t_click(c, x - 1, y), did, "a click beside it");
+    assert_eq(lnch_is_open(), 0, "  shuts it");
+    lnch_openp();
+    render_desktop(d, fb);
+    t_click(c, x + 5, lnch_panel_y(T_H) + LNCH_H);
+    assert_eq(lnch_is_open(), 0, "and one under it");
+    # ⭐ The panel's own places are what they are with it up.
+    var other = comp_create_window(c, 300, 300, 100, 60, "crab");
+    lnch_openp();
+    render_desktop(d, fb);
+    t_click(c, wl_x(0) + 3, 5);
+    assert_eq(comp_focused_id(c), win_id(win), "a click on a window's name goes to it");
+    assert_eq(lnch_is_open(), 0, "  and shuts it");
+    lnch_openp();
+    render_desktop(d, fb);
+    t_click(c, T_W - 1, 0);
+    assert_eq((lnch_is_open() == 0) & (lv_is_open() == 1), 1, "a click on Leave takes its place");
+    lv_close();
+    lnch_openp();
+    render_desktop(d, fb);
+    t_click(c, T_W - 200, 5);
+    assert_eq(lnch_is_open(), 0, "and one on the clock shuts it");
+    assert_neq(other, 0, "(the other one was there)");
+    render_desktop(d, fb);
+    return assert_eq(lnch_row_at(x + 5, y + 3), 0 - 1, "shut, no row is under the pointer");
+}
+
+# Everything it says, line by line with '/' between them, into `t_s`.
+fn t_read(fb): i64 {
+    var at = 0;
+    var x = lnch_panel_x(bhumi_fb_width(fb));
+    var y = lnch_panel_y(bhumi_fb_height(fb)) + 3;
+    var end = lnch_panel_y(bhumi_fb_height(fb)) + LNCH_H - FONT_H;
+    while (y < end) {
+        var n = rt_line(&t_s + at, fb, x + LNCH_PAD, x + lnch_panel_w(bhumi_fb_width(fb)), y);
+        # A hairline reads as a dash.
+        if ((n == 1) && ((load8(&t_s + at) == 45) || (load8(&t_s + at) == 95))) { n = 0; }
+        if (n > 0) {
+            at = at + n;
+            store8(&t_s + at, 47);
+            at = at + 1;
+            y = y + FONT_H;
+        } else { y = y + 1; }
+    }
+    store8(&t_s + at, 0);
+    return at;
+}
+
+fn t_says(d, fb, want): i64 {
+    render_desktop(d, fb);
+    t_read(fb);
+    var ok = streq(&t_s, want);
+    if (ok == 0) { println(&t_s); }
+    return assert_eq(ok, 1, want);
+}
+
+fn t_looks(): i64 {
+    test_group("launcher — what it says on the screen");
+    t_programs();
+    lv_power = 1;
+    ae_gpu_frame_ok = 0;
+    input_ptr_set(5, 700);
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(T_W, T_H);
+    lnch_openp();
+    t_says(d, fb, "Run or find/puka Terminal/crab Files/abacus Calculator/jalwa program/Next theme desktop Ctrl+F3/Quit the desktop desktop, asks first Ctrl+Q/Restart the machine desktop, asks first/Power off desktop, asks first/Enter: do it Tab: fill in Esc: go back/");
+    comp_create_window(c, 20, 60, 100, 60, "puka");
+    win_minimize(comp_create_window(c, 20, 60, 100, 60, "crab"));
+    win_mark_gone(comp_create_window(c, 20, 60, 100, 60, "thoth"));
+    t_type(c, "a");
+    t_says(d, fb, "a/abacus Calculator/Put this window away desktop Ctrl+F6/puka open window/crab open window, put away/puka Terminal/crab Files/jalwa program/Maximize this window desktop Ctrl+F5/Enter: do it Tab: fill in Esc: go back 9 in all/");
+    # Going on past the last one in sight.
+    var i = 0;
+    while (i < 8) { t_key(c, HidUsage.HID_DOWN); i = i + 1; }
+    t_says(d, fb, "a/Put this window away desktop Ctrl+F6/puka open window/crab open window, put away/puka Terminal/crab Files/jalwa program/Maximize this window desktop Ctrl+F5/Restart the machine desktop, asks first/Enter: do it Tab: fill in Esc: go back 9 in all/");
+    t_key(c, HidUsage.HID_DOWN);
+    t_key(c, HidUsage.HID_DOWN);
+    render_desktop(d, fb);
+    assert_eq(lnch_top, 0, "round to the first one, and it is in sight");
+    lnch_openp();
+    t_type(c, "thoth");
+    t_says(d, fb, "thoth/thoth open window, program gone/Enter: do it Tab: fill in Esc: go back/");
+    lnch_openp();
+    t_type(c, "zzz");
+    t_says(d, fb, "zzz/Nothing is called that./Enter: do it Tab: fill in Esc: go back/");
+    # A narrow screen, and names that are too long for their column.
+    var nf = bhumi_fb_new(500, 400);
+    comp_create_window(c, 20, 60, 100, 60, "a window with a name that goes on and on");
+    lnch_openp();
+    t_type(c, "a window");
+    render_desktop(d, nf);
+    t_read(nf);
+    assert_eq(memeq(&t_s, "a window/a window with a na open window/", 37), 1, "on a screen of 500 the columns are narrower");
+    assert_eq(lnch_panel_x(500) >= 0, 1, "  and all of it is on the screen");
+    assert_eq(lnch_panel_x(500) + lnch_panel_w(500) <= 500, 1, "  to its right edge");
+    assert_eq(lnch_panel_y(600) + LNCH_H < 600, 1, "it fits a screen of 600 rows");
+
+    test_group("launcher — its colours, in each theme");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var ac = ae_bhumi(rupa_theme_accent(t));
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        lnch_openp();
+        t_type(c, "p");
+        render_desktop(d, fb);
+        var x = lnch_panel_x(T_W);
+        var y = lnch_panel_y(T_H);
+        var n = 0;
+        var yy = 0;
+        while (yy < T_H) {
+            var xx = 0;
+            while (xx < T_W) { if (bhumi_fb_get(fb, xx, yy) == ac) { n = n + 1; } xx = xx + 1; }
+            yy = yy + 1;
+        }
+        assert_eq(n, 2 * LNCH_W + 2 * FONT_H, rupa_theme_name(t));
+        assert_eq(bhumi_fb_get(fb, x + LNCH_PAD + FONT_ADV, y + 20), ac, "  the accent: along the top, and where the next letter goes");
+        assert_eq(bhumi_fb_get(fb, x + LNCH_W - 6, lnch_row_y(T_H, 0)), ink, "  what Enter does is a bar of ink");
+        assert_eq(bhumi_fb_get(fb, x + LNCH_W - 6, lnch_row_y(T_H, 1)), ae_bhumi(rupa_theme_panel(t)), "  the next one is not");
+        assert_eq(bhumi_fb_get(fb, 1, 1), ae_bhumi(rupa_theme_widget(t)), "  and the mark stands on another ground while it is up");
+        lnch_close();
+        render_desktop(d, fb);
+        assert_eq(bhumi_fb_get(fb, 1, 1), ae_bhumi(rupa_theme_panel(t)), "  shut, on the panel's");
+        th = th + 1;
+    }
+    ae_theme_select(0);
+    lnch_openp();
+    t_type(c, "p");
+    render_desktop(d, fb);
+    var h0 = alloc_used();
+    i = 0;
+    while (i < 60) { t_key(c, HidUsage.HID_DOWN); render_desktop(d, fb); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "60 frames of it: 0 B");
+
+    # ⛔ A GPU frame has room for 48 runs of text: sixteen windows, four notices and this.
+    var gd = desktop_new();
+    i = 0;
+    while (i < 16) { comp_create_window(desk_comp(gd), 40, 80, 200, 60, "puka"); i = i + 1; }
+    i = 0;
+    while (i < 6) {
+        shell_show_notification(desk_shell(gd), shell_notif_new(i + 1, "app", "title", "body", SH_NotifPriority.SH_PRIO_NORMAL, i, 0, 0));
+        i = i + 1;
+    }
+    ae_gpu_frame_ok = 1;
+    ae_pan_gpu = 1;
+    lnch_openp();
+    var lost = ae_text_dropped_get();
+    render_desktop(gd, fb);
+    assert_eq(ae_text_dropped_get() - lost, 0, "nothing is left out of a full desktop on a GPU frame");
+    println("runs of text:");
+    println_int(ae_text_count());
+    ae_gpu_frame_ok = 0;
+    ae_pan_gpu = 0;
+    return lnch_close();
+}
+
+fn t_starts(): i64 {
     test_group("launcher — `--spawn NAME` resolves by name, not by row (0.16.26)");
     lnch_reset();
     lnch_register("/bin/puka", 9, "puka");
@@ -273,9 +731,26 @@ fn main() {
     assert_eq(el, 552, "the worst case is 552 bytes");
     assert_eq(t_le(el, LNCH_ENV_CAP), 1, "  ...inside the kernel's 1024-byte cap");
     assert_eq(t_env_gate_ok(eb, el), 1, "  ...and passes the gate");
-
-    return assert_summary();
+    return 0;
 }
 
-var exit_code = main();
-syscall(60, exit_code);
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    ae_theme_select(0);
+    t_rules();
+    t_registry();
+    t_lists();
+    t_keys();
+    t_acts();
+    t_pieces();
+    t_mouse();
+    t_looks();
+    t_starts();
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

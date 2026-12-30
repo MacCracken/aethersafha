@@ -157,11 +157,11 @@ fn render_desktop(d, fb): i64 {
     var lnch_now = lnch_is_open();
     if (lnch_now == 1) {
         comp_retire_add(lnch_panel_x(bhumi_fb_width(fb)), lnch_panel_y(bhumi_fb_height(fb)),
-          lnch_panel_w(), lnch_panel_h());
+          lnch_panel_w(bhumi_fb_width(fb)), lnch_panel_h());
     }
     if (lnch_now == 0) { if (ae_lnch_was_open == 1) {
             comp_retire_add(lnch_panel_x(bhumi_fb_width(fb)), lnch_panel_y(bhumi_fb_height(fb)),
-              lnch_panel_w(), lnch_panel_h());
+              lnch_panel_w(bhumi_fb_width(fb)), lnch_panel_h());
         } }
     # ⭐ AND THE ACCENT MOVES WITH THE KEYS: the focused window's strip goes when the launcher opens and is back when it
     # closes. No window moves for that either, so its rows are retired on the frame it changes.
@@ -275,7 +275,7 @@ fn render_desktop(d, fb): i64 {
     # window they cannot type into and hide the list that is consuming their keystrokes.
     # ⚠ Below the CURSOR, though — see the note there. The pointer stays on top of everything.
     ae_mark_top();
-    render_launcher(fb);
+    render_launcher(fb, comp);
     render_leave(fb, comp);                    # the other one that takes the keys; never both at once
     # ⭐ THE CURSOR LAST — after every window and the shell panel, because a cursor that is not on top
     # of everything is not a cursor.
@@ -294,7 +294,7 @@ fn render_desktop(d, fb): i64 {
 fn desktop_initialize(d, now): i64 {
     var sh = desk_shell(d);
     var nid = shell_next_notif_id(sh);
-    var note = shell_notif_new(nid, "AGNOS Desktop", "Welcome to AGNOS", "Your AI-native desktop environment",
+    var note = shell_notif_new(nid, "AGNOS Desktop", "Welcome to AGNOS", "A General Networked Operating System",
       SH_NotifPriority.SH_PRIO_NORMAL, now, 0, 0);
     if (note == 0) { return 0 - 1; }
     shell_show_notification(sh, note);

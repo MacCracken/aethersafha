@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.5**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
+> **As of 0.19.6**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -13,15 +13,15 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 
 | way | what it does | where |
 |---|---|---|
-| **The launcher** | **Ctrl+F2** opens it; Up / Down select, Enter launches, Esc closes. Rows, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`) and `doom` (`/bin/doom`), each **only when its file in `/bin` exists**. `doom` needs its game data, `/DOOM1.WAD`, as well | the `lnch_register` block in `main()` |
+| **The launcher** | **Ctrl+F2** or a click on the mark in the corner opens it; typing narrows it, Up / Down / the wheel move, Enter or a click does the row, Esc or a click beside it goes back. Its programs, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`) and `doom` (`/bin/doom`), each **only when its file in `/bin` exists** (`doom` needs `/DOOM1.WAD` as well), then every other program that has **a `.desktop` file in `/usr/share/applications`**, by that file's name | the `lnch_register` block in `main()`; `prg_scan`, `src/programs.cyr` |
 | **`--spawn NAME`** (repeatable) | starts a registered app at boot, by its launcher name. No exit verdict — the desktop runs normally. An unknown name is logged and nothing starts | same block; `lnch_find` |
 | **`--clients`** | pre-spawns puka and crab and runs a bounded probe with an exit verdict. For harnesses; its shape is fixed | same block |
 
-- **Adding an app is one `lnch_register` line**, appended and gated on the binary being present — so the panel's
-  size and every existing row stay the same on an image that does not stage it (QEMU harnesses select by row).
+- **A program is added by its own file, and not here** ([`../guides/a-program-in-the-launcher.md`](../guides/a-program-in-the-launcher.md)). It is read when
+  the launcher opens. The rows above stand first and keep their order, because QEMU harnesses select by row.
 - The line form is `#43`'s: `PATH arg arg`, split on spaces, **no quoting**, at most 127 bytes and 16 tokens.
 - **Linux** is a different target, not a fallback: the compositor listens on an AF_UNIX `SOCK_SEQPACKET` socket
-  and a client connects. `--client PATH` spawns one with `SETU_SOCKET=<socket>` as its entire environment.
+  and a client connects. `--client PATH` spawns one with `SETU_SOCKET=<socket>` as its entire environment, and puts it into the launcher. No `.desktop` file is read there.
 
 **Where its window goes** is the desktop's to say: where the last window of its name was, else the next free step of the cascade, always
 whole on the screen where it fits (`plc_put`, `src/places.cyr`). The name is the launcher's, and a number for a second one, "puka 2".
@@ -51,19 +51,18 @@ Leave panel that has them. Without them a program shows no caret and no accent, 
 (`setu_srv_forward_key`, `src/setu_dispatch.cyr`.)
 
 **Claimed by the compositor — never delivered.** Every chrome key is a **Ctrl chord**
-(`input_map` and `input_chrome_key`, `src/input.cyr`):
+(the table is `src/acts.cyr`):
 
 | keys | does |
 |---|---|
 | Ctrl+Q | ask what to do: quit the desktop, and on agnos restart the machine or power off. Once more: quit |
 | Ctrl+Tab | focus the window used before this one; again with Ctrl held, the one before that |
-| Ctrl+F2 | open the application launcher |
+| Ctrl+F2 | open the launcher; once more, start it over |
 | Ctrl+F3 | cycle the desktop theme |
 | Ctrl+F4 · Ctrl+F5 · Ctrl+F6 | close · maximize · minimize the focused window |
 | Ctrl+F7 … Ctrl+F10 | move the focused window ← → ↑ ↓ |
 | **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
-| every key **press** while the launcher panel is open | the panel's own (Esc, Up, Down, Enter); releases still reach the client |
-| every key, press and release, while the Leave panel is open | the panel's own. So is every button press and the wheel; the release of a button that was down before still reaches its client |
+| every key, press and release, while the launcher or the Leave panel is open | the panel's own. So is every button press and the wheel; the release of a button that was down before still reaches its client |
 
 **Delivered bare: everything else** — Esc, Tab, F1–F12, arrows, Enter, letters, digits.
 

@@ -11,6 +11,7 @@
 include "src/winlist.cyr"
 include "src/leave.cyr"
 include "src/clock.cyr"
+include "src/mark.cyr"
 
 # --- shell panel (top status bar) --------------------------------------------
 # The panel's height, PANEL_H, is a window-geometry fact: windows keep out of its rows (window.cyr).
@@ -24,9 +25,9 @@ enum PanelK {
     PANEL_FULL = 1024;    # a narrower screen gets no bars and no date: the numbers and the time say it
     # ⭐ 0.16.4 — the notification surface. Wide enough for an app name and a title on one line at
     # the 8px system-font pitch; tall enough for a title over a body.
-    # ⚠ 330, not 300: the welcome body (34 cells, main.rs:119) fits whole in `panel_note_text_w()`.
+    # ⚠ 348: the welcome body (36 cells) fits whole in `panel_note_text_w()`, with two to spare.
     # Anything longer is cut to the card by `panel_note_caption`, never drawn past it.
-    NOTE_W    = 330;
+    NOTE_W    = 348;
     NOTE_H    = 44;
     NOTE_GAP  = 6;
     NOTE_MAX  = 4;    # how many stack below the panel before the rest are counted, not drawn
@@ -313,13 +314,45 @@ fn panel_status(fb, shell): i64 {
     return panel_tally(fb, x, shell_notification_count(shell), "notice", said);
 }
 
+# The mark of AGNOS (operator, 2026-12-29), in the corner of the screen, in the text's colour alone: its amber disk would be a
+# spot of colour that is always there, and on this panel each colour says something. ⭐ `on` = the launcher is up, which a
+# click on the mark opens: then it stands on the ground of the entry that is open.
+# ⚠ In runs of pixels that are covered alike. On a GPU frame that has no picture of the panel its edges are hard: each run that
+# is covered in part would be a shader of its own, two hundred of them in every frame.
+fn panel_mark__level(i, hard): i64 {
+    var a = load8(MARK_BITS + i) - 48;
+    if (a > 9) { a = a - 39; }
+    if (hard == 0) { return a; }
+    if (a < 8) { return 0; }
+    return 15;
+}
+
+fn panel_mark(fb, on): i64 {
+    var hard = ae_chrome_on_gpu();
+    var th = rupa_theme_active();
+    var ink = ae_bhumi(rupa_theme_ink(th));
+    if (on == 1) { fill_rect(fb, 0, 0, PANEL_MARK_W, PANEL_H, ae_bhumi(rupa_theme_widget(th))); }
+    var y = 0;
+    while (y < MARK_H) {
+        var x = 0;
+        while (x < MARK_W) {
+            var a = panel_mark__level(y * MARK_W + x, hard);
+            var n = 1;
+            while ((x + n < MARK_W) && (panel_mark__level(y * MARK_W + x + n, hard) == a)) { n = n + 1; }
+            if (a > 0) { fill_rect_a(fb, (PANEL_MARK_W - MARK_W) / 2 + x, (PANEL_H - MARK_H) / 2 + y, n, 1, ink, a * 17); }
+            x = x + n;
+        }
+        y = y + 1;
+    }
+    return panel_rule(fb, PANEL_MARK_W, th);
+}
+
 # The list of `comp`'s windows, in opening order. The one that is focused stands on the title bars' colour, with a line
 # under it: in the accent while the keys go to it, and in the hairline's colour while the desktop has them itself.
-# ⭐ It begins in the corner of the screen, where a pointer is thrown without looking.
 fn render_window_list(fb, comp, x1): i64 {
     var label[AE_NAME_CAP_B];
     var th = rupa_theme_active();
-    var n = wl_layout(comp, 0, x1);
+    var n = wl_layout(comp, PANEL_MARK_W + 1, x1);
     var i = 0;
     while (i < n) {
         var win = vec_get(comp_order(comp), i);
@@ -333,15 +366,15 @@ fn render_window_list(fb, comp, x1): i64 {
         }
         var ink = ae_bhumi(rupa_theme_ink(th));
         if (win_state(win) == WinState.WS_MINIMIZED) { ink = ae_bhumi(rupa_theme_mute(th)); }
-        wl_label(&label, win, wl_cells(w));
-        draw_text(fb, &label, x + wl_pad(w), panel_text_y(), ink);
+        var cells = wl_label(&label, win, wl_cells(w));
+        draw_text(fb, &label, x + (w - cells * FONT_ADV) / 2, panel_text_y(), ink);
         fill_rect(fb, x + w, 6, WL_LINE, PANEL_H - 12, ae_bhumi(rupa_theme_line(th)));
         i = i + 1;
     }
     return n;
 }
 
-# Everything on the panel, onto the first PANEL_H rows of `fb`: the window list (none for a `comp` of 0), and what is said at
+# Everything on the panel, onto the first PANEL_H rows of `fb`: the mark, the window list (none for a `comp` of 0), and what is said at
 # the right end.
 fn panel_draw(fb, shell, comp): i64 {
     # ⛔⛔ THE PANEL WAS THE ONE SURFACE THEME SWITCHING DID NOT REACH. M7-E shipped runtime theme
@@ -350,6 +383,7 @@ fn panel_draw(fb, shell, comp): i64 {
     # a LIGHT theme repainted the entire desktop and left a dark slab pinned across the top of it.
     # Not a subtle mismatch: the panel is the one element always on screen.
     fill_rect(fb, 0, 0, bhumi_fb_width(fb), PANEL_H, ae_bhumi(rupa_theme_panel(rupa_theme_active())));
+    panel_mark(fb, lnch_is_open());
     render_window_list(fb, comp, panel_status(fb, shell) - PANEL_GAP);
     return 0;
 }
@@ -379,6 +413,7 @@ fn panel_key(fw, shell, comp): i64 {
     h = panel_mix(h, clk_minute());
     h = panel_mix(h, clk_is_here());
     h = panel_mix(h, lv_is_open());
+    h = panel_mix(h, lnch_is_open());
     if (comp == 0) { return h; }
     h = panel_mix(h, comp_focused_id(comp));
     h = panel_mix(h, rend_keys_in_window);

@@ -672,7 +672,7 @@ fn t_look(): i64 {
         assert_eq(bhumi_fb_get(fb, wl_x(2) + 1, 2), ae_bhumi(rupa_theme_widget(t)), "  the focused one stands on another ground");
         assert_eq(bhumi_fb_get(fb, wl_x(0) + 1, 2), ae_bhumi(rupa_theme_panel(t)), "  the others on the panel's");
         assert_eq(bhumi_fb_get(fb, wl_x(0) + wl_w(0), PANEL_H / 2), ae_bhumi(rupa_theme_line(t)), "  a line between them");
-        assert_eq(wl_x(0), 0, "  the first one begins in the corner of the screen");
+        assert_eq(wl_x(0), PANEL_MARK_W + 1, "  the first one begins beside the mark");
         th = th + 1;
     }
     ae_theme_select(0);
