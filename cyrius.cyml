@@ -83,6 +83,12 @@ modules = ["dist/chitra.cyr"]
 
 # Display-plane contract with clients: message types and the wire codec. The transport (Unix socket,
 # shared buffers, the agnos channel band) lives in this repo, not in setu.
+[deps.vinyasa]
+git = "https://github.com/MacCracken/vinyasa.git"
+# path = "../vinyasa"
+tag = "0.1.0"
+modules = ["dist/vinyasa.cyr"]
+
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
 # path = "../setu"

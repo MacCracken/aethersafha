@@ -675,7 +675,7 @@ fn main(): i64 {
     }
     # ⭐ WHAT THE DESKTOP REMEMBERS. Before the wallpaper flag, which stands over the file, and before the screen is opened, so
     # that the first frame is in the theme it was left in.
-    stg_start(getenv("HOME"), flg_wallpaper(fl), flg_utc_offset(fl) != CLK_BAD);
+    stg_start(getenv("HOME"), flg_wallpaper(fl), flg_utc_offset(fl) != VIN_NO_OFFSET);
     plc_load();
     if (flg_wallpaper(fl) == 1) {
         var wpf = flg_wp_file(fl);
@@ -767,7 +767,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     lv_power = 1;                        # the machine is agnos's to restart and to turn off
     #endif
-    if (flg_utc_offset(fl) != CLK_BAD) { clk_set_offset(flg_utc_offset(fl)); }
+    if (flg_utc_offset(fl) != VIN_NO_OFFSET) { clk_set_offset(flg_utc_offset(fl)); }
     # ⚠ A safety-net reconcile: the compositor mirrors every window into the tree itself, so `axn`
     # (nodes it had to add or remove) is 0 unless a window slipped past the hooks.
     var axn = desktop_sync_accessibility(desk);
@@ -962,6 +962,9 @@ fn main(): i64 {
     # a window, so the row would eat an Enter just as one for a missing program does.
     if ((file_exists("/bin/doom") == 1) && (file_exists("/DOOM1.WAD") == 1)) {
         lnch_tell(lnch_register("/bin/doom", 9, "doom"), "Game", "game");
+    }
+    if (file_exists("/bin/settle") == 1) {
+        lnch_tell(lnch_register("/bin/settle", 11, "settle"), "Settings", "settings preferences theme wallpaper picture clock time");
     }
     lnch_keep();
     prg_scan("/usr/share/applications", "");             # for `--spawn`, which can name an installed one

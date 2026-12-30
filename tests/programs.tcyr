@@ -20,8 +20,8 @@ var t_root[16];
 var t_p[64];
 
 fn t_at(name): i64 {
-    var k = kf_put(&t_p, 0, &t_root);
-    k = kf_put(&t_p, k, name);
+    var k = vin_put(&t_p, 0, &t_root);
+    k = vin_put(&t_p, k, name);
     store8(&t_p + k, 0);
     return &t_p;
 }
@@ -81,12 +81,12 @@ fn t_reads(): i64 {
     }
     assert_eq(none, 15, "without a heading, a name or a command, for a terminal, not to be shown, no program, not there, in quotes: fifteen");
     var long = alloc(400);
-    var k = kf_put(long, 0, "[Desktop Entry]\nName=A\nExec=abacus ");
+    var k = vin_put(long, 0, "[Desktop Entry]\nName=A\nExec=abacus ");
     memset(long + k, 97, 200);
     k = k + 200;
     assert_eq(prg_read(long, k), 1, "a command of more than 127 bytes is read");
     assert_eq(prg_command(&t_root), 0, "  and is none: #43 takes no more");
-    k = kf_put(long, 0, "[Desktop Entry]\nExec=abacus\nName=");
+    k = vin_put(long, 0, "[Desktop Entry]\nExec=abacus\nName=");
     memset(long + k, 97, 100);
     return assert_eq(prg_read(long, k + 100), 0, "a name that is too long is none, and not half of one");
 }
@@ -182,7 +182,7 @@ fn t_scans(): i64 {
         memcpy(&nm, made + (mi % 4) * 17, 16);
         store8(&nm + 16, 0);
         var body[80];
-        var bk = kf_put(&body, 0, "[Desktop Entry]\nExec=/m0\nName=m0\n");
+        var bk = vin_put(&body, 0, "[Desktop Entry]\nExec=/m0\nName=m0\n");
         store8(&body + 23, load8(&nm + 7));
         store8(&body + 31, load8(&nm + 7));
         store8(&body + bk, 0);
@@ -219,8 +219,8 @@ fn t_scans(): i64 {
     # ⚠ More files than are read: none, and it says so. The desktop's own stay.
     i = 0;
     while (i < 260) {
-        var k = kf_put(&nm, 0, "/apps/n");
-        store8(&nm + kf_put_int(&nm, k, i), 0);
+        var k = vin_put(&nm, 0, "/apps/n");
+        store8(&nm + vin_put_int(&nm, k, i), 0);
         t_write(&nm, "x");
         i = i + 1;
     }
@@ -228,8 +228,8 @@ fn t_scans(): i64 {
     assert_eq(lnch_count(), 2, "  and the desktop's own are there");
     i = 0;
     while (i < 260) {
-        var k2 = kf_put(&nm, 0, "/apps/n");
-        store8(&nm + kf_put_int(&nm, k2, i), 0);
+        var k2 = vin_put(&nm, 0, "/apps/n");
+        store8(&nm + vin_put_int(&nm, k2, i), 0);
         xunlink(t_at(&nm));
         i = i + 1;
     }
@@ -238,8 +238,8 @@ fn t_scans(): i64 {
 
 fn main(): i64 {
     alloc_init();
-    var k = kf_put(&t_root, 0, "/tmp/ae-programs-test-");
-    k = kf_put_int(&t_root, k, sys_getpid());
+    var k = vin_put(&t_root, 0, "/tmp/ae-programs-test-");
+    k = vin_put_int(&t_root, k, sys_getpid());
     store8(&t_root + k, 0);
     xmkdir_p(t_at("/usr/bin"), 448);
     xmkdir(t_at("/bin"), 448);

@@ -23,8 +23,8 @@ var t_p[32];
 var t_out[2100];
 
 fn t_at(name): i64 {
-    var k = kf_put(&t_p, 0, &t_home);
-    k = kf_put(&t_p, k, name);
+    var k = vin_put(&t_p, 0, &t_home);
+    k = vin_put(&t_p, k, name);
     store8(&t_p + k, 0);
     return &t_p;
 }
@@ -191,7 +191,7 @@ fn t_table(): i64 {
     var nm[16];
     var i = 0;
     while (i < PLC_MAX) {
-        store8(&nm + kf_put_int(&nm, 0, 1000 + i), 0);
+        store8(&nm + vin_put_int(&nm, 0, 1000 + i), 0);
         plc_set(&nm, i, i);
         i = i + 1;
     }
@@ -255,7 +255,7 @@ fn t_files(): i64 {
         i = i + 1;
     }
     var k = plc_text(&t_out);
-    assert_eq(k < KF_CAP, 1, "64 of the longest names fit");
+    assert_eq(k < VIN_CAP, 1, "64 of the longest names fit");
     assert_eq(plc_take(&t_out, k), PLC_MAX, "  and are read back");
     # ⛔ Nothing is taken from the heap for it.
     t_fresh();
@@ -277,8 +277,8 @@ fn t_files(): i64 {
 fn main(): i64 {
     alloc_init();
     kf_use_home(0);
-    var k = kf_put(&t_home, 0, "/tmp/ae-places-test-");
-    k = kf_put_int(&t_home, k, sys_getpid());
+    var k = vin_put(&t_home, 0, "/tmp/ae-places-test-");
+    k = vin_put_int(&t_home, k, sys_getpid());
     store8(&t_home + k, 0);
     xmkdir(&t_home, 448);
     t_cascade();

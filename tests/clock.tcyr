@@ -25,37 +25,6 @@ fn t_at(epoch, off, date, time): i64 {
     return t_eq_s(clk_time_into(&s), time, time);
 }
 
-fn t_offsets(): i64 {
-    test_group("clock — how far from UTC");
-    assert_eq(clk_offset_parse("-08:00"), 0 - 28800, "-08:00");
-    assert_eq(clk_offset_parse("-8"), 0 - 28800, "-8");
-    assert_eq(clk_offset_parse("+5:30"), 19800, "+5:30");
-    assert_eq(clk_offset_parse("05:45"), 20700, "05:45, no sign");
-    assert_eq(clk_offset_parse("-3:30"), 0 - 12600, "-3:30: the minutes go the way the hours go");
-    assert_eq(clk_offset_parse("-0:30"), 0 - 1800, "-0:30");
-    assert_eq(clk_offset_parse("0"), 0, "0");
-    assert_eq(clk_offset_parse("+14:00"), 50400, "+14:00, as far east as it goes");
-    assert_eq(clk_offset_parse("-12"), 0 - 43200, "-12, as far west");
-    var bad = "+14:01|-12:01|15|-13|100|8:|8:5|8:60|8:5a|8:000|:30|+|-|--8|+-8|8h|UTC| 8|8 |08:00:00|";
-    var one[16];
-    var i = 0;
-    var n = 0;
-    var k = 0;
-    while (load8(bad + i) != 0) {
-        var c = load8(bad + i);
-        if (c == 124) {
-            store8(&one + k, 0);
-            assert_eq(clk_offset_parse(&one), CLK_BAD, &one);
-            n = n + 1;
-            k = 0;
-        } else { store8(&one + k, c); k = k + 1; }
-        i = i + 1;
-    }
-    assert_eq(n, 20, "twenty that are none");
-    assert_eq(clk_offset_parse(""), CLK_BAD, "nothing");
-    return assert_eq(clk_offset_parse(0), CLK_BAD, "no string");
-}
-
 fn t_dates(): i64 {
     test_group("clock — the date and the time");
     t_at(1798295520, 0, "Sat 26 Dec", "14:32");
@@ -141,7 +110,6 @@ fn t_runs(): i64 {
 
 fn main(): i64 {
     alloc_init();
-    t_offsets();
     t_dates();
     t_runs();
     var f = assert_summary();

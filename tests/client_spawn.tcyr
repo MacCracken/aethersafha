@@ -1,10 +1,11 @@
 # aethersafha — the Linux client launch: what a child inherits, and what becomes of it (src/spawn.cyr).
 #
 # ⛔ THE SUITE'S CLIENT IS THIS BINARY, RE-EXECUTED, AS IN tests/foreign.tcyr, SO A RUN TESTS THIS CODE AND NOT
-# THE RUNNER'S IMAGE. `ae_spawn_client` gives a child no arguments and one variable, so the verb travels as
+# THE RUNNER'S IMAGE. `ae_spawn_client` gives a child no arguments and three variables, so the verb travels as
 # the value of SETU_SOCKET. A value without the prefix is somebody's real socket, and the suite runs.
 #
 #   ae-spawn-t-fds     exits with `t_list_fds`'s answer
+#   ae-spawn-t-env     exits with the number of variables it has
 #   ae-spawn-t-exit    exits 0
 #   ae-spawn-t-sleep   exits 0 after 1.5 s, which the parent's checks have to land inside
 #
@@ -38,12 +39,22 @@ fn t_list_fds(): i64 {
     return mask + extra * 8;
 }
 
+# How many variables this process was started with.
+fn t_vars(): i64 {
+    var buf[4096];
+    var n = file_read_all("/proc/self/environ", &buf, 4096);
+    var c = 0;
+    while (n > 0) { n = n - 1; if (load8(&buf + n) == 0) { c = c + 1; } }
+    return c;
+}
+
 # The client's entry: its exit code, or -1 when this run is the suite.
 fn t_guest(): i64 {
     var verb = getenv("SETU_SOCKET");
     if (verb == 0) { return 0 - 1; }
     if (memeq(verb, "ae-spawn-t-", 11) == 0) { return 0 - 1; }
     if (streq(verb, "ae-spawn-t-fds") == 1) { return t_list_fds(); }
+    if (streq(verb, "ae-spawn-t-env") == 1) { return t_vars(); }
     if (streq(verb, "ae-spawn-t-exit") == 1) { return 0; }
     if (streq(verb, "ae-spawn-t-sleep") == 1) {
         sleep_ms(1500);
@@ -92,6 +103,21 @@ fn main() {
     var p1 = ae_spawn_client("/proc/self/exe", "ae-spawn-t-fds");
     assert_eq(p1 > 0, 1, "the client started");
     assert_eq(t_wait(p1), 7, "it holds exactly 0, 1 and 2");
+
+    test_group("spawn — what a client is told");
+    assert_eq(t_wait(ae_spawn_client("/proc/self/exe", "ae-spawn-t-env")), 3, "three variables, and no more of this suite's");
+    var env = ae_spawn_env("/tmp/x.sock", "/home/me", "/tmp");
+    assert_eq(streq(load64(env), "SETU_SOCKET=/tmp/x.sock"), 1, "where the desktop listens");
+    assert_eq(streq(load64(env + 8), "HOME=/home/me") & streq(load64(env + 16), "PWD=/tmp"), 1, "  its home, and where it is");
+    assert_eq(load64(env + 24), 0, "  and an end");
+    env = ae_spawn_env("x", 0, "");
+    assert_eq(streq(load64(env + 8), "HOME=/") & streq(load64(env + 16), "PWD=/"), 1, "one that is not set is /");
+    var long = alloc(300);
+    memset(long, 97, 256);
+    store8(long + 256, 0);
+    env = ae_spawn_env("x", long, long + 1);
+    assert_eq(streq(load64(env + 8), "HOME=/"), 1, "  and one of 256 bytes, for half a path is another path");
+    assert_eq(strlen(load64(env + 16)), 4 + 255, "  while 255 go through");
 
     test_group("spawn — the scan a kernel without close_range falls back to");
     var p2 = sys_fork();

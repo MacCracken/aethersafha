@@ -12,7 +12,6 @@
 # ⚠ agnos answers 0 while its RTC is between two seconds. That is no time, and the one before it goes on.
 
 var CLK_NONE = 0 - 1;            # no time yet
-var CLK_BAD  = 0x7FFFFFFF;       # clk_offset_parse: not an offset
 
 var ae_clk_base = 0;             # the wall clock at the last reading, in seconds since 1970 (0 = never read)
 var ae_clk_base_us = 0 - 1;      # the monotonic clock at that reading, -1 = it did not answer
@@ -21,38 +20,6 @@ var ae_clk_here = 0;             # 1 = the offset was given, so the time is the 
 var ae_clk_min = 0 - 1;          # what is shown: the minute since 1970, by the clock here
 var ae_clk_day = 0 - 1;          # the day `ae_clk_date` is for
 var ae_clk_date[4];              # "Sat 26 Dec", made once a day
-
-# "-08:00", "+5:30", "2" -> seconds east of UTC, or CLK_BAD. Hours, one digit or two, and minutes after a ':', from
-# -12:00 to +14:00, which is as far as any place is.
-fn clk_offset_parse(s): i64 {
-    if (s == 0) { return CLK_BAD; }
-    var i = 0;
-    var sign = 1;
-    if (load8(s) == 45) { sign = 0 - 1; i = 1; }
-    if (load8(s) == 43) { i = 1; }
-    var h = 0;
-    var n = 0;
-    while ((load8(s + i) >= 48) && (load8(s + i) <= 57)) {
-        h = h * 10 + load8(s + i) - 48;
-        n = n + 1;
-        i = i + 1;
-        if (n > 2) { return CLK_BAD; }
-    }
-    if (n == 0) { return CLK_BAD; }
-    var m = 0;
-    if (load8(s + i) == 58) {
-        var a = load8(s + i + 1) - 48;
-        if ((a < 0) || (a > 5)) { return CLK_BAD; }
-        var b = load8(s + i + 2) - 48;
-        if ((b < 0) || (b > 9)) { return CLK_BAD; }
-        m = a * 10 + b;
-        i = i + 3;
-    }
-    if (load8(s + i) != 0) { return CLK_BAD; }
-    var off = sign * (h * 3600 + m * 60);
-    if ((off < 0 - 12 * 3600) || (off > 14 * 3600)) { return CLK_BAD; }
-    return off;
-}
 
 fn clk_set_offset(secs): i64 {
     ae_clk_off = secs;

@@ -39,6 +39,28 @@ fn ae_fds_close_all(): i64 {
     return ae_fds_close_scan();
 }
 
+# What a client's environment is: an array of its three variables, for execve.
+fn ae_spawn_env(sock, home, pwd): i64 {
+    var env = alloc(32);
+    store64(env, ae__env_of("SETU_SOCKET=", sock));
+    if (home != 0) { if ((load8(home) == 0) || (strlen(home) > 255)) { home = 0; } }
+    if (pwd != 0) { if ((load8(pwd) == 0) || (strlen(pwd) > 255)) { pwd = 0; } }
+    if (home == 0) { home = "/"; }
+    if (pwd == 0) { pwd = "/"; }
+    store64(env + 8, ae__env_of("HOME=", home));
+    store64(env + 16, ae__env_of("PWD=", pwd));
+    store64(env + 24, 0);
+    return env;
+}
+fn ae__env_of(name, value): i64 {
+    var n = strlen(name);
+    var k = strlen(value);
+    var s = alloc(n + k + 1);
+    memcpy(s, name, n);
+    memcpy(s + n, value, k + 1);
+    return s;
+}
+
 # Launch a setu client as a detached child. -> pid, or -1 (no fork, or the table of children is full).
 #
 # ⭐ THE LINUX COUNTERPART OF THE agnos MINT/ENDOW/SPAWN BLOCK (M6-B5). agnos hands the child a channel
@@ -63,25 +85,14 @@ fn ae_fds_close_all(): i64 {
 # `SETU_SOCKET=/tmp/ae-alt.sock` set, the compositor bound the override and every spawned client
 # still dialled the default, so `--clients` answered 93 while the server looked perfectly correct.
 # Measured, and it is the same shape as the agnos `AGNOS_CHAN` bug: an announcement that is not made.
+# ⭐ `HOME` AND `PWD` GO WITH IT, as on agnos (`lnch_env_pack`), and by the same rule: "/" for one that is not set, or longer
+# than 255 bytes. Without a HOME a program finds none of its own files. Nothing else of the compositor's environment does.
 fn ae_spawn_client(path, sock): i64 {
     if (ae_spawn_n >= AE_SPAWN_MAX) { return 0 - 1; }
     var cargv = alloc(16);
     store64(cargv + 0, path);
     store64(cargv + 8, 0);
-    # "SETU_SOCKET=<sock>\0" — one variable, deliberately: the child needs the rendezvous and nothing
-    # else, and a hand-built blob cannot leak the compositor's own environment into a client.
-    var eb = alloc(256);
-    var lit = "SETU_SOCKET=";
-    var w = 0;
-    while (w < 12) { store8(eb + w, load8(lit + w)); w = w + 1; }
-    var sl = strlen(sock);
-    if (sl > 200) { sl = 200; }
-    var k = 0;
-    while (k < sl) { store8(eb + w, load8(sock + k)); w = w + 1; k = k + 1; }
-    store8(eb + w, 0);
-    var cenv = alloc(16);
-    store64(cenv + 0, eb);
-    store64(cenv + 8, 0);
+    var cenv = ae_spawn_env(sock, getenv("HOME"), getenv("PWD"));
     var pid = sys_fork();
     if (pid < 0) { return 0 - 1; }
     if (pid == 0) {

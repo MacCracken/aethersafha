@@ -89,8 +89,6 @@ this is new design: the panel, the launcher, the welcome card, Ctrl+Tab and wher
 | # | Item | Owner | Gate |
 |---|---|---|---|
 | SH4 | **Controls you can read: what is left, in the clients.** This repo's half and rupa's are done, and dhancha's and crab's too (0.15.0 and 0.12.2, 2026-12-29). **The accent means where the keys go, and nothing else** (operator, 2026-12-26); a test in each finds it only on the thing that has the keys. Left after that: abacus and puka on that dhancha, and their own drawing held to the same rule. | dhancha, crab | rupa's release |
-| SH6 | **An empty desktop that helps.** With no window open, a few clickable lines: open the launcher, open a terminal, list the keys, leave. They go when a window opens and come back when the desktop is empty, so there is no first-run state to keep. The welcome card goes. | here | none |
-| SH7 | **A settings app.** One place to change by mouse what is a key or a file today: the theme, the wallpaper, the clock's offset, and later text size and reduced motion (operator, 2026-12-29). A program of its own over dhancha and cylander, started from the launcher like the others, and no part of the compositor. It edits `~/.aethersafha/config.cyml`, which the desktop follows within a second, so whoever prefers the file loses nothing. ⚠ **To settle first: whose the file is.** If only the desktop and this app read it, it stays here. If programs read it too, reading, writing and watching it is a library, as takhti is for the clipboard. A program's own setting, such as abacus's theme, stays that program's. *Done when* each setting changed there is still so after a restart, and one changed in the file shows there. | its own repo, here, a library if needed | none |
 
 ## 0.20.x — input
 

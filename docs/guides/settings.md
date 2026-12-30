@@ -4,6 +4,8 @@ The desktop keeps two small text files in `~/.aethersafha/`. On agnos `HOME` is 
 
 ## `config.cyml` — yours to edit
 
+Or change it in a window: [settle](https://github.com/MacCracken/settle), "settings" in the launcher. It writes the same file.
+
 ```toml
 theme = "mudra-dark"            # mudra-dark, mudra-light, shanta-dark, shanta-light
 wallpaper = "~/picture.png"     # a PNG or a JPEG, up to 16 MB
@@ -12,7 +14,7 @@ utc-offset = "-08:00"           # how far the clock here is from UTC: -08:00, +5
 
 - **There is no file until it is needed.** Make it yourself, or press Ctrl+F3 to choose a theme, which writes it.
 - **A change shows within a second or two,** while the desktop runs. There is nothing to restart.
-- **A line you leave out is as if it had never been:** the first theme, no wallpaper, a clock that says UTC.
+- **A line you leave out, or one with nothing in its quotes, is as if it had never been:** the first theme, no wallpaper, a clock that says UTC.
 - **A line that is wrong changes nothing.** A notice says which one it is and why, until you put it right. The other lines count.
 - **Ctrl+F3 changes the `theme` line and nothing else.** Your comments and the order stay. If the file is a link into a folder of
   dotfiles, the file there is written.

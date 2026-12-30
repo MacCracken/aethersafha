@@ -85,7 +85,7 @@ fn prg_read(t, n): i64 {
     var in_it = 0;                           # the lines of [Desktop Entry]; the ones of its actions come after
     var at = 0;
     while (at < n) {
-        var end = kf_line_end(t, n, at);
+        var end = vin_line_end(t, n, at);
         var s = t + at;
         var k = prg__trim(s, end - at);
         at = end + 1;
@@ -119,7 +119,7 @@ fn prg_command(root): i64 {
     if (w == 0) { return 0; }
     var k = 0;
     if (load8(&prg_exec) == 47) {
-        k = kf_put(&prg_path, 0, root);
+        k = vin_put(&prg_path, 0, root);
         memcpy(&prg_path + k, &prg_exec, w);
         k = k + w;
         store8(&prg_path + k, 0);
@@ -127,10 +127,10 @@ fn prg_command(root): i64 {
     } else {
         var d = 0;
         while (d < 3) {
-            k = kf_put(&prg_path, 0, root);
-            if (d == 0) { k = kf_put(&prg_path, k, "/bin/"); }
-            if (d == 1) { k = kf_put(&prg_path, k, "/usr/bin/"); }
-            if (d == 2) { k = kf_put(&prg_path, k, "/usr/local/bin/"); }
+            k = vin_put(&prg_path, 0, root);
+            if (d == 0) { k = vin_put(&prg_path, k, "/bin/"); }
+            if (d == 1) { k = vin_put(&prg_path, k, "/usr/bin/"); }
+            if (d == 2) { k = vin_put(&prg_path, k, "/usr/local/bin/"); }
             memcpy(&prg_path + k, &prg_exec, w);
             k = k + w;
             store8(&prg_path + k, 0);
@@ -175,7 +175,7 @@ fn prg_add(root): i64 {
     if (n == 0) { return 0; }
     # GenericName and Keywords find it: "Media Player" and "a;b;" -> "Media Player a b".
     var words[136];
-    var k = kf_put(&words, 0, &prg_about);
+    var k = vin_put(&words, 0, &prg_about);
     var i = 0;
     if (load8(&prg_words) != 0) { store8(&words + k, 32); k = k + 1; }
     while (load8(&prg_words + i) != 0) {
@@ -214,11 +214,9 @@ fn prg__after(a, b): i64 {
 # of them are programs for the launcher.
 fn prg_scan(dir, root): i64 {
     lnch_unread();
-    if (kf_arena == 0) { kf_arena = arena_allocator(32768); }
-    if (alloc_push(kf_arena) != 0) { return 0; }
+    if (vin_borrow() == 0) { return 0; }
     var n = dir_list_into(str_from(dir), &prg_scratch, 4096, &prg_names, PRG_NAMES, &prg_offs, PRG_FILES);
-    alloc_pop();
-    reset_via(kf_arena);
+    vin_give_back();
     if (n < 0) {
         # ⚠ -1 is no directory, which is no fault.
         if ((n < 0 - 1) && (prg_told == 0)) {
@@ -255,7 +253,7 @@ fn prg__file(dir, name, root): i64 {
     if (streq(name + n - 8, ".desktop") == 0) { return 0; }
     if (strlen(dir) + n + 2 > PRG_PATH) { return 0; }
     var path[PRG_PATH];
-    var k = kf_put(&path, 0, dir);
+    var k = vin_put(&path, 0, dir);
     store8(&path + k, 47);
     memcpy(&path + k + 1, name, n + 1);
     # A FIFO of that name would stop the desktop.

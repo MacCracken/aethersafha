@@ -30,7 +30,7 @@ enum PlcK {
 
 var plc_n = 0;
 var plc_rows[640];       # ⚠ module scope: PLC_MAX x PLC_SZ bytes, the one used last at the end
-var plc_buf[2048];       # KF_CAP bytes
+var plc_buf[2048];       # VIN_CAP bytes
 var plc_dirty = 0;
 var plc_due_ms = 0;
 
@@ -90,24 +90,24 @@ fn plc_take(t, n): i64 {
     plc_n = 0;
     var at = 0;
     while (at < n) {
-        var end = kf_line_end(t, n, at);
-        if ((kf_line(t, at, end) == 0) && (kf_kind == KfKind.KF_PAIR)) { plc_set(&kf_name, kf_a, kf_b); }
+        var end = vin_line_end(t, n, at);
+        if ((vin_line(t, at, end) == 0) && (vin_kind == VinKind.VIN_IS_PAIR)) { plc_set(&vin_name, vin_a, vin_b); }
         at = end + 1;
     }
     return plc_n;
 }
 
-# The places as a file, into `dst` (KF_CAP bytes). -> its bytes.
+# The places as a file, into `dst` (VIN_CAP bytes). -> its bytes.
 fn plc_text(dst): i64 {
-    var k = kf_put(dst, 0, "# Where each program's window was. The desktop writes this file.\n");
+    var k = vin_put(dst, 0, "# Where each program's window was. The desktop writes this file.\n");
     var i = 0;
     while (i < plc_n) {
-        k = kf_put_quoted(dst, k, plc_row(i));
-        k = kf_put(dst, k, " = [");
-        k = kf_put_int(dst, k, plc_x(i));
-        k = kf_put(dst, k, ", ");
-        k = kf_put_int(dst, k, plc_y(i));
-        k = kf_put(dst, k, "]\n");
+        k = vin_put_quoted(dst, k, plc_row(i));
+        k = vin_put(dst, k, " = [");
+        k = vin_put_int(dst, k, plc_x(i));
+        k = vin_put(dst, k, ", ");
+        k = vin_put_int(dst, k, plc_y(i));
+        k = vin_put(dst, k, "]\n");
         i = i + 1;
     }
     return k;
@@ -115,7 +115,7 @@ fn plc_text(dst): i64 {
 
 fn plc_load(): i64 {
     plc_n = 0;
-    var n = kf_read(PLC_FILE, &plc_buf);
+    var n = vin_read(&kf_dir, PLC_FILE, &plc_buf);
     if (n <= 0) { return 0; }
     return plc_take(&plc_buf, n);
 }
@@ -125,7 +125,7 @@ fn plc_save(): i64 {
     if (plc_dirty == 0) { return 0; }
     plc_dirty = 0;
     if (kf_has_home() == 0) { return 0; }
-    return kf_said(kf_write(PLC_FILE, &plc_buf, plc_text(&plc_buf)), PLC_FILE);
+    return kf_said(vin_write(&kf_dir, PLC_FILE, &plc_buf, plc_text(&plc_buf)), PLC_FILE);
 }
 
 # The name of `win` for a place, into `dst` (AE_NAME_CAP_B bytes). -> 1, or 0 when it gets none.

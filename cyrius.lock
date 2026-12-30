@@ -8,6 +8,7 @@ commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCr
 commit	59f29c76fda6b1e3c23e9ce48341c2662db50eb5	setu	https://github.com/MacCracken/setu.git	0.12.0
 commit	c8a1901f442ae644760c9d3e404bbda568902ebd	sigil	https://github.com/MacCracken/sigil.git	3.14.10
 commit	46b5874d074a90678dd19c9643f73496a4c15b82	takhti	https://github.com/MacCracken/takhti.git	0.1.0
+commit	2445dffde480470c78ad62e13f8de90deae5bae6	vinyasa	https://github.com/MacCracken/vinyasa.git	0.1.0
 fa27785c5bd852b58a8194d8270d66595668fb48ef31ed9e5bdca903f6e3e474  lib/alloc.cyr
 f952980af337ed029e5845c133be16e808c8f9c1bdd30314eda097ddc6044649  lib/alloc_agnos.cyr
 4e0c65176fa134a0dcb2d0b84f9047a57f77ec8dd93add6580690550708690c6  lib/alloc_cx.cyr
@@ -95,4 +96,5 @@ f63a88bf2dc1995eff471ef344bd27f1f543f1ddded44b1c5cef1978f0d58c7f  lib/tls_native
 127ba2d8f55b225c36601bfd76eb41262560f158109f9c9843e9e47cab70673d  lib/tls_native_keysched.cyr
 427d38eb92e6e5ab72c24b9611f9a01b3e204a1fb7fdc494e6202db77673b4b5  lib/tls_native_lowlevel.cyr
 6b6598a53ede7e8c4a3b3b4b5f027d430d284f40dd36db0e58faf9ce102adc12  lib/vec.cyr
+d74596443e8bd212497b31a0f26d59a28635efc2a8d89c308ffc9b6a4dfde3ff  lib/vinyasa.cyr
 cyrius	6.7.24

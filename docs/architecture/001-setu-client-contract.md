@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.6**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
+> **As of 0.19.7**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -13,7 +13,7 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 
 | way | what it does | where |
 |---|---|---|
-| **The launcher** | **Ctrl+F2** or a click on the mark in the corner opens it; typing narrows it, Up / Down / the wheel move, Enter or a click does the row, Esc or a click beside it goes back. Its programs, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`) and `doom` (`/bin/doom`), each **only when its file in `/bin` exists** (`doom` needs `/DOOM1.WAD` as well), then every other program that has **a `.desktop` file in `/usr/share/applications`**, by that file's name | the `lnch_register` block in `main()`; `prg_scan`, `src/programs.cyr` |
+| **The launcher** | **Ctrl+F2** or a click on the mark in the corner opens it; typing narrows it, Up / Down / the wheel move, Enter or a click does the row, Esc or a click beside it goes back. Its programs, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`), `doom` (`/bin/doom`) and `settle` (`/bin/settle`), each **only when its file in `/bin` exists** (`doom` needs `/DOOM1.WAD` as well), then every other program that has **a `.desktop` file in `/usr/share/applications`**, by that file's name | the `lnch_register` block in `main()`; `prg_scan`, `src/programs.cyr` |
 | **`--spawn NAME`** (repeatable) | starts a registered app at boot, by its launcher name. No exit verdict — the desktop runs normally. An unknown name is logged and nothing starts | same block; `lnch_find` |
 | **`--clients`** | pre-spawns puka and crab and runs a bounded probe with an exit verdict. For harnesses; its shape is fixed | same block |
 
@@ -21,7 +21,7 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
   the launcher opens. The rows above stand first and keep their order, because QEMU harnesses select by row.
 - The line form is `#43`'s: `PATH arg arg`, split on spaces, **no quoting**, at most 127 bytes and 16 tokens.
 - **Linux** is a different target, not a fallback: the compositor listens on an AF_UNIX `SOCK_SEQPACKET` socket
-  and a client connects. `--client PATH` spawns one with `SETU_SOCKET=<socket>` as its entire environment, and puts it into the launcher. No `.desktop` file is read there.
+  and a client connects. `--client PATH` spawns one with `SETU_SOCKET=<socket>`, `HOME` and `PWD` as its entire environment (the last two as in §2), and puts it into the launcher. No `.desktop` file is read there.
 
 **Where its window goes** is the desktop's to say: where the last window of its name was, else the next free step of the cascade, always
 whole on the screen where it fits (`plc_put`, `src/places.cyr`). The name is the launcher's, and a number for a second one, "puka 2".

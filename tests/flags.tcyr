@@ -293,7 +293,7 @@ fn main() {
 
     # ----- the probe runs to its own budget, so a frame bound would end it short of a verdict ---------
     test_group("flags — --utc-offset: the one value that may begin with a '-'");
-    assert_eq(flg_utc_offset(t_parse("aethersafha")), CLK_BAD, "not given");
+    assert_eq(flg_utc_offset(t_parse("aethersafha")), VIN_NO_OFFSET, "not given");
     var uo1 = t_parse("aethersafha --utc-offset -08:00 --frames 0");
     assert_eq(flg_kind(uo1), FlgKind.FLG_RUN, "--utc-offset -08:00 runs");
     assert_eq(flg_utc_offset(uo1), 0 - 28800, "  eight hours west");

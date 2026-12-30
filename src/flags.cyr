@@ -58,7 +58,7 @@ enum FlgOff {
     FLG_O_CLIENT_V  = 112;  # vec of cstr: every `--client PATH`, in order
     FLG_O_SPAWN_V   = 120;  # vec of cstr: every `--spawn NAME`, in order
     FLG_O_ROWFILL   = 128;  # 0/1
-    FLG_O_UTC_OFF   = 136;  # CLK_BAD = not given, else seconds east of UTC (clock.cyr)
+    FLG_O_UTC_OFF   = 136;  # VIN_NO_OFFSET = not given, else seconds east of UTC (clock.cyr)
     FLG_SZ          = 144;
 }
 
@@ -135,7 +135,7 @@ fn flg_parse(n, av): i64 {
     while (z < FLG_SZ) { store64(f + z, 0); z = z + 8; }
     store64(f + FLG_O_OPACITY, 0 - 1);
     store64(f + FLG_O_FRAMES, 0 - 1);
-    store64(f + FLG_O_UTC_OFF, CLK_BAD);
+    store64(f + FLG_O_UTC_OFF, VIN_NO_OFFSET);
     store64(f + FLG_O_CLIENT_V, vec_new());
     store64(f + FLG_O_SPAWN_V, vec_new());
     var i = 1;
@@ -183,14 +183,14 @@ fn flg_parse(n, av): i64 {
             # is no offset is looked at as a flag.
             var ov = 0;
             if (i + 1 < n) { ov = load64(av + (i + 1) * 8); }
-            var off = clk_offset_parse(ov);
-            if (off == CLK_BAD) {
+            var off = vin_offset_parse(ov);
+            if (off == VIN_NO_OFFSET) {
                 if (flg_value(n, av, i) == 0) {
                     if ((ov == 0) || (load8(ov + 1) == 45)) { return flg_fail(f, FlgErr.FLG_E_NEEDS_VAL, a, 0); }
                 }
                 return flg_fail(f, FlgErr.FLG_E_NOT_OFFSET, ov, a);
             }
-            if (flg_utc_offset(f) == CLK_BAD) { store64(f + FLG_O_UTC_OFF, off); }
+            if (flg_utc_offset(f) == VIN_NO_OFFSET) { store64(f + FLG_O_UTC_OFF, off); }
             step = 2;
         } elif (streq(a, "--wallpaper") == 1) {
             # ⭐ The file is OPTIONAL: a following word is the file, anything else (end, or a flag) means

@@ -35,33 +35,18 @@ fn ae_bhumi(c): i64 { return bhumi_xrgb(rupa_color_r(c), rupa_color_g(c), rupa_c
 # ⚠ THE ORDER IS THE PRODUCT DECISION, not an implementation detail: the two GROUNDS alternate before
 # the mode flips, so one keypress moves between MUDRA and SHANTA — the choice an operator actually
 # makes — and two presses change dark/light. A dark/light-first order would bury the ground switch.
-var AE_THEME_N = 4;
 var ae_theme_i = 0;
 
-# Each is made once: rupa makes a new one at every call, and the settings file asks for all of them each time it is read.
-var ae_theme_made[4];
-
-fn ae_theme_at(i): i64 {
-    if ((i < 0) || (i >= AE_THEME_N)) { i = 0; }
-    var t = load64(&ae_theme_made + i * 8);
-    if (t != 0) { return t; }
-    if (i == 0) { t = rupa_theme_mudra_dark(); }          # the sovereign default
-    if (i == 1) { t = rupa_theme_shanta_dark(); }
-    if (i == 2) { t = rupa_theme_mudra_light(); }
-    if (i == 3) { t = rupa_theme_shanta_light(); }
-    store64(&ae_theme_made + i * 8, t);
-    return t;
-}
-
+fn ae_theme_at(i): i64 { return vin_theme_at(i); }     # one order for the keys, the settings file and the app that changes it
 fn ae_theme_index(): i64 { return ae_theme_i; }
-fn ae_theme_count(): i64 { return AE_THEME_N; }
+fn ae_theme_count(): i64 { return VIN_THEMES; }
 
 # Select variant `i` and make it the desktop's active theme. -> the theme, or 0 if out of range.
 # ⚠ Out of range is REFUSED rather than clamped: a caller computing an index wrongly should see it,
 # not silently get MUDRA dark and conclude the switch is broken.
 fn ae_theme_select(i): i64 {
     if (i < 0) { return 0; }
-    if (i >= AE_THEME_N) { return 0; }
+    if (i >= VIN_THEMES) { return 0; }
     ae_theme_i = i;
     var t = ae_theme_at(i);
     rupa_theme_set_active(t);
@@ -71,6 +56,6 @@ fn ae_theme_select(i): i64 {
 # Advance to the next variant and activate it. -> the new theme.
 fn ae_theme_cycle(): i64 {
     var n = ae_theme_i + 1;
-    if (n >= AE_THEME_N) { n = 0; }
+    if (n >= VIN_THEMES) { n = 0; }
     return ae_theme_select(n);
 }

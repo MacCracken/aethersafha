@@ -1,5 +1,5 @@
-# aethersafha — the settings file (src/settings.cyr, src/keepfile.cyr): what each line does, what a wrong one says and does
-# not do, what is written and what is left alone.
+# aethersafha — the settings file (src/settings.cyr): what each line does, what a wrong one does not do, the notice for it, and
+# when a theme that was chosen with a key is written. How a line is read and written has its tests in vinyasa.
 # The home directory is one of this run's own under /tmp, and goes at the end.
 include "lib/bhumi.cyr"
 include "src/geom.cyr"
@@ -24,8 +24,8 @@ var T_PNG = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890
 fn t_nib(c): i64 { if (c >= 97) { return c - 87; } return c - 48; }
 
 fn t_at(name): i64 {
-    var k = kf_put(&t_p, 0, &t_home);
-    k = kf_put(&t_p, k, name);
+    var k = vin_put(&t_p, 0, &t_home);
+    k = vin_put(&t_p, k, name);
     store8(&t_p + k, 0);
     return &t_p;
 }
@@ -59,9 +59,7 @@ fn t_start(s): i64 {
     ae_theme_select(0);
     wp_clear();
     clk_clear_offset();
-    stg_theme = 0;
-    stg_off = CLK_BAD;
-    stg_bad = 0;
+    stg_off = VIN_NO_OFFSET;
     stg_said = 0;
     stg_dirty = 0;
     stg_look_ms = 0;
@@ -72,76 +70,22 @@ fn t_start(s): i64 {
 # `s` is wrong at line `line`, and this is said of it.
 fn t_wrong(s, line, says): i64 {
     t_start(s);
-    assert_eq(stg_bad, line, says);
-    if (streq(&stg_says, says) == 0) { println(&stg_says); }
-    return assert_eq(streq(&stg_says, says), 1, "  in these words");
-}
-
-fn t_lines(): i64 {
-    test_group("a line, taken apart");
-    var rows = "theme = \"x\"|theme=\"x\"|  theme\t=\t'x'  # why|\"theme\" = \"x\"|theme = \"x\"\r|";
-    var i = 0;
-    var at = 0;
-    var n = strlen(rows);
-    while (i < n) {
-        if (load8(rows + i) == 124) {
-            var e = kf_line(rows, at, i);
-            assert_eq((e == 0) & (kf_kind == KfKind.KF_STR) & streq(&kf_name, "theme") & streq(&kf_text, "x"), 1, "a name and a text");
-            at = i + 1;
-        }
-        i = i + 1;
-    }
-    assert_eq(kf_line("", 0, 0), 0, "nothing");
-    assert_eq(kf_kind, KfKind.KF_BLANK, "  is nothing");
-    assert_eq(kf_line("  \t ", 0, 4), 0, "blanks");
-    assert_eq(kf_kind, KfKind.KF_BLANK, "  too");
-    kf_line("# a = \"b\"", 0, 9);
-    assert_eq(kf_kind, KfKind.KF_BLANK, "and a comment");
-    kf_line("a = \"#\\\"\\\\'\"", 0, 13);
-    assert_eq(streq(&kf_text, "#\"\\'"), 1, "a # and quotes in a text");
-    kf_line("a = '\\\"'", 0, 8);
-    assert_eq(streq(&kf_text, "\\\""), 1, "in single quotes a backslash is one");
-    kf_line("a = \"\"", 0, 6);
-    assert_eq((kf_kind == KfKind.KF_STR) & (load8(&kf_text) == 0), 1, "an empty text is a text");
-    kf_line("\"puka 2\" = [ -3 ,40 ]", 0, 22);
-    assert_eq((kf_kind == KfKind.KF_PAIR) & (kf_a == 0 - 3) & (kf_b == 40), 1, "two numbers");
-    assert_eq(streq(&kf_name, "puka 2"), 1, "  of a name with a blank in it");
-    var bad = "x|x =|= \"a\"|[x]|x = \"a\" b|x y = \"a\"|x = [1]|x = [1,2|x = [1,2,3]|x = [1,b]|x = [1234567890,1]|\"\" = \"a\"|x = # a|";
-    i = 0;
-    at = 0;
-    n = strlen(bad);
-    var c = 0;
-    while (i < n) {
-        if (load8(bad + i) == 124) {
-            c = c + (kf_line(bad, at, i) == KfErr.KF_E_FORM);
-            at = i + 1;
-        }
-        i = i + 1;
-    }
-    assert_eq(c, 13, "thirteen that are none");
-    assert_eq(kf_line("x = a", 0, 5), KfErr.KF_E_QUOTES, "no quotes");
-    assert_eq(kf_line("x = \"a", 0, 6), KfErr.KF_E_OPEN, "none at the end");
-    assert_eq(kf_line("x = \"a'", 0, 7), KfErr.KF_E_OPEN, "  the other kind is not it");
-    assert_eq(kf_line("x = \"a\\n\"", 0, 9), KfErr.KF_E_ESCAPE, "a backslash before a letter");
-    assert_eq(streq(&kf_name, "x"), 1, "  and the name is there");
-    memset(&t_big, 97, 3000);
-    memcpy(&t_big, "x = \"", 5);
-    store8(&t_big + 2999, 34);
-    assert_eq(kf_line(&t_big, 0, 3000), KfErr.KF_E_LONG, "a text of 3,000 bytes");
-    return assert_eq(kf_line(&t_big + 5, 0, 2900), KfErr.KF_E_LONG, "  and a name");
+    assert_eq(vin_desk_bad(&stg_desk), line, says);
+    if (streq(vin_desk_says(&stg_desk), says) == 0) { println(vin_desk_says(&stg_desk)); }
+    return assert_eq(streq(vin_desk_says(&stg_desk), says), 1, "  in these words");
 }
 
 fn t_does(): i64 {
     test_group("what the file says is done");
     assert_eq(t_start(0), 1, "without a file");
-    assert_eq(stg_bad, 0, "  nothing is wrong");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "  nothing is wrong");
     assert_eq(ae_theme_index(), 0, "  the theme is the first");
     assert_eq(clk_is_here(), 0, "  the clock is UTC");
     var i = 0;
     var names = alloc(200);
     while (i < 4) {
-        var k = kf_put(names, 0, "theme = ");
-        k = kf_put_quoted(names, k, rupa_theme_name(ae_theme_at(i)));
+        var k = vin_put(names, 0, "theme = ");
+        k = vin_put_quoted(names, k, rupa_theme_name(ae_theme_at(i)));
         store8(names + k, 0);
         t_start(names);
         assert_eq(ae_theme_index(), i, names);
@@ -159,11 +103,11 @@ fn t_does(): i64 {
     t_put(t_at("/a.png"), png, strlen(T_PNG) / 2);
     t_put(t_at("/bad.png"), png, 40);
     t_start("wallpaper = \"~/a.png\"");
-    assert_eq(stg_bad, 0, "a picture in the home directory");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "a picture in the home directory");
     assert_eq(wp_kind(), AeWallpaperKind.AE_WP_IMAGE, "  is hung");
     assert_eq(wp_image_width(), 1, "  1 x 1");
     t_start("wallpaper = \"\"");
-    assert_eq(stg_bad, 0, "an empty one");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "an empty one");
     assert_eq(wp_tracking(), 1, "  is none");
     # The command line stands over it.
     t_start(0);
@@ -180,7 +124,7 @@ fn t_does(): i64 {
     stg_theme_chosen(0);
     assert_eq(stg_save(), 0, "  so none is written");
     assert_eq(kf_use_home("/"), 1, "HOME is / on agnos");
-    return assert_eq(streq(kf_path_of("a"), "/.aethersafha/a"), 1, "  and the files are in /.aethersafha");
+    return assert_eq(streq(vin_path(&kf_dir, "a"), "/.aethersafha/a"), 1, "  and the files are in /.aethersafha");
 }
 
 fn t_says(): i64 {
@@ -220,26 +164,26 @@ fn t_says(): i64 {
     assert_eq(ae_theme_index(), 0, "an empty file: the first theme");
     assert_eq(clk_is_here(), 0, "  UTC");
     assert_eq(wp_tracking(), 1, "  no picture");
-    assert_eq(stg_bad, 0, "  and nothing wrong");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "  and nothing wrong");
     # The file itself.
     t_start("theme = \"mudra-light\"\n");
     memset(&t_big, 35, 16385);
     t_put(t_at("/.aethersafha/config.cyml"), &t_big, 16385);
     stg_look(1);
-    assert_eq(stg_bad, 0 - 1, "longer than a file may be");
-    assert_eq(streq(&stg_head, "config.cyml"), 1, "  it is the file and no line");
+    assert_eq(vin_desk_bad(&stg_desk), 0 - 1, "longer than a file may be");
+    assert_eq(streq(vin_desk_head(&stg_desk), "config.cyml"), 1, "  it is the file and no line");
     assert_eq(ae_theme_index(), 2, "  and nothing changes");
     stg_theme_chosen(0);
     ae_theme_select(1);
     assert_eq(stg_save(), 0, "⛔ and it is not written over");
-    assert_eq(kf_read(STG_FILE, &stg_buf), KfRead.KF_BIG, "  it is as long as it was");
+    assert_eq(vin_read(&kf_dir, VIN_DESK_FILE, &t_big), VinRead.VIN_BIG, "  it is as long as it was");
     t_put(t_at("/.aethersafha/config.cyml"), &t_big, 16384);
     stg_look(1);
-    assert_eq(stg_bad, 0, "one byte less is a file");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "one byte less is a file");
     t_gone();
     sys_mknodat(0 - 100, t_at("/.aethersafha/config.cyml"), 0x1180, 0);           # a FIFO: opening it would wait for ever
     stg_look(1);
-    assert_eq(streq(&stg_says, "It is not a file."), 1, "a FIFO is not opened");
+    assert_eq(streq(vin_desk_says(&stg_desk), "It is not a file."), 1, "a FIFO is not opened");
     return t_gone();
 }
 
@@ -282,14 +226,13 @@ fn t_writes(): i64 {
     assert_eq(stg_frame(1000 + STG_WAIT_MS - 1), 0, "not at once");
     assert_eq(file_exists(t_at("/.aethersafha/config.cyml")), 0, "  there is no file");
     stg_frame(1000 + STG_WAIT_MS);
-    var n = kf_read(STG_FILE, &stg_buf);
+    var n = vin_read(&kf_dir, VIN_DESK_FILE, &t_big);
     assert_eq(n > 0, 1, "a moment later there is");
-    memcpy(&t_big, &stg_buf, n);
     store8(&t_big + n, 0);
     var tail = &t_big + n - 22;
     assert_eq(streq(tail, "\ntheme = \"mudra-light\"\n") | streq(tail - 1, "\ntheme = \"mudra-light\"\n"), 1, "  with the theme at its end");
     assert_eq(load8(&t_big), 35, "  under what may be in it");
-    assert_eq(stg_bad, 0, "  and it is in order");
+    assert_eq(vin_desk_bad(&stg_desk), 0, "  and it is in order");
     assert_eq(ae_theme_index(), 2, "  the theme is what it was");
     # The next desktop has it.
     ae_theme_select(0);
@@ -356,7 +299,7 @@ fn t_looks(): i64 {
     test_group("the file is looked at once a second");
     t_start("theme = \"mudra-dark\"\n");
     stg_look_ms = 0;
-    stg_seen_stamp = kf_stamp(STG_FILE);
+    store64(&stg_desk + VD_SEEN, vin_desk_stamp(&stg_desk));
     assert_eq(stg_frame(5000), 0, "the same file is not read again");
     t_file("theme = \"shanta-light\"\n");
     assert_eq(stg_frame(5999), 0, "nor another one before its time");
@@ -381,8 +324,6 @@ fn t_looks(): i64 {
     stg_look_ms = 0;
     stg_frame(5000);
     assert_eq(ae_theme_index(), 0, "a second change to the same size is seen");
-    assert_eq(kf_is_fresh(STG_FILE, clock_epoch_secs()), 1, "written now is fresh");
-    assert_eq(kf_is_fresh(STG_FILE, clock_epoch_secs() + 9), 0, "  and not for ever");
     # ⛔ A day of it takes nothing from the heap.
     t_start("theme = \"mudra-dark\"\nwallpaper = \"~/a.png\"\n");
     stg_look(1);
@@ -401,57 +342,17 @@ fn t_looks(): i64 {
     return assert_eq(alloc_used() - h0, 0, "300 themes written and read: 0 B");
 }
 
-fn t_edges(): i64 {
-    test_group("at the edges");
-    assert_eq(stg_theme_named("shanta-light"), 3, "a theme has a number");
-    assert_eq(stg_theme_named("Shanta-Light"), 0 - 1, "  by its name as it is written");
-    assert_eq(kf_line_end("ab\ncd", 5, 0), 2, "a line ends at its line end");
-    assert_eq(kf_line_end("ab\ncd", 5, 3), 5, "  and the last one at the end");
-    # ⛔ A file that has no room for one line more is left as it is.
-    memset(&t_big, 35, KF_CAP);
-    assert_eq(stg_with(&t_big, KF_CAP - 22, "theme", "mudra-dark"), KF_CAP, "a file that is full with the theme in it");
-    assert_eq(stg_with(&t_big, KF_CAP - 21, "theme", "mudra-dark"), 0 - 1, "  and one byte more is too much");
-    t_start(0);
-    t_put(t_at("/.aethersafha/config.cyml"), &t_big, KF_CAP - 21);
-    ae_theme_select(1);
-    stg_theme_chosen(0);
-    assert_eq(stg_save(), 0, "  it is not written");
-    assert_eq(kf_read(STG_FILE, &stg_buf), KF_CAP - 21, "  and not cut");
-    kf_use_home(0);
-    assert_eq(kf_write(STG_FILE, "x", 1), 0 - 2, "without a home there is nowhere to write");
-    assert_eq(kf_read(STG_FILE, &stg_buf), KfRead.KF_NONE, "  and nothing to read");
-    return kf_use_home(&t_home);
-}
-
-# ⭐ Another reader's word for it: the library's own TOML.
-fn t_toml(): i64 {
-    test_group("what is written is TOML");
-    t_start("a = \"b\"\n");
-    ae_theme_select(3);
-    stg_theme_chosen(0);
-    stg_save();
-    var n = kf_read(STG_FILE, &stg_buf);
-    store8(&stg_buf + n, 0);
-    var secs = bayan_toml_parse(str_from(&stg_buf));
-    assert_neq(secs, 0, "the library reads it");
-    var got = bayan_toml_get(bayan_toml_section_pairs(vec_get(secs, 0)), "theme");
-    return assert_eq(str_eq_cstr(got, "shanta-light"), 1, "  and finds the theme");
-}
-
 fn main(): i64 {
     alloc_init();
-    var k = kf_put(&t_home, 0, "/tmp/ae-settings-test-");
-    k = kf_put_int(&t_home, k, sys_getpid());
+    var k = vin_put(&t_home, 0, "/tmp/ae-settings-test-");
+    k = vin_put_int(&t_home, k, sys_getpid());
     store8(&t_home + k, 0);
     xmkdir(&t_home, 448);
-    t_lines();
     t_does();
     t_says();
     t_notice();
     t_writes();
     t_looks();
-    t_edges();
-    t_toml();
     t_gone();
     xunlink(t_at("/a.png"));
     xunlink(t_at("/bad.png"));

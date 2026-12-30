@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.7] - 2026-12-29 — a settings app
+
+> SH7 of the 0.19.x line. The app is [settle](https://github.com/MacCracken/settle), a program of its own; this is what the desktop does for it.
+
+### Added
+
+- **settle is in the launcher** when it is on the disk: "settings", "theme", "wallpaper" and "clock" find it.
+- An empty `utc-offset` in the settings is none, as an empty `wallpaper` is. It was an error.
+
+### Changed
+
+- **Reading and writing the settings file is [vinyasa](https://github.com/MacCracken/vinyasa)'s now**, a library that settle has too, so that both do it by one set of rules. What the desktop
+  does with the settings has not changed. The offset's form and the order of the themes are there as well.
+- **On Linux a program that the desktop starts gets `HOME` and `PWD`**, as on agnos. It had the address of the socket and nothing else, so it found none of its
+  own files.
+- An empty desktop stays empty (operator): the lines on how to start that were planned are off the roadmap, and the welcome card stays.
+
+### Tests
+
+The tests for lines and files went to vinyasa with their code: the suites are 47 with 6,954 assertions here, and 172 there. settle has the real desktop as its own test, on Linux
+in QEMU with a mouse, and agnos has `scripts/harness/settle-test.py`. ⚠ Not run on iron.
+
 ## [0.19.6] - 2026-12-29 — a launcher you can search and click
 
 > SH3 of the 0.19.x line.

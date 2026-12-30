@@ -39,8 +39,9 @@ What that supersedes, as each part ships:
 | **Leaving** | Rust: no key of its own; here Ctrl+Q ended the desktop at once | Ctrl+Q and "Leave" ask, name what closes, and on agnos restart the machine or turn it off | SH2 |
 | **The mark for notices** | Rust: a red badge whatever they say | Their number in words, in the colour of what they are: to read, waiting for an answer, or something broke | SH2 |
 | **What lasts** | Rust: nothing; every start is the first | The theme, the wallpaper, the clock's offset and where each program's window was, in two text files | SH5 |
+| **Changing a setting** | Rust: quick settings that only logged (retired, ADR 0004) | settle, a program of its own that writes the settings file; the desktop follows the file and knows nothing of the program | SH7 |
 | **Where a new window opens** | the next of three steps, whatever stands there | Where the last one of its name was, else the next step that is free | SH5 |
-| **The welcome card** | Rust: a notice at every start that never leaves | Gone. An empty desktop says how to start instead | SH6 |
+| **An empty desktop** | the background and the panel | The same: nothing is written on it (operator, 2026-12-29). The welcome card stays, and says "A General Networked Operating System" | none |
 
 A row counts from the release that ships it. Until then the old behaviour stands and its tests hold it.
 

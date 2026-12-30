@@ -1,96 +1,39 @@
-# aethersafha — the settings, ~/.aethersafha/config.cyml: a file for a person to edit (SH5).
+# aethersafha — the settings, ~/.aethersafha/config.cyml: what the desktop does with them (SH5). Which lines there
+# are, what may stand in one and how one value is changed is vinyasa's, and the same for the app that changes them.
 #
-#   theme = "mudra-dark"            the theme; Ctrl+F3 writes it here
-#   wallpaper = "~/picture.png"     a PNG or a JPEG
-#   utc-offset = "-08:00"           how far the clock here is from UTC
+# ⭐ THE FILE IS LOOKED AT ONCE A SECOND, so a change to it shows while the desktop runs. What the file does not say
+# is as if it had never been said: a line that is taken out is taken back.
 #
-# ⭐ THE FILE IS LOOKED AT ONCE A SECOND, so a change to it shows while the desktop runs. What the file does not say is as if
-# it had never been said: a line that is taken out is taken back.
+# ⛔ A LINE THAT IS WRONG CHANGES NOTHING, AND IS NAMED. What it would have set stays as it was, the other lines
+# count, and a notice says which line it is and what is wrong until it is put right.
 #
-# ⛔ A LINE THAT IS WRONG CHANGES NOTHING, AND IS NAMED. What it would have set stays as it was, the other lines count, and a
-# notice says which line it is and what is wrong until it is put right.
+# ⭐ WRITTEN ONLY WHEN SOMEBODY CHOSE A THEME WITH A KEY, AND THEN ONLY THAT ONE VALUE: a moment after the last press,
+# and at the end of the desktop.
 #
-# ⭐ WRITTEN ONLY WHEN SOMEBODY CHOSE A THEME, AND THEN ONLY THAT ONE VALUE. The comments, the order and the lines nobody here
-# knows stay as they are. It is written a moment after the last press, and at the end of the desktop.
-#
-# ⚠ A flag on the command line (`--wallpaper`, `--utc-offset`) stands over the file for as long as that desktop runs, and is
-# not written to it.
+# ⚠ A flag on the command line (`--wallpaper`, `--utc-offset`) stands over the file for as long as that desktop runs,
+# and is not written to it.
 
 include "src/keepfile.cyr"
 include "src/clock.cyr"
-
-var STG_FILE = "config.cyml";
 
 enum StgK {
     STG_LOOK_MS = 1000;      # how often the file is looked at
     STG_WAIT_MS = 1500;      # how long after the last change it is written
 }
 
-enum StgKey { STG_THEME = 0; STG_WALL = 1; STG_OFFSET = 2; STG_KEYS = 3; }
-
-var stg_buf[2048];           # ⚠ module scope: KF_CAP bytes
-var stg_out[2304];           # and room for one line more
+var stg_desk[4916];          # ⚠ module scope: VIN_DESK_SIZE bytes. The file as it was read last
 var stg_wall[128];           # 1024 bytes: the picture that is shown, as the file says it; "" = none
-var stg_wall_new[128];
-var stg_wall_full[256];      # the same with the home directory in it
-var stg_home[128];
-var stg_theme = 0;           # what the file, or a press, said last
-var stg_off = 0x7FFFFFFF;    # CLK_BAD = nothing
+var stg_full[256];           # the same with the home directory in it
+var stg_off = 0x7FFFFFFF;    # what the file said last; VIN_NO_OFFSET = nothing
 var stg_fix_wall = 0;        # 1 = the command line said it
 var stg_fix_off = 0;
-var stg_seen_stamp = 0 - 1;  # the file that was read last; 0 = there was none
-var stg_read_stamp = 0 - 1;  # the one whose reading was said
+var stg_read_stamp = 0 - 1;  # the file whose reading was said
 var stg_look_ms = 0;
 var stg_dirty = 0;           # 1 = a theme was chosen and is not in the file yet
 var stg_due_ms = 0;
-
-# What is wrong with the file: the line (0 = nothing is, -1 = the file itself), and it in words. ⚠ Both are what a notice shows, for as long as it is up.
-var stg_bad = 0;
-var stg_head[16];            # 128 bytes: "config.cyml, line 3"
-var stg_says[160];           # 1280 bytes
-var stg_said = 0;            # which one was said, as one number
+var stg_said = 0;            # what was said of a wrong line, as one number
 var stg_note = 0;            # the notice, made once
 var stg_noted = 0;           # what it says now
-
-fn stg_name_of(k) {
-    if (k == StgKey.STG_THEME) { return "theme"; }
-    if (k == StgKey.STG_WALL) { return "wallpaper"; }
-    return "utc-offset";
-}
-
-# The number of the theme `name`, or -1.
-fn stg_theme_named(name): i64 {
-    var i = 0;
-    while (i < ae_theme_count()) {
-        if (streq(rupa_theme_name(ae_theme_at(i)), name) == 1) { return i; }
-        i = i + 1;
-    }
-    return 0 - 1;
-}
-
-# `a`, `b` in quotes and `c`: what is wrong with line `line`. The first one in the file is the one that is told.
-fn stg__wrong(line, a, b, c): i64 {
-    if ((stg_bad != 0) && (stg_bad <= line)) { return 0; }
-    stg_bad = line;
-    var at = kf_put(&stg_says, 0, a);
-    if (b != 0) {
-        store8(&stg_says + at, 34);
-        at = kf_put(&stg_says, at + 1, b);
-        store8(&stg_says + at, 34);
-        at = at + 1;
-    }
-    at = kf_put(&stg_says, at, c);
-    store8(&stg_says + at, 0);
-    return 0;
-}
-
-fn stg__wrong_form(line, e): i64 {
-    if (e == KfErr.KF_E_QUOTES) { return stg__wrong(line, "The value needs quotes.", 0, ""); }
-    if (e == KfErr.KF_E_OPEN) { return stg__wrong(line, "A quote is missing at the end.", 0, ""); }
-    if (e == KfErr.KF_E_ESCAPE) { return stg__wrong(line, "Write a backslash twice.", 0, ""); }
-    if (e == KfErr.KF_E_LONG) { return stg__wrong(line, "This is too long.", 0, ""); }
-    return stg__wrong(line, "This is not name = ", "value", ".");
-}
 
 # Why `wp_load_file` took no picture.
 fn stg__why(rc) {
@@ -100,136 +43,65 @@ fn stg__why(rc) {
     return " cannot be read.";
 }
 
-# "~/a.png" -> "/home/me/a.png", into stg_wall_full. -> 1, or 0 for a path that is neither that nor an absolute one.
-fn stg__full(path): i64 {
-    if (load8(path) == 47) { kf_put(&stg_wall_full, 0, path); store8(&stg_wall_full + strlen(path), 0); return 1; }
-    if ((load8(path) != 126) || (load8(path + 1) != 47)) { return 0; }
-    var at = kf_put(&stg_wall_full, 0, &stg_home);
-    at = kf_put(&stg_wall_full, at, path + 1);
-    store8(&stg_wall_full + at, 0);
-    return 1;
-}
-
-# Do what the file says: `n` bytes at `t`.
-fn stg_take(t, n): i64 {
-    var line_of[24];                     # per StgKey: its line, 0 = it is not there
-    var ok[24];
-    var k = 0;
-    while (k < STG_KEYS) { store64(&line_of + k * 8, 0); store64(&ok + k * 8, 1); k = k + 1; }
-    stg_bad = 0;
-    var theme = 0;
-    var off = CLK_BAD;
-    store8(&stg_wall_new, 0);
-    var at = 0;
-    var line = 0;
-    while (at < n) {
-        line = line + 1;
-        var end = kf_line_end(t, n, at);
-        var e = kf_line(t, at, end);
-        at = end + 1;
-        if ((e == 0) && (kf_kind == KfKind.KF_BLANK)) { continue; }
-        k = 0;
-        while ((k < STG_KEYS) && (streq(&kf_name, stg_name_of(k)) == 0)) { k = k + 1; }
-        if ((k == STG_KEYS) && (load8(&kf_name) != 0)) {
-            stg__wrong(line, "There is no setting ", &kf_name, ".");
-            continue;
-        }
-        if ((k < STG_KEYS) && (load64(&line_of + k * 8) != 0)) {
-            stg__wrong(line, "This says ", &kf_name, " a second time.");
-            continue;
-        }
-        if (k < STG_KEYS) { store64(&line_of + k * 8, line); }
-        var good = 1;
-        if (e != 0) { good = 0; stg__wrong_form(line, e); }
-        elif (kf_kind != KfKind.KF_STR) { good = 0; stg__wrong_form(line, KfErr.KF_E_QUOTES); }
-        elif (k == StgKey.STG_THEME) {
-            theme = stg_theme_named(&kf_text);
-            if (theme < 0) { good = 0; stg__wrong(line, "There is no theme ", &kf_text, "."); }
-        } elif (k == StgKey.STG_OFFSET) {
-            off = clk_offset_parse(&kf_text);
-            if (off == CLK_BAD) { good = 0; stg__wrong(line, "", &kf_text, " is no offset such as -08:00."); }
-        } else {
-            if ((load8(&kf_text) != 0) && (stg__full(&kf_text) == 0)) {
-                good = 0;
-                stg__wrong(line, "", &kf_text, " does not begin with / or ~/.");
-            }
-            if (good == 1) { memcpy(&stg_wall_new, &kf_text, strlen(&kf_text) + 1); }
-        }
-        if (k < STG_KEYS) { store64(&ok + k * 8, good); }
+# Do what the file says, where it is something else than what is so.
+fn stg__do(): i64 {
+    var d = &stg_desk;
+    if (vin_desk_ok(d, VinDesk.VIN_THEME) == 1) {
+        if (vin_desk_theme(d) != ae_theme_index()) { ae_theme_select(vin_desk_theme(d)); }
     }
-    if (load64(&ok + STG_THEME * 8) == 1) {
-        stg_theme = theme;
-        if (theme != ae_theme_index()) { ae_theme_select(theme); }
-    }
-    if ((load64(&ok + STG_OFFSET * 8) == 1) && (off != stg_off)) {
+    var off = vin_desk_offset(d);
+    if ((vin_desk_ok(d, VinDesk.VIN_OFFSET) == 1) && (off != stg_off)) {
         stg_off = off;
         if (stg_fix_off == 0) {
-            if (off == CLK_BAD) { clk_clear_offset(); } else { clk_set_offset(off); }
+            if (off == VIN_NO_OFFSET) { clk_clear_offset(); } else { clk_set_offset(off); }
         }
     }
-    if ((load64(&ok + STG_WALL * 8) == 1) && (stg_fix_wall == 0) && (streq(&stg_wall_new, &stg_wall) == 0)) {
-        stg__hang(load64(&line_of + STG_WALL * 8));
-    }
-    return stg_bad;
+    if ((vin_desk_ok(d, VinDesk.VIN_WALLPAPER) == 0) || (stg_fix_wall == 1)) { return 0; }
+    if (streq(vin_desk_wallpaper(d), &stg_wall) == 1) { return 0; }
+    return stg__hang(vin_desk_wallpaper(d));
 }
 
-# Show the picture that line `line` names, or none. ⚠ Where it cannot be shown the one before it stays.
-fn stg__hang(line): i64 {
-    if (load8(&stg_wall_new) == 0) {
-        wp_clear();
-        store8(&stg_wall, 0);
-        return 0;
+# Show the picture `path`, or none for "". ⚠ Where it cannot be shown the one before it stays.
+fn stg__hang(path): i64 {
+    if (load8(path) == 0) { wp_clear(); }
+    else {
+        vin_desk_full(&stg_desk, path, &stg_full);
+        var rc = wp_load_file(&stg_full);
+        if (rc != 0) { return vin_desk_wrong(&stg_desk, vin_desk_line(&stg_desk, VinDesk.VIN_WALLPAPER), "", path, stg__why(rc)); }
     }
-    stg__full(&stg_wall_new);
-    var rc = wp_load_file(&stg_wall_full);
-    if (rc != 0) { return stg__wrong(line, "", &stg_wall_new, stg__why(rc)); }
-    memcpy(&stg_wall, &stg_wall_new, strlen(&stg_wall_new) + 1);
+    memcpy(&stg_wall, path, strlen(path) + 1);
     return 0;
 }
 
 # Read the file, if it is another one than was read last or `always`. -> 1 when it was read.
 fn stg_look(always): i64 {
-    var stamp = kf_stamp(STG_FILE);
-    if ((always == 0) && (stamp == stg_seen_stamp)) { return 0; }
-    stg_seen_stamp = stamp;
-    if ((stamp != 0) && (kf_is_fresh(STG_FILE, clock_epoch_secs()) == 1)) { stg_seen_stamp = 0 - 1; }
-    var n = kf_read(STG_FILE, &stg_buf);
-    if ((n == KfRead.KF_NONE) || (n >= 0)) {
-        if (n < 0) { n = 0; }
-        stg_take(&stg_buf, n);
-    } else {
-        # ⚠ Nothing that it said before is taken back.
-        stg_bad = 0;
-        if (n == KfRead.KF_BIG) { stg__wrong(0 - 1, "It is longer than 16 KB.", 0, ""); }
-        elif (n == KfRead.KF_SPECIAL) { stg__wrong(0 - 1, "It is not a file.", 0, ""); }
-        else { stg__wrong(0 - 1, "It cannot be read.", 0, ""); }
-    }
+    if (vin_desk_look(&stg_desk, always, clock_epoch_secs()) == 0) { return 0; }
+    # ⚠ When it cannot be read at all, nothing that it said before is taken back.
+    if (vin_desk_bad(&stg_desk) >= 0) { stg__do(); }
     stg__say();
-    if (stamp != stg_read_stamp) {
+    if (vin_desk_stamp(&stg_desk) != stg_read_stamp) {
         println("aethersafha: the settings were read, the theme:");
         println(rupa_theme_name(rupa_theme_active()));
     }
-    stg_read_stamp = stamp;
+    stg_read_stamp = vin_desk_stamp(&stg_desk);
     return 1;
 }
 
 # Say in the log what is wrong, once for each thing.
 fn stg__say(): i64 {
+    var bad = vin_desk_bad(&stg_desk);
     var said = 0;
-    if (stg_bad != 0) {
-        said = kf__mix(1, stg_bad);
-        var p = &stg_says;
-        while (load8(p) != 0) { said = kf__mix(said, load8(p)); p = p + 1; }
-        var at = kf_put(&stg_head, 0, STG_FILE);
-        if (stg_bad > 0) { at = kf_put_int(&stg_head, kf_put(&stg_head, at, ", line "), stg_bad); }
-        store8(&stg_head + at, 0);
+    if (bad != 0) {
+        said = kf_mix(1, bad);
+        var p = vin_desk_says(&stg_desk);
+        while (load8(p) != 0) { said = kf_mix(said, load8(p)); p = p + 1; }
     }
     if (said == stg_said) { return 0; }
     stg_said = said;
-    if (stg_bad == 0) { println("aethersafha: the settings are in order again"); return 1; }
+    if (bad == 0) { println("aethersafha: the settings are in order again"); return 1; }
     println("aethersafha: the settings are not in order, the line (-1 = the file) and why:");
-    println_int(stg_bad);
-    kf_say(&stg_says);
+    println_int(bad);
+    kf_say(vin_desk_says(&stg_desk));
     return 1;
 }
 
@@ -237,7 +109,7 @@ fn stg__say(): i64 {
 fn stg_notice(sh): i64 {
     if (stg_said == stg_noted) { return 0; }
     if (stg_note == 0) {
-        stg_note = shell_notif_new(shell_next_notif_id(sh), "Settings", &stg_head, &stg_says, SH_NotifPriority.SH_PRIO_HIGH, clock_epoch_secs(), 1, 0);
+        stg_note = shell_notif_new(shell_next_notif_id(sh), "Settings", vin_desk_head(&stg_desk), vin_desk_says(&stg_desk), SH_NotifPriority.SH_PRIO_HIGH, clock_epoch_secs(), 1, 0);
         if (stg_note == 0) { return 0; }
     }
     if (stg_noted != 0) { shell_dismiss_notification(sh, shell_notif_id(stg_note)); }
@@ -246,93 +118,47 @@ fn stg_notice(sh): i64 {
     return 1;
 }
 
-# `n` bytes at `t` with `key` set to `val`, into stg_out. -> the bytes there, or -1 when they are more than a file may have.
-# ⭐ Only the value changes. A line that cannot be taken apart is replaced whole, and where there is none one is added.
-fn stg_with(t, n, key, val): i64 {
-    var at = 0;
-    var from = n;
-    var to = n;
-    var whole = 1;
-    while (at < n) {
-        var end = kf_line_end(t, n, at);
-        var e = kf_line(t, at, end);
-        if (streq(&kf_name, key) == 1) {
-            from = at;
-            to = end;
-            if ((e == 0) && (kf_kind == KfKind.KF_STR)) { from = kf_v0; to = kf_v1; whole = 0; }
-            break;
-        }
-        at = end + 1;
-    }
-    memcpy(&stg_out, t, from);
-    var k = from;
-    if (whole == 1) {
-        if ((from == n) && (n > 0) && (load8(t + n - 1) != 10)) { store8(&stg_out + k, 10); k = k + 1; }
-        k = kf_put(&stg_out, k, key);
-        k = kf_put(&stg_out, k, " = ");
-    }
-    k = kf_put_quoted(&stg_out, k, val);
-    if ((whole == 1) && (from == n)) { store8(&stg_out + k, 10); k = k + 1; }
-    memcpy(&stg_out + k, t + to, n - to);
-    k = k + n - to;
-    if (k > KF_CAP) { return 0 - 1; }
-    return k;
-}
-
 # Write the theme that was chosen, if it is not what the file says. -> 1 when the file was written.
 fn stg_save(): i64 {
     if (stg_dirty == 0) { return 0; }
     stg_dirty = 0;
     if (kf_has_home() == 0) { return 0; }
-    var n = kf_read(STG_FILE, &stg_buf);
-    if (n == KfRead.KF_NONE) {
-        n = kf_put(&stg_buf, 0, "# The settings of the desktop. A change shows at once; these are all there are:\n");
-        n = kf_put(&stg_buf, n, "#   theme = \"mudra-dark\"          also mudra-light, shanta-dark, shanta-light\n");
-        n = kf_put(&stg_buf, n, "#   wallpaper = \"~/picture.png\"   a PNG or a JPEG\n");
-        n = kf_put(&stg_buf, n, "#   utc-offset = \"-08:00\"         how far the clock here is from UTC\n");
-    }
-    var r = 0 - 5;
-    if (n >= 0) {
-        var m = stg_with(&stg_buf, n, "theme", rupa_theme_name(rupa_theme_active()));
-        r = 0 - 27;
-        if (m == n) { if (memeq(&stg_out, &stg_buf, n) == 1) { return 0; } }
-        if (m >= 0) { r = kf_write(STG_FILE, &stg_out, m); }
-    }
-    return kf_said(r, STG_FILE);
+    var r = vin_desk_choose(&stg_desk, VinDesk.VIN_THEME, rupa_theme_name(rupa_theme_active()));
+    if (r == 0) { return 0; }
+    return kf_said(r, VIN_DESK_FILE);
 }
 
 # A theme was chosen with a key: it is kept, a moment after the last press.
 fn stg_theme_chosen(now_ms): i64 {
-    stg_theme = ae_theme_index();
     stg_dirty = 1;
     stg_due_ms = now_ms + STG_WAIT_MS;
     return 0;
 }
 
-# At the start: the files are under `home`, and what they say is done. `fix_wall` and `fix_off` = the command line said it.
+# At the start: the files are under `home`, and what they say is done. `fix_wall` and `fix_off` = the command line
+# said it.
 fn stg_start(home, fix_wall, fix_off): i64 {
     stg_fix_wall = fix_wall;
     stg_fix_off = fix_off;
-    stg_seen_stamp = 0 - 1;
-    if (kf_use_home(home) == 0) {
+    kf_use_home(home);
+    if (vin_desk_open(&stg_desk, home) == 0) {
         println("aethersafha: there is no HOME, so nothing is remembered");
         return 0;
     }
-    memcpy(&stg_home, home, strlen(home) + 1);
-    if (load8(&stg_home + 1) == 0) { store8(&stg_home, 0); }
     println("aethersafha: the settings are in:");
-    kf_say(kf_path_of(STG_FILE));
+    kf_say(vin_desk_path(&stg_desk));
     return stg_look(1);
 }
 
 # Once a frame, `now_ms` = -1 without a clock. -> 1 when the file was read again.
-# ⛔ A THEME THAT WAITS TO BE WRITTEN IS WRITTEN BEFORE THE FILE IS READ, or a change to another line would take it back.
+# ⛔ A THEME THAT WAITS TO BE WRITTEN IS WRITTEN BEFORE THE FILE IS READ, or a change to another line would take it
+# back.
 fn stg_frame(now_ms): i64 {
     if ((stg_dirty == 1) && ((now_ms < 0) || (now_ms >= stg_due_ms))) { stg_save(); }
     if ((now_ms >= 0) && (now_ms < stg_look_ms)) { return 0; }
     if (now_ms < 0) { return 0; }
     stg_look_ms = now_ms + STG_LOOK_MS;
     if (kf_has_home() == 0) { return 0; }
-    if ((stg_dirty == 1) && (kf_stamp(STG_FILE) != stg_seen_stamp)) { stg_save(); }
+    if ((stg_dirty == 1) && (vin_desk_is_new(&stg_desk) == 1)) { stg_save(); }
     return stg_look(0);
 }
