@@ -242,6 +242,7 @@ fn flg_usage_print(fd): i64 {
     flg_say(fd, "  --clearbg           diagnostic: full-screen background clear\n");
     flg_say(fd, "  --bandbg            diagnostic: banded background clear on the GPU path\n");
     flg_say(fd, "  --rowfill           diagnostic: fill on the GPU as 0.18.3 did, one row at a time\n");
+    flg_say(fd, "settings that last: theme, wallpaper and utc-offset in ~/.aethersafha/config.cyml\n");
     return 0;
 }
 

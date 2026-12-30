@@ -177,6 +177,39 @@ fn qi_sigint_wait(pid, st): i64 {
     return 0;
 }
 
+# ⭐ `--settings-port`: each line that comes in on /dev/ttyS1 is the settings file from then on, its lines apart by a '|': the
+# harness edits it as a person would, while the compositor runs. Reaps the compositor itself, as qi_sigint_wait does.
+fn qi_settings_wait(pid, st): i64 {
+    var tfd = sys_open("/dev/ttyS1", 2048 | 256, 0);   # O_NONBLOCK | O_NOCTTY
+    if (tfd < 0) { qi_say("qemu_init: --settings-port but no /dev/ttyS1\n"); }
+    var b = alloc(1024);
+    var k = 0;
+    while (1 == 1) {
+        if (sys_waitpid(pid, st, 1) == pid) { break; }   # WNOHANG
+        while ((tfd >= 0) && (k < 1000) && (sys_read(tfd, b + k, 1) == 1)) {
+            var c = load8(b + k);
+            if (c == 13) { continue; }
+            if (c == 124) { store8(b + k, 10); }
+            k = k + 1;
+            if (c != 10) { continue; }
+            var fd = sys_open("/.aethersafha/config.cyml", 577, 0x180);   # O_WRONLY | O_CREAT | O_TRUNC, 0600
+            sys_write(fd, b, k);
+            sys_close(fd);
+            qi_say("qemu_init: wrote the settings\n");
+            k = 0;
+        }
+        sleep_ms(50);
+    }
+    if (tfd >= 0) { sys_close(tfd); }
+    # The whole file, for the harness to compare.
+    var fd = sys_open("/.aethersafha/config.cyml", 0, 0);
+    k = sys_read(fd, b, 1000);
+    sys_close(fd);
+    qi_say("  /.aethersafha/config.cyml = ");
+    if (k > 0) { sys_write(1, b, k); }
+    return k;
+}
+
 fn main(): i64 {
     alloc_init();
     qi_say("qemu_init: PID 1 up\n");
@@ -242,6 +275,8 @@ fn main(): i64 {
     # start is an observable event (`aethersafha exit`) rather than a guess.
     var hold = 0;
     var sigport = 0;   # `--sigint-port`, consumed here like `--hold` — see qi_sigint_wait
+    var setport = 0;   # `--settings-port` — see qi_settings_wait
+    var runs = 1;      # with it the desktop is started twice: the second one has to find what the first one left
     # ⚠ Up to 14 forwarded args (0.17.0). It was 5, which silently dropped the second client of
     # `--frames 0 --client A --client B` — the input harness needs exactly that.
     var argv = alloc(128);
@@ -253,6 +288,7 @@ fn main(): i64 {
         var keep = 1;
         if (streq(argv(i), "--hold") == 1) { hold = 1; keep = 0; }
         if (streq(argv(i), "--sigint-port") == 1) { sigport = 1; keep = 0; }
+        if (streq(argv(i), "--settings-port") == 1) { setport = 1; runs = 2; keep = 0; }
         if (keep == 1) { if (w < 15) { store64(argv + w * 8, argv(i)); w = w + 1; } }
         i = i + 1;
     }
@@ -264,16 +300,29 @@ fn main(): i64 {
 
     # ⛔ FORK. `execve` from PID 1 would work right up until the compositor exits, at which point PID 1
     # has exited and the kernel panics — which looks exactly like a compositor crash in the log.
+    # HOME is where the desktop keeps its settings. The initramfs is new at every boot, so no scenario finds another one's.
+    var envp = alloc(16);
+    store64(envp, "HOME=/");
+    store64(envp + 8, 0);
+    if (runs == 2) {
+        var first = sys_fork();
+        if (first == 0) { sys_execve("/aethersafha", argv, envp); sys_exit(127); }
+        var fst = alloc(8);
+        store64(fst, 0);
+        qi_settings_wait(first, fst);
+        qi_say("qemu_init: the first aethersafha ended -- starting it again\n");
+    }
     var pid = sys_fork();
     if (pid < 0) { qi_say("qemu_init: fork failed\n"); sys_reboot(QI_RB_POWER_OFF); return 1; }
     if (pid == 0) {
-        sys_execve("/aethersafha", argv, 0);
+        sys_execve("/aethersafha", argv, envp);
         qi_say("qemu_init: execve FAILED -- is /aethersafha in the initramfs and static?\n");
         sys_exit(127);
     }
     var st = alloc(8);
     store64(st, 0);
     if (sigport == 1) { qi_sigint_wait(pid, st); }
+    elif (setport == 1) { qi_settings_wait(pid, st); }
     else { sys_waitpid(pid, st, 0); }
     var raw = load64(st);
     # WEXITSTATUS. ⚠ The `--clients` ladder (95/94/93/92/91) is read from exactly this number, so a

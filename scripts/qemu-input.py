@@ -30,6 +30,8 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
     Through 0.19.2 the panel had no list, and a click on it did nothing.
   scenario `leave`   — two focus_clients and a USB mouse. Ctrl+Q is held for two seconds, Esc, then "Leave" is clicked and
     the first choice after it. Through 0.19.3 Ctrl+Q ended the desktop at once.
+  scenario `settings` — two focus_clients. Ctrl+F3 and quit; the desktop is started again and is in that theme. Then its
+    settings file is edited while it runs: another theme, a line that is wrong, and one that is right.
   scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
     Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
@@ -272,6 +274,10 @@ def main():
         gargs = "--frames 0 --client /leave_client --client /focus_client"
     elif scenario == "clipboard":
         gargs = "--frames 0 --client /clip_client --client /clip_client"
+    elif scenario == "settings":
+        # ⭐ `--settings-port` is qemu_init's: it starts the desktop twice, with HOME=/, and writes what comes in on the guest's
+        # ttyS1 to the settings file.
+        gargs = "--settings-port --frames 0 --client /focus_client --client /focus_client"
     else:
         print("unknown scenario", scenario)
         return 2
@@ -281,7 +287,7 @@ def main():
 
     qmp_path = tempfile.mktemp(prefix="ae-input-qmp.")
     sig_path = tempfile.mktemp(prefix="ae-input-sig.")
-    extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario == "sigint" else []
+    extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario in ("sigint", "settings") else []
     if scenario in ("drag", "panel", "list", "leave"):
         # ⚠ A USB mouse, because the guest kernel builds usbhid in and psmouse as a module the initramfs
         # does not carry. Only the pointer scenarios get one, so the others boot exactly as they always have.
@@ -506,6 +512,46 @@ def main():
             t1 = time.time()
             while time.time() - t1 < 15 and "qemu_init: powering off" not in log():
                 time.sleep(0.1)
+        if scenario == "settings":
+            # The panel's first pixels under the list's last entry are its colour, and each theme has its own.
+            def ground():
+                w = read_ppm(shots[-1])[0]
+                k = 3 * (3 * w + w // 2)
+                return tuple(read_ppm(shots[-1])[2][k:k + 3])
+
+            def edit(text):
+                port.sendall((text + "\n").encode())
+                time.sleep(2.5)
+
+            def quit_it():
+                qmp.chord("ctrl", "q")
+                time.sleep(0.8)
+                qmp.chord("ctrl", "q")
+
+            port = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            port.connect(sig_path)
+            grounds = [ground()]
+            qmp.chord("ctrl", "f3")
+            time.sleep(1.0)
+            shot("2-ctrl-f3")
+            grounds.append(ground())
+            quit_it()                                 # within its 1.5 s: the end of the desktop writes it
+            t1 = time.time()
+            while time.time() - t1 < 25 and log().count(" presented\n") < 4:
+                time.sleep(0.1)
+            time.sleep(1.5)
+            shot("3-started-again")
+            grounds.append(ground())
+            for name, text in (("4-edited", 'theme = "mudra-light"|utc-offset = "+5:30"'), ("5-wrong", '# mine|theme = "mudra"|utc-offset = "+5:30"'),
+                               ("6-put-right", '# mine|theme = "shanta-light"   # best')):
+                edit(text)
+                shot(name)
+                grounds.append(ground())
+            qmp.chord("ctrl", "f3")
+            time.sleep(2.8)                           # and here it is written by itself
+            shot("7-ctrl-f3")
+            grounds.append(ground())
+            port.close()
         if scenario == "sigint":
             try:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -594,6 +640,28 @@ def main():
             back = same_fraction(img[3], img[1], vacated)
             check(back >= 0.90, "  where it was (%.0f%% of its pixels)" % (100 * back))
             check(list_still == list_second, "a click on the panel beside the entries changes nothing (%s)" % list_still)
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "settings":
+        flat = full.replace("\r", "")
+        kept = re.findall(r"  /\.aethersafha/config\.cyml = ((?:.*\n)*?)qemu_init:", flat)
+        if not all(shots) or len(shots) != 7:
+            check(False, "every screendump was taken (the guest died mid-run)")
+        else:
+            check(len(set(grounds[i] for i in (0, 1, 3, 5))) == 4, "four themes, and the panel shows which: %s" % (grounds,))
+            check(grounds[2] == grounds[1] != grounds[0], "Ctrl+F3 and quit: started again, the desktop is in that theme")
+            check(len(kept) == 2 and '\ntheme = "shanta-dark"\n' in kept[0], "  which is in its settings file")
+            check(grounds[4] == grounds[3], "a wrong line in the file changes nothing")
+            img = [read_ppm(p) for p in shots]
+            w = img[0][0]
+            card = {y * w + x for y in range(62, 106) for x in range(w - 336, w - 6)}
+            under = {y * w + x for y in range(112, 156) for x in range(w - 336, w - 6)}
+            check(same_fraction(img[3], img[4], card) < 0.98 and same_fraction(img[3], img[4], under) < 0.98, "  and a second notice is up")
+            check('There is no theme "mudra".' in flat, "  the log says why")
+            check(len(set(img[5][2][3 * p:3 * p + 3] for p in under)) == 1, "put right, that notice is gone")
+            check(grounds[6] not in (grounds[5], grounds[4]), "Ctrl+F3 again")
+            check(len(kept) == 2 and re.fullmatch(r'# mine\ntheme = "mudra-dark"   # best\n', kept[1]) is not None,
+                  "  is written into the file as it stands, comments and all: %r" % (kept[1] if len(kept) == 2 else kept))
+            check(flat.count("qemu_init: aethersafha exit 0") == 1 and not killed, "both ended with exit 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "leave":
         flat = full.replace("\r", "")

@@ -133,6 +133,13 @@ fn panel_note_caption(dst, s): i64 {
 # window's close, maximize and minimize buttons are; a card at the work area's top hid all three.
 fn panel_note_y(): i64 { return work_y() + TITLEBAR_H + NOTE_GAP; }
 
+# The rows that all the cards together can cover are owed a repaint.
+# ⛔ A NOTICE CAME AND NOBODY SAW IT: its card is drawn on every frame, and only the rows of the damage band reach the screen.
+# Until the first one that comes later than the start (SH5), the start's whole frame had hidden that.
+fn panel_notes_owed(fw): i64 {
+    return comp_retire_add(fw - PANEL_PAD - NOTE_W, panel_note_y(), NOTE_W, NOTE_MAX * (NOTE_H + NOTE_GAP) + 16);
+}
+
 # Draws up to NOTE_MAX cards below that, newest first. -> the number drawn.
 fn render_notifications(fb, shell): i64 {
     var line[AE_TEXT_CAP_B];             # function-local => AE_TEXT_CAP_B BYTES; one card line
@@ -153,11 +160,11 @@ fn render_notifications(fb, shell): i64 {
         var note = vec_get(v, n - 1 - i);
         fill_rect(fb, x, y, NOTE_W, NOTE_H, ae_bhumi(rupa_theme_panel(th)));
         fill_rect(fb, x, y, 3, NOTE_H, panel_prio_color(shell_notif_priority(note), th));
-        # ⛔ A NOTICE THAT NEEDS AN ANSWER IS MARKED. `requires_action` is the difference between
+        # ⛔ A NOTICE THAT NEEDS AN ANSWER IS MARKED, in the colour of waiting. `requires_action` is the difference between
         # "for your information" and "nothing proceeds until you decide", and a surface that renders
         # both identically has thrown away the only field that distinguishes them.
         if (shell_notif_requires_action(note) != 0) {
-            fill_rect(fb, x + NOTE_W - 10, y + 4, 6, 6, ae_bhumi(rupa_theme_alert(th)));
+            fill_rect(fb, x + NOTE_W - 10, y + 4, 6, 6, ae_bhumi(rupa_theme_held(th)));
         }
         var app = shell_notif_app_name(note);
         if (app != 0) {

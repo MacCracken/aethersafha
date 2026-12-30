@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.4**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
+> **As of 0.19.5**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -22,6 +22,9 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 - The line form is `#43`'s: `PATH arg arg`, split on spaces, **no quoting**, at most 127 bytes and 16 tokens.
 - **Linux** is a different target, not a fallback: the compositor listens on an AF_UNIX `SOCK_SEQPACKET` socket
   and a client connects. `--client PATH` spawns one with `SETU_SOCKET=<socket>` as its entire environment.
+
+**Where its window goes** is the desktop's to say: where the last window of its name was, else the next free step of the cascade, always
+whole on the screen where it fits (`plc_put`, `src/places.cyr`). The name is the launcher's, and a number for a second one, "puka 2".
 
 ## 2. The environment a spawned client gets (agnos)
 

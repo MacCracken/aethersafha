@@ -182,7 +182,7 @@ attached, on a 1440-row screen) does this today. Confirmed by running the real c
 | ✅ done **Clock, named status, Leave panel** | The time; which gauge is which; restart and power off with a list of what is running | here | medium | fair | 0.19.4 |
 | ✅ **Launcher you can search and click** | Find programs, windows and acts; jalwa and doom appear without code | here, zugot | medium | fair | 0.19.x, SH3 |
 | ✅ **Controls you can read** | Shapes on the title-bar buttons, visible selection, readable secondary text | rupa, here, dhancha, crab | small | fair | 0.19.x, SH4 |
-| ✅ **The desktop remembers** | Theme, wallpaper, clock offset and window places survive a restart; one small text file | here | medium | fair | 0.19.x, SH5 |
+| ✅ done **The desktop remembers** | Theme, wallpaper, clock offset and window places survive a restart; one small text file | here | medium | fair | 0.19.5 |
 | ✅ **An empty desktop that helps** | Four lines on how to start, gone when a window opens; the welcome card goes | here | small | fair | 0.19.x, SH6 |
 | **Focus follows your launch** | Never lose typing to a new window | here | small | strong | 0.20.x (planned; agnos needs no wire change) |
 | **Halves and quarters** | Arrange by key or by dragging to an edge, and restore the old size | here | medium | fair | 0.20.x, after the smaller-buffer fix |

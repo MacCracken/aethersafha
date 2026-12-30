@@ -112,6 +112,8 @@ fn t_words(): i64 {
     t_win(c, "doom");
     t_says(d, fb, "Quit the desktop/Restart the machine/Power off/These 10 programs will close:/[crab]/puka 2/abacus/abacus 2/abacus 3/abacus 4/abacus 5/abacus 6/and 2 more/Enter: do it Esc: go back/");
     assert_eq(ae_lv_y + ae_lv_h < 600, 1, "ten programs, and it fits a screen of 600");
+    assert_eq(ae_lv_h, lv_height(lv_running(c)), "it is as high as the frame was told");
+    assert_eq(ae_lv_y, lv_top(T_H), "  and where");
     var h0 = alloc_used();
     i = 0;
     while (i < 50) { render_desktop(d, fb); i = i + 1; }

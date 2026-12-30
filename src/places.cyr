@@ -1,0 +1,230 @@
+# aethersafha — where each program's window was, ~/.aethersafha/places.cyml (SH5).
+#
+#   "puka" = [30, 50]
+#   "puka 2" = [600, 300]
+#
+# ⭐ A WINDOW OPENS WHERE THE LAST ONE OF ITS NAME WAS, and its name is what the panel calls it: the second puka has a place of
+# its own. One that has never been here goes to the first free place of the cascade.
+#
+# ⚠ THE PLACE AND NOT THE SIZE. A program decides its size, and nothing on the wire says yet which ones it can have (D9). A
+# maximized window is remembered where it was before, and comes back unmaximized.
+#
+# ⛔ WHAT IS KEPT IS WHERE SOMEBODY PUT IT. On a smaller screen it is brought into it, and that is not written down: on the
+# larger one it is where it was.
+#
+# This file is the desktop's own, and is written whole: whoever wants a place forgotten takes its line out while the desktop
+# is not running. A line that is wrong is left out.
+#
+# ⚠ A client that connected by itself (Linux) has no name the desktop knows, "setu-surface", and gets no place.
+
+include "src/keepfile.cyr"
+
+var PLC_FILE = "places.cyml";
+
+enum PlcK {
+    PLC_MAX  = 64;       # places kept; with one more, the one that was not used for the longest is forgotten
+    PLC_NAME = 64;       # bytes of a name, its NUL included; a longer one gets no place
+    PLC_SZ   = 80;       # a row: the name, x, y
+    PLC_WAIT_MS = 1500;  # how long after the last change the file is written
+}
+
+var plc_n = 0;
+var plc_rows[640];       # ⚠ module scope: PLC_MAX x PLC_SZ bytes, the one used last at the end
+var plc_buf[2048];       # KF_CAP bytes
+var plc_dirty = 0;
+var plc_due_ms = 0;
+
+fn plc_row(i): i64 { return &plc_rows + i * PLC_SZ; }
+fn plc_x(i): i64 { return load64(plc_row(i) + PLC_NAME); }
+fn plc_y(i): i64 { return load64(plc_row(i) + PLC_NAME + 8); }
+
+fn plc_find(name): i64 {
+    var i = 0;
+    while (i < plc_n) {
+        if (streq(plc_row(i), name) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# Can this name have a place? Not an empty one, one that is too long, or one with a character that has no place in the file.
+fn plc_is_name(s): i64 {
+    var n = strlen(s);
+    if ((n == 0) || (n >= PLC_NAME)) { return 0; }
+    while (load8(s) != 0) {
+        if ((load8(s) < 32) || (load8(s) == 127)) { return 0; }
+        s = s + 1;
+    }
+    return 1;
+}
+
+# Row `i` was used: it goes to the end.
+fn plc__use(i): i64 {
+    var t[PLC_SZ];
+    memcpy(&t, plc_row(i), PLC_SZ);
+    while (i < plc_n - 1) { memcpy(plc_row(i), plc_row(i + 1), PLC_SZ); i = i + 1; }
+    memcpy(plc_row(plc_n - 1), &t, PLC_SZ);
+    return plc_n - 1;
+}
+
+# `name` is at (x, y). -> 1 when that is new.
+fn plc_set(name, x, y): i64 {
+    if (plc_is_name(name) == 0) { return 0; }
+    var i = plc_find(name);
+    if (i < 0) {
+        if (plc_n == PLC_MAX) { plc__use(0); plc_n = plc_n - 1; }
+        i = plc_n;
+        plc_n = plc_n + 1;
+        memcpy(plc_row(i), name, strlen(name) + 1);
+        store64(plc_row(i) + PLC_NAME, x - 1);
+    }
+    i = plc__use(i);
+    if ((plc_x(i) == x) && (plc_y(i) == y)) { return 0; }
+    store64(plc_row(i) + PLC_NAME, x);
+    store64(plc_row(i) + PLC_NAME + 8, y);
+    return 1;
+}
+
+# The `n` bytes at `t` as the places. -> how many there are.
+fn plc_take(t, n): i64 {
+    plc_n = 0;
+    var at = 0;
+    while (at < n) {
+        var end = kf_line_end(t, n, at);
+        if ((kf_line(t, at, end) == 0) && (kf_kind == KfKind.KF_PAIR)) { plc_set(&kf_name, kf_a, kf_b); }
+        at = end + 1;
+    }
+    return plc_n;
+}
+
+# The places as a file, into `dst` (KF_CAP bytes). -> its bytes.
+fn plc_text(dst): i64 {
+    var k = kf_put(dst, 0, "# Where each program's window was. The desktop writes this file.\n");
+    var i = 0;
+    while (i < plc_n) {
+        k = kf_put_quoted(dst, k, plc_row(i));
+        k = kf_put(dst, k, " = [");
+        k = kf_put_int(dst, k, plc_x(i));
+        k = kf_put(dst, k, ", ");
+        k = kf_put_int(dst, k, plc_y(i));
+        k = kf_put(dst, k, "]\n");
+        i = i + 1;
+    }
+    return k;
+}
+
+fn plc_load(): i64 {
+    plc_n = 0;
+    var n = kf_read(PLC_FILE, &plc_buf);
+    if (n <= 0) { return 0; }
+    return plc_take(&plc_buf, n);
+}
+
+# -> 1 when the file was written.
+fn plc_save(): i64 {
+    if (plc_dirty == 0) { return 0; }
+    plc_dirty = 0;
+    if (kf_has_home() == 0) { return 0; }
+    return kf_said(kf_write(PLC_FILE, &plc_buf, plc_text(&plc_buf)), PLC_FILE);
+}
+
+# The name of `win` for a place, into `dst` (AE_NAME_CAP_B bytes). -> 1, or 0 when it gets none.
+fn plc__name(dst, win): i64 {
+    if (lv_runs(win) == 0) { return 0; }
+    if (win_title(win) == 0) { return 0; }
+    if (streq(win_title(win), "setu-surface") == 1) { return 0; }
+    return plc_is_name(rend_name_into(dst, win));
+}
+
+# Is it maximized, or put away from there? Then where it is says nothing, and where it goes back to does.
+fn plc__is_wide(win): i64 {
+    if (win_state(win) == WinState.WS_MINIMIZED) { return load64(win + W_PREMIN) == WinState.WS_MAXIMIZED; }
+    return win_state(win) == WinState.WS_MAXIMIZED;
+}
+fn plc__is_x(win): i64 {
+    if (plc__is_wide(win) == 1) { return win_restore_x(win); }
+    return win_x(win);
+}
+fn plc__is_y(win): i64 {
+    if (plc__is_wide(win) == 1) { return win_restore_y(win); }
+    return win_y(win);
+}
+
+# Is another window of `comp` that is in sight within a few px of (x, y)?
+fn plc__taken(comp, win, x, y): i64 {
+    var v = comp_order(comp);
+    var i = 0;
+    while (i < vec_len(v)) {
+        var o = vec_get(v, i);
+        i = i + 1;
+        if ((o == win) || (win_state(o) == WinState.WS_MINIMIZED)) { continue; }
+        var dx = plc__is_x(o) - x;
+        var dy = plc__is_y(o) - y;
+        if ((dx > 0 - 16) && (dx < 16) && (dy > 0 - 16) && (dy < 16)) { return 1; }
+    }
+    return 0;
+}
+
+# The window `id` has just come onto a desktop of `sw` by `bh` (as for input_move): put it where the last one of its name was,
+# or on the first free step of the cascade from step `first` on. -> 1 for the first of these.
+# ⚠ Before anything has drawn it, so no row is owed a repaint for the place it leaves.
+fn plc_put(comp, id, first, sw, bh, now_ms): i64 {
+    var at = comp_find_by_id(comp, id);
+    if (at < 0) { return 0; }
+    var win = comp_get(comp, at);
+    var name[AE_NAME_CAP_B];
+    var i = 0 - 1;
+    if (plc__name(&name, win) == 1) { i = plc_find(&name); }
+    var x = 0;
+    var y = 0;
+    if (i >= 0) {
+        x = plc_x(i);
+        y = plc_y(i);
+        plc__use(i);
+    } else {
+        # Three steps across and down, then the same a little further on.
+        var k = 0;
+        while (k < 9) {
+            var s = (first + k) % 3;
+            x = 30 + s * (sw / 6) + (k / 3) * 32;
+            y = 50 + s * ((bh + TITLEBAR_H) / 6) + (k / 3) * 32;
+            if (plc__taken(comp, win, x, y) == 0) { break; }
+            k = k + 1;
+        }
+    }
+    input_move(win, x - win_x(win), y - win_y(win), sw, bh);
+    store64(win + W_KEPT_X, win_x(win));
+    store64(win + W_KEPT_Y, win_y(win));
+    if (i >= 0) { return 1; }
+    plc__keep(win, now_ms);              # its first place is one to remember
+    return 0;
+}
+
+# Remember where `win` is.
+fn plc__keep(win, now_ms): i64 {
+    var name[AE_NAME_CAP_B];
+    if (plc__name(&name, win) == 0) { return 0; }
+    if (plc_set(&name, plc__is_x(win), plc__is_y(win)) == 0) { return 0; }
+    plc_dirty = 1;
+    plc_due_ms = now_ms + PLC_WAIT_MS;
+    return 1;
+}
+
+# Once a frame: a window that is somewhere else than in the last one was put there. `now_ms` = -1 without a clock.
+fn plc_watch(comp, now_ms): i64 {
+    var v = comp_order(comp);
+    var i = 0;
+    while (i < vec_len(v)) {
+        var win = vec_get(v, i);
+        var x = plc__is_x(win);
+        var y = plc__is_y(win);
+        if ((x != load64(win + W_KEPT_X)) || (y != load64(win + W_KEPT_Y))) {
+            store64(win + W_KEPT_X, x);
+            store64(win + W_KEPT_Y, y);
+            plc__keep(win, now_ms);
+        }
+        i = i + 1;
+    }
+    if ((plc_dirty == 1) && ((now_ms < 0) || (now_ms >= plc_due_ms))) { return plc_save(); }
+    return 0;
+}

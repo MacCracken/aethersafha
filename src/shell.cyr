@@ -324,6 +324,10 @@ fn shell_new(): i64 {
     return sh;
 }
 
+# Another number each time a notice comes or goes: its card is not part of any window, so the frame has to be told.
+var sh_notes_ser = 0;
+fn shell_notes_serial(): i64 { return sh_notes_ser; }
+
 fn shell_notifs(sh)    { return load64(sh + SH_NOTIFS); }
 fn shell_status(sh)    { return load64(sh + SH_STATUS); }
 fn shell_items(sh)     { return load64(sh + SH_ITEMS); }
@@ -459,6 +463,7 @@ fn shell_evict_oldest_non_action(sh): i64 {
 # rust: show_notification — evict when at capacity, then insert. The
 # notification's id is already set (mint via shell_next_notif_id).
 fn shell_show_notification(sh, notif): i64 {
+    sh_notes_ser = sh_notes_ser + 1;
     var v = load64(sh + SH_NOTIFS);
     var len = vec_len(v);
     var at_cap = (len >= SH_Limits.SH_MAX_NOTIFICATIONS);
@@ -475,6 +480,7 @@ fn shell_dismiss_notification(sh, id): i64 {
     if (idx < 0) { return SH_Err.SH_ERR_NOTIF_NOT_FOUND; }
     var v = load64(sh + SH_NOTIFS);
     vec_remove(v, idx);
+    sh_notes_ser = sh_notes_ser + 1;
     return SH_Err.SH_OK;
 }
 

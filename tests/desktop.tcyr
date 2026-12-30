@@ -240,6 +240,21 @@ fn t_grp_accent_d(): i64 {
     i = 0;
     while (i < 5) { render_desktop(bd, bfb); i = i + 1; }
     assert_eq(rend_band_h(), 0, "idle again");
+    # ⛔ A NOTICE THAT COMES LATER THAN THE START HAS TO BE SEEN, and so has its going. Its card is under the panel and in no
+    # window, so nothing else owes its rows a repaint.
+    var bn = shell_notif_new(9, "app", "title", "body", SH_NotifPriority.SH_PRIO_HIGH, 0, 1, 0);
+    var round = 0;
+    while (round < 2) {
+        if (round == 0) { shell_show_notification(desk_shell(bd), bn); } else { shell_dismiss_notification(desk_shell(bd), 9); }
+        render_desktop(bd, bfb);
+        assert_eq(rend_band_y() + rend_band_h() >= panel_note_y() + NOTE_H, 1, "a notice comes, or goes: its card's rows are painted");
+        render_desktop(bd, bfb);
+        assert_eq(rend_band_y() + rend_band_h() >= panel_note_y() + NOTE_H, 1, "  twice");
+        i = 0;
+        while (i < 4) { render_desktop(bd, bfb); i = i + 1; }
+        assert_eq(rend_band_h(), 0, "  and then no more");
+        round = round + 1;
+    }
     shell_status_set_cpu(shell_status(desk_shell(bd)), 420);
     render_desktop(bd, bfb);
     assert_eq(rend_band_y(), 0, "a gauge moves, and the panel is painted");

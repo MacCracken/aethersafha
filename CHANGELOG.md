@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.5] - 2026-12-29 — the desktop remembers
+
+> SH5 of the 0.19.x line.
+
+### Added
+
+- **`~/.aethersafha/config.cyml`, the settings**: `theme`, `wallpaper` and `utc-offset`, one line each, for a person to edit
+  ([guide](docs/guides/settings.md)). It is looked at once a second, so a change shows while the desktop runs, and a line that is taken out is taken back.
+  On agnos, where `HOME` is `/`, it is `/.aethersafha/config.cyml`.
+- **Ctrl+F3 is remembered.** The theme goes into that file 1.5 seconds after the last press, or when the desktop ends. Only that value is written: comments, order and
+  every other line stay as they are.
+- **A line that is wrong changes nothing, and is named**: a notice says `config.cyml, line 3` and `There is no theme "mudra".` until it is put right. The other lines count.
+- **A window opens where the last one of its name was**, and the second puka has a place of its own: `~/.aethersafha/places.cyml`. The place, not the size. One
+  that a smaller screen brought in keeps its place for the larger one.
+- Both files are replaced and never written into, so a crash leaves the old one, and both are TOML. `--wallpaper` and `--utc-offset` stand over the file for that
+  run. ⚠ On Linux a client that connects by itself has no name the desktop knows, so its window has no place.
+
+### Changed
+
+- **A window that was never there before takes a step of the cascade where no window stands.** The fourth one opened on top of the first.
+- A wallpaper's file and working memory go back when it is loaded. One 2560 x 1440 PNG left 26 MB on the heap each time; now none, and the desktop holds 17 MB
+  after it and not 42.
+- The mark on a notice that waits for an answer is in the colour of waiting. It was the alarm's.
+
+### Fixed
+
+- **A notice that comes later than the start is seen.** Its card was drawn on every frame, and its rows never reached the screen until something else was painted there.
+- Changing the theme made a new theme each time, 144 bytes that never came back.
+
+### Tests
+
+`tests/settings.tcyr` (156) and `tests/places.tcyr` (68) are new. The suites are 46 with 6,671 assertions. 51 faults put in on purpose each make a test fail. What
+is written is read back by the library's own TOML reader as well.
+`scripts/qemu-linux-input.sh settings` is new: Ctrl+F3 and quit, the desktop started again, and its file edited while it runs. All eleven scenarios pass.
+agnos has `scripts/harness/remember-test.py`: crab moved and a theme chosen, the machine turned off and started again from the same disk, and crab, theme and
+wallpaper are as they were, pixel for pixel. ⚠ Not run on iron.
+
+⚠ In QEMU agnos 1.59.0 panics on the boot after a **restart**, with or without a desktop (agnos
+`docs/development/issues/2026-12-29-a-warm-restart-panics-in-xhci-on-stale-page-tables.md`), so this went through a power-off.
+
 ## [0.19.4] - 2026-12-29 — what time it is, which gauge is which, and a way to leave
 
 > SH2 of the 0.19.x line.

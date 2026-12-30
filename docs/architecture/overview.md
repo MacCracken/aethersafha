@@ -36,6 +36,9 @@ aethersafha
 ├── leave.cyr            — the Leave panel: quit, restart, power off, and what each of them closes
 ├── leave_clients.cyr    — its other half: the programs are told and waited for, then the machine is stopped
 ├── clock.cyr            — what time the panel says it is, and the offset from UTC
+├── settings.cyr         — ~/.aethersafha/config.cyml: theme, wallpaper, offset; followed while it runs
+├── places.cyr           — ~/.aethersafha/places.cyml: where each program's window was
+├── keepfile.cyr         — reading and replacing those two, and their lines
 ├── setu_server.cyr      — setu transport (AF_UNIX on Linux, the #97 channel band on agnos)
 ├── setu_dispatch.cyr    — setu → windows: the handshake, surface validation, keys, focus
 ├── selftest.cyr         — `--selftest`: the iron verdict

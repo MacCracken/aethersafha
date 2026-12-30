@@ -14,6 +14,10 @@ cyrius test                              # run tests/*.tcyr
 - `tests/` — test suite (`.tcyr` files, auto-discovered by `cyrius test`).
 - The original Rust source is not in the tree. Tag `0.17.5` is the last that carries it, at `rust-old/`; read a file with `git show 0.17.5:rust-old/<path>`. A citation `rust-old/<path>[:<line>]` in a comment or doc means that path at that tag.
 
+## Using it
+
+[`settings.md`](settings.md): the theme, the wallpaper, the clock, and where windows open.
+
 ## Adding a feature
 
 1. Edit `src/main.cyr` (or add a new module and `include` it).

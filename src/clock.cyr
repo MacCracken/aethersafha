@@ -60,6 +60,12 @@ fn clk_set_offset(secs): i64 {
     return 0;
 }
 
+fn clk_clear_offset(): i64 {
+    ae_clk_off = 0;
+    ae_clk_here = 0;
+    return 0;
+}
+
 fn clk_is_here(): i64 { return ae_clk_here; }
 # What is shown, as one number that is another one when the clock shows something else. CLK_NONE = nothing.
 fn clk_minute(): i64 { return ae_clk_min; }

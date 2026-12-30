@@ -38,11 +38,19 @@ fn ae_bhumi(c): i64 { return bhumi_xrgb(rupa_color_r(c), rupa_color_g(c), rupa_c
 var AE_THEME_N = 4;
 var ae_theme_i = 0;
 
+# Each is made once: rupa makes a new one at every call, and the settings file asks for all of them each time it is read.
+var ae_theme_made[4];
+
 fn ae_theme_at(i): i64 {
-    if (i == 1) { return rupa_theme_shanta_dark(); }
-    if (i == 2) { return rupa_theme_mudra_light(); }
-    if (i == 3) { return rupa_theme_shanta_light(); }
-    return rupa_theme_mudra_dark();          # 0 — the sovereign default
+    if ((i < 0) || (i >= AE_THEME_N)) { i = 0; }
+    var t = load64(&ae_theme_made + i * 8);
+    if (t != 0) { return t; }
+    if (i == 0) { t = rupa_theme_mudra_dark(); }          # the sovereign default
+    if (i == 1) { t = rupa_theme_shanta_dark(); }
+    if (i == 2) { t = rupa_theme_mudra_light(); }
+    if (i == 3) { t = rupa_theme_shanta_light(); }
+    store64(&ae_theme_made + i * 8, t);
+    return t;
 }
 
 fn ae_theme_index(): i64 { return ae_theme_i; }

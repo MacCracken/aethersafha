@@ -121,6 +121,7 @@ fn desktop_sync_accessibility(d): i64 {
 # so it wins. (`desk_bg_color` and theme_bridge, which held the old colour, were retired at 0.17.0.)
 # Was the launcher up on the PREVIOUS frame? The close needs one more damaged frame than the open.
 var ae_lnch_was_open = 0;
+var ae_desk_notes = 0;         # the notices that the last frame showed (shell_notes_serial)
 var ae_desk_had_keys = 0;      # the same of the keys: the launcher's or the Leave panel's
 
 # Does the BACKGROUND clear cover the whole screen this frame? Pure, so a test can drive every
@@ -180,6 +181,10 @@ fn render_desktop(d, fb): i64 {
     # ⛔ A PANEL THAT CHANGED IS DAMAGE, and no window moved for it. Before the damage is worked out, and after the line above
     # that says whether the keys are in a window, which the panel shows.
     if (panel_refresh(bhumi_fb_width(fb), desk_shell(d), comp) == 1) { comp_retire_add(0, 0, bhumi_fb_width(fb), PANEL_H); }
+    if (shell_notes_serial() != ae_desk_notes) {
+        ae_desk_notes = shell_notes_serial();
+        panel_notes_owed(bhumi_fb_width(fb));
+    }
     rend_frame_damage(comp, fb, bg);
     # ⭐⭐ `AE-0a`: CLEAR THE BAND, NOT THE SCREEN. This was the single biggest cost in the frame —
     # measured 3.83 ms of a 6.40 ms GPU frame, **60%**, at 2560x1440. It is already an optimal scalar

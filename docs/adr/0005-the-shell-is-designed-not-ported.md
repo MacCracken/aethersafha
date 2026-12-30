@@ -35,6 +35,8 @@ What that supersedes, as each part ships:
 | **Two windows of one title** | Rust: the same caption | The second one is "puka 2", on its title bar and in the list | SH1 |
 | **Leaving** | Rust: no key of its own; here Ctrl+Q ended the desktop at once | Ctrl+Q and "Leave" ask, name what closes, and on agnos restart the machine or turn it off | SH2 |
 | **The mark for notices** | Rust: a red badge whatever they say | Their number in words, in the colour of what they are: to read, waiting for an answer, or something broke | SH2 |
+| **What lasts** | Rust: nothing; every start is the first | The theme, the wallpaper, the clock's offset and where each program's window was, in two text files | SH5 |
+| **Where a new window opens** | the next of three steps, whatever stands there | Where the last one of its name was, else the next step that is free | SH5 |
 | **The welcome card** | Rust: a notice at every start that never leaves | Gone. An empty desktop says how to start instead | SH6 |
 
 A row counts from the release that ships it. Until then the old behaviour stands and its tests hold it.

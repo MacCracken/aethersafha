@@ -1,0 +1,299 @@
+# aethersafha — where each program's window was (src/places.cyr): what is remembered, what comes back, and what the file says.
+include "lib/bhumi.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/launcher.cyr"
+include "src/leave.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/places.cyr"
+
+var T_W = 1280;
+var T_BH = 770;                 # 800 rows less a title bar
+var t_home[16];
+var t_p[32];
+var t_out[2100];
+
+fn t_at(name): i64 {
+    var k = kf_put(&t_p, 0, &t_home);
+    k = kf_put(&t_p, k, name);
+    store8(&t_p + k, 0);
+    return &t_p;
+}
+
+# A client's window of `name` that has just presented: it is where the frame loop puts it. -> the window.
+fn t_open(c, name, w, h, first): i64 {
+    var win = comp_create_window(c, 0, 0, w, h, name);
+    win_set_cfd(win, 0 - 1);
+    plc_put(c, win_id(win), first, T_W, T_BH, 1000);
+    return win;
+}
+
+fn t_is_at(win, x, y, what): i64 {
+    if ((win_x(win) != x) || (win_y(win) != y)) { println_int(win_x(win)); println_int(win_y(win)); }
+    return assert_eq((win_x(win) == x) & (win_y(win) == y), 1, what);
+}
+
+fn t_fresh(): i64 { plc_n = 0; plc_dirty = 0; return 0; }
+
+# The place of `name` is (x, y).
+fn t_has(name, x, y, what): i64 {
+    var i = plc_find(name);
+    if (i < 0) { return assert_eq(i, 0, what); }
+    if ((plc_x(i) != x) || (plc_y(i) != y)) { println_int(plc_x(i)); println_int(plc_y(i)); }
+    return assert_eq((plc_x(i) == x) & (plc_y(i) == y), 1, what);
+}
+
+fn t_cascade(): i64 {
+    test_group("a window that was never here");
+    t_fresh();
+    var c = comp_new();
+    var a = t_open(c, "a", 200, 100, 0);
+    t_is_at(a, 30, 50, "the first step");
+    t_is_at(t_open(c, "b", 200, 100, 1), 243, 183, "the second");
+    t_is_at(t_open(c, "c", 200, 100, 2), 456, 316, "the third");
+    t_is_at(t_open(c, "d", 200, 100, 3), 62, 82, "⛔ the first again: a little further on, for a window stands there");
+    comp_close_window(c, win_id(a));
+    t_is_at(t_open(c, "e", 200, 100, 3), 30, 50, "that one gone, there");
+    win_minimize(comp_get(c, comp_find_by_id(c, win_id(comp_focused_window(c)))));
+    t_is_at(t_open(c, "f", 200, 100, 0), 30, 50, "one that is put away is in nobody's way");
+    var i = 0;
+    while (i < 9) { t_open(c, "g", 200, 100, i); i = i + 1; }
+    var on = 1;
+    i = 0;
+    while (i < comp_count(c)) {
+        var w = comp_get(c, i);
+        if ((win_x(w) < 0) || (win_y(w) < work_y()) || (win_x(w) + 200 > T_W) || (win_y(w) + 100 > T_BH)) { on = 0; }
+        i = i + 1;
+    }
+    assert_eq(on, 1, "sixteen windows, and each is whole on the screen");
+    t_is_at(t_open(comp_new(), "big", 2000, 1500, 2), 0, 0, "one larger than the screen shows its corner");
+    return 0;
+}
+
+fn t_back(): i64 {
+    test_group("a window comes back to where the last one of its name was");
+    t_fresh();
+    var c = comp_new();
+    var a = t_open(c, "puka", 200, 100, 0);
+    t_has("puka", 30, 50, "its first place is remembered");
+    assert_eq(plc_dirty, 1, "  and to be written");
+    input_move(a, 300, 200, T_W, T_BH);
+    assert_eq(plc_watch(c, 1000), 0, "moved: seen on the next frame");
+    t_has("puka", 330, 250, "  and remembered");
+    var b = t_open(c, "puka", 200, 100, 1);
+    t_is_at(b, 243, 183, "a second puka has no place yet");
+    input_move(b, 100, 0, T_W, T_BH);
+    plc_watch(c, 1000);
+    t_has("puka 2", 343, 183, "  it has its own");
+    t_has("puka", 330, 250, "  and the first one's is as it was");
+    comp_close_window(c, win_id(a));
+    comp_close_window(c, win_id(b));
+    t_is_at(t_open(c, "puka", 200, 100, 2), 330, 250, "closed and opened again: there");
+    t_is_at(t_open(c, "puka", 200, 100, 0), 343, 183, "  the second one too");
+    # What was not touched is not written.
+    plc_dirty = 0;
+    var d = comp_new();
+    t_open(d, "puka", 200, 100, 0);
+    plc_watch(d, 1000);
+    assert_eq(plc_dirty, 0, "opening it where it was writes nothing");
+
+    # Maximized, it is where it goes back to.
+    t_fresh();
+    var e = comp_new();
+    var m = t_open(e, "crab", 200, 100, 1);
+    win_maximize(m, T_W, T_BH);
+    plc_watch(e, 1000);
+    t_has("crab", 243, 183, "maximized: its place is the one it had");
+    win_minimize(m);
+    plc_watch(e, 1000);
+    t_has("crab", 243, 183, "put away from there: still");
+    win_unminimize(m);
+    plc_watch(e, 1000);
+    t_has("crab", 243, 183, "and back");
+
+    # ⛔ A smaller screen brings it in and does not move its place.
+    t_fresh();
+    plc_set("far", 1000, 600);
+    var s = comp_new();
+    var f = comp_create_window(s, 0, 0, 200, 100, "far");
+    win_set_cfd(f, 0 - 1);
+    plc_dirty = 0;
+    assert_eq(plc_put(s, win_id(f), 0, 800, 570, 1000), 1, "it has a place");
+    t_is_at(f, 600, 470, "on a screen of 800 x 600 it is brought in");
+    plc_watch(s, 1000);
+    t_has("far", 1000, 600, "  and its place is the one on the large one");
+    assert_eq(plc_dirty, 0, "  with nothing to write");
+    input_move(f, 0 - 100, 0, 800, 570);
+    plc_watch(s, 1000);
+    return t_has("far", 500, 470, "moved there, that is its place");
+}
+
+fn t_whose(): i64 {
+    test_group("who has a place");
+    t_fresh();
+    var c = comp_new();
+    t_open(c, "setu-surface", 200, 100, 0);
+    assert_eq(plc_n, 0, "a client whose name nobody knows has none");
+    comp_create_window(c, 500, 300, 200, 100, "echo (foreign)");
+    plc_watch(c, 1000);
+    assert_eq(plc_n, 0, "nor a window without a program");
+    t_open(c, "", 200, 100, 0);
+    assert_eq(plc_n, 0, "nor one without a name");
+    var long = "a name of more than sixty-three bytes, which is as long as any of them";
+    t_open(c, long, 200, 100, 0);
+    assert_eq(plc_n, 0, "nor one with a name that is too long");
+    t_open(c, "a\nb", 200, 100, 0);
+    assert_eq(plc_n, 0, "nor one with a line end in it");
+    assert_eq(plc_put(c, 9999, 0, T_W, T_BH, 0), 0, "a window that has gone already");
+    var g = t_open(c, "gone", 200, 100, 0);
+    win_mark_gone(g);
+    input_move(g, 100, 100, T_W, T_BH);
+    plc_watch(c, 1000);
+    return t_has("gone", win_x(g) - 100, win_y(g) - 100, "one whose program has gone keeps the place it had with it");
+}
+
+fn t_drag(): i64 {
+    test_group("a drag with the mouse is one place at its end");
+    t_fresh();
+    var c = comp_new();
+    var a = t_open(c, "puka", 200, 100, 0);
+    input_ptr_set(60, 60);
+    route_pointer(c, bhumi_button_event(1, 1), T_W, 800);
+    var i = 0;
+    var writes = 0;
+    while (i < 50) {
+        route_pointer(c, bhumi_motion_event(5, 3), T_W, 800);
+        writes = writes + plc_watch(c, 2000 + i * 16);
+        i = i + 1;
+    }
+    route_pointer(c, bhumi_button_event(0, 0), T_W, 800);
+    writes = writes + plc_watch(c, 2800);
+    assert_eq(writes, 0, "nothing is written while it moves");
+    t_has("puka", 280, 200, "it is where it was dropped");
+    return assert_eq(win_x(a), 280, "  there");
+}
+
+fn t_table(): i64 {
+    test_group("the table");
+    t_fresh();
+    assert_eq(plc_is_name("a"), 1, "a name");
+    assert_eq(plc_is_name("123456789012345678901234567890123456789012345678901234567890123"), 1, "one of 63 bytes is the longest");
+    assert_eq(plc_is_name("1234567890123456789012345678901234567890123456789012345678901234"), 0, "  and one more is too long");
+    var nm[16];
+    var i = 0;
+    while (i < PLC_MAX) {
+        store8(&nm + kf_put_int(&nm, 0, 1000 + i), 0);
+        plc_set(&nm, i, i);
+        i = i + 1;
+    }
+    assert_eq(plc_n, PLC_MAX, "64 places");
+    plc_set("1000", 7, 7);
+    plc_set("new", 5, 5);
+    assert_eq(plc_n, PLC_MAX, "one more: 64 still");
+    assert_eq(plc_find("1001"), 0 - 1, "the one that was not used for the longest is forgotten");
+    t_has("1000", 7, 7, "  and not one that was");
+    t_has("1002", 2, 2, "  nor the next");
+    t_has("new", 5, 5, "  the new one is there");
+    assert_eq(plc_set("new", 5, 5), 0, "the same place is no change");
+    return assert_eq(plc_set("new", 5, 6), 1, "another one is");
+}
+
+fn t_files(): i64 {
+    test_group("the file");
+    t_fresh();
+    kf_use_home(&t_home);
+    assert_eq(plc_load(), 0, "none yet");
+    var c = comp_new();
+    var a = t_open(c, "puka", 200, 100, 0);
+    t_open(c, "say \"hi\" \\ there", 200, 100, 1);
+    t_open(c, "日本 é", 200, 100, 2);
+    assert_eq(plc_watch(c, 1000), 0, "written a moment later");
+    assert_eq(plc_watch(c, 1000 + PLC_WAIT_MS), 1, "  once");
+    assert_eq(plc_watch(c, 9000), 0, "  and no more");
+    var n = file_read_all(t_at("/.aethersafha/places.cyml"), &t_out, 16384);
+    store8(&t_out + n, 0);
+    var want = "# Where each program's window was. The desktop writes this file.\n\"puka\" = [30, 50]\n\"say \\\"hi\\\" \\\\ there\" = [243, 183]\n\"日本 é\" = [456, 316]\n";  #skip-lint
+    if (streq(&t_out, want) == 0) { println(&t_out); }
+    assert_eq(streq(&t_out, want), 1, "  a line for each");
+    plc_n = 0;
+    assert_eq(plc_load(), 3, "read back: three");
+    t_has("puka", 30, 50, "  puka");
+    t_has("say \"hi\" \\ there", 243, 183, "  one with quotes in its name");
+    t_has("日本 é", 456, 316, "  and one in other letters");
+    # ⭐ Another reader's word for it.
+    var secs = bayan_toml_parse(str_from(&t_out));
+    assert_neq(secs, 0, "the library's TOML reads it");
+    assert_eq(vec_len(bayan_toml_section_pairs(vec_get(secs, 0))), 3, "  as three");
+    assert_eq(str_eq_cstr(bayan_toml_get(bayan_toml_section_pairs(vec_get(secs, 0)), "say \"hi\" \\ there"), "[243, 183]"), 1,
+      "  with the same name and numbers");
+    var bad = "\"a\" = [1, 2]\nb = \"x\"\n\"c\" = [1\ngarbage\n\n\"d\" = [-5, 40]   # mine\r\n\"a\" = [3, 4]";
+    assert_eq(plc_take(bad, strlen(bad)), 2, "of a file with wrong lines the right ones");
+    t_has("a", 3, 4, "  a name that is there twice: the last one");
+    t_has("d", 0 - 5, 40, "  and a place off the screen is taken as it is");
+    var o = comp_new();
+    t_is_at(t_open(o, "d", 200, 100, 0), 0, 40, "  its window is on it");
+
+    # 64 of the longest names fit the file.
+    t_fresh();
+    var nm[80];
+    var i = 0;
+    while (i < PLC_MAX) {
+        memset(&nm, 34, 63);
+        store8(&nm + 60, 48 + i / 10);
+        store8(&nm + 61, 48 + i % 10);
+        store8(&nm + 63, 0);
+        plc_set(&nm, 0 - 100000 - i, 100000 + i);
+        i = i + 1;
+    }
+    var k = plc_text(&t_out);
+    assert_eq(k < KF_CAP, 1, "64 of the longest names fit");
+    assert_eq(plc_take(&t_out, k), PLC_MAX, "  and are read back");
+    # ⛔ Nothing is taken from the heap for it.
+    t_fresh();
+    plc_dirty = 1;
+    plc_save();
+    var h0 = alloc_used();
+    i = 0;
+    while (i < 200) {
+        input_move(a, 1 - 2 * (i & 1), 0, T_W, T_BH);
+        plc_watch(c, 100000 + i * 5000);
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - h0, 0, "200 moves, 200 files: 0 B");
+    kf_use_home(0);
+    plc_dirty = 1;
+    return assert_eq(plc_save(), 0, "without a home nothing is written");
+}
+
+fn main(): i64 {
+    alloc_init();
+    kf_use_home(0);
+    var k = kf_put(&t_home, 0, "/tmp/ae-places-test-");
+    k = kf_put_int(&t_home, k, sys_getpid());
+    store8(&t_home + k, 0);
+    xmkdir(&t_home, 448);
+    t_cascade();
+    t_back();
+    t_whose();
+    t_drag();
+    t_table();
+    t_files();
+    xunlink(t_at("/.aethersafha/places.cyml"));
+    xrmdir(t_at("/.aethersafha"));
+    assert_eq(xrmdir(&t_home), 0, "nothing is left behind");
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

@@ -22,6 +22,7 @@ var WT_GIF_1X1 = "47494638396101000100800000000000ffffff2c0000000001000100000202
 var WT_JPEG_PROG_8X8 = "ffd8ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffc2000b080008000801011100ffc40014000100000000000000000000000000000005ffda00080101000000015bffc4001510010100000000000000000000000000000016ffda00080101000105028e7fffc4001710000301000000000000000000000000000034a3e1ffda0008010100063f026e7a7fffc40014100100000000000000000000000000000000ffda0008010100013f217fffda0008010100000010ff00ffc40014100100000000000000000000000000000000ffda0008010100013f1077ffd9";  #skip-lint
 
 var wt_path[64];
+var wt_bytes[128];             # 1024 bytes: what is written, so that the helper takes no heap
 
 fn wt_nib(c): i64 {
     if (c >= 97) { return c - 87; }
@@ -32,7 +33,7 @@ fn wt_nib(c): i64 {
 fn wt_file(hex, pad): i64 {
     var fd = sys_open(&wt_path, 0x241, 0x180);     # O_WRONLY | O_CREAT | O_TRUNC, 0600
     var n = strlen(hex) / 2;
-    var b = alloc(n);
+    var b = &wt_bytes;
     var i = 0;
     while (i < n) {
         store8(b + i, wt_nib(load8(hex + i * 2)) * 16 + wt_nib(load8(hex + i * 2 + 1)));
@@ -90,6 +91,27 @@ fn main(): i64 {
     assert_eq(wp_load_file_budget(wt_file(WT_PNG_1X1, cap + 1), floor4k), 0 - 6, "one byte past 16 MiB: its own code");
     assert_eq(wp_load_file_budget(wt_file(WT_PNG_1X1, cap), floor4k), 0, "exactly 16 MiB is read whole");
     assert_eq(wp_load_file_budget("/nonexistent/wallpaper.png", floor4k), 0 - 1, "a missing file is still -1");
+
+    # ⭐ SINCE THE SETTINGS CAN NAME ANOTHER ONE AT ANY TIME, LOADING IS NO LONGER ONCE A RUN.
+    test_group("wallpaper — another one, and none");
+    wp_load_file_budget(wt_file(WT_PNG_1X1, 0), floor4k);
+    wp_load_file_budget(wt_file(WT_JPEG_PROG_8X8, 0), floor4k);
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 40) {
+        wp_load_file_budget(wt_file(WT_PNG_1X1, 0), floor4k);
+        wp_load_file_budget(wt_file(WT_JPEG_PROG_8X8, 0), floor4k);
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - h0, 0, "80 loads: 0 B of heap");
+    assert_eq(wp_image_width(), 8, "the last one is up");
+    ser = wp_serial();
+    assert_eq(wp_clear(), 1, "taken down");
+    assert_neq(wp_serial(), ser, "  every row is owed a repaint");
+    assert_eq(wp_image(), 0, "  its pixels are gone");
+    assert_eq(wp_track_theme(0x102030), 1, "  the theme's colour is taken up");
+    assert_eq(wp_base_color(), 0x102030, "  and shown");
+    assert_eq(wp_clear(), 0, "with none up there is nothing to take down");
     sys_unlink(&wt_path);
     return assert_summary();
 }
