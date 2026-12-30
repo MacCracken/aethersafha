@@ -1331,7 +1331,8 @@ fn main(): i64 {
         # above, or a client's window taking focus at its first present in the serve loop — notify the
         # affected setu clients (SETU_INPUT_FOCUS) so they re-render their focus indicator. One detector
         # covers every focus source. ⛔ By window id since 0.16.30 (see setu_srv_focus_sync).
-        prev_focus = setu_srv_focus_sync(comp, prev_focus);
+        # Opening the launcher and closing it are two of them.
+        prev_focus = setu_srv_keys_sync(comp, prev_focus, lnch_is_open());
         # Hardware compositing first: gpu.cyr blits the chrome layer with no flip, composites each
         # client surface with gpu_blit_shm #87 straight out of its GPU-visible shm slot, and flips
         # once with #84. Returns 0 on any refusal (no GPU, an off-screen window, a failed blit) and

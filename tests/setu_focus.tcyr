@@ -84,6 +84,31 @@ fn main() {
     assert_eq(fc_last_focus(cc), 0 - 1, "c is not told");
 
     # -----------------------------------------------------------------------
+    test_group("setu focus — while the launcher has the keys, the focused window is told that it has none");
+    prev = setu_srv_keys_sync(comp, prev, 1);
+    assert_eq(prev, 0, "no window has the keys");
+    assert_eq(fc_last_focus(ca), 0, "a is told that they are gone");
+    assert_eq(comp_focused_id(comp), ida, "though it is the focused window still");
+    prev = setu_srv_keys_sync(comp, prev, 1);
+    assert_eq(fc_last_focus(ca), 0 - 1, "once");
+    assert_eq(fc_last_focus(cb), 0 - 1, "b is told nothing");
+    assert_eq(fc_last_focus(cc), 0 - 1, "c is told nothing");
+    prev = setu_srv_keys_sync(comp, prev, 0);
+    assert_eq(prev, ida, "the launcher closes");
+    assert_eq(fc_last_focus(ca), 1, "and a has them back");
+    # A window that comes to the front meanwhile is the one that gets them.
+    prev = setu_srv_keys_sync(comp, prev, 1);
+    assert_eq(fc_last_focus(ca), 0, "the launcher opens again");
+    comp_focus(comp, fc_index_of(comp, idc));
+    prev = setu_srv_keys_sync(comp, prev, 0);
+    assert_eq(fc_last_focus(cc), 1, "c gets them");
+    assert_eq(fc_last_focus(ca), 0 - 1, "a does not");
+    comp_focus(comp, fc_index_of(comp, ida));
+    prev = setu_srv_keys_sync(comp, prev, 0);
+    assert_eq(fc_last_focus(ca), 1, "a is in front again");
+    assert_eq(fc_last_focus(cc), 0, "and c is not");
+
+    # -----------------------------------------------------------------------
     test_group("setu focus — closing the focused window hands focus on, and says so");
     comp_close_window(comp, ida);
     var after = comp_focused_id(comp);

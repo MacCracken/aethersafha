@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.1**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
+> **As of 0.19.2**, read against agnos 1.58.3, cyrius 6.7.24 and setu 0.11.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -43,6 +43,8 @@ passed.
 **Delivery.** `SETU_INPUT_KEY(id, usage, mods)`, to the **focused** window's client only. `usage` is a USB HID
 Keyboard/Keypad-page (0x07) usage. By default a surface gets **presses only**, with `mods = 0`; a surface created
 with `SETU_SURF_FULL_KEYS` (CREATE_SURFACE flag `1`) gets presses (`mods = 1`) **and** releases (`mods = 0`).
+`SETU_INPUT_FOCUS(id, 1)` says that a window has the keys and `(id, 0)` that it has not, also when it is the launcher that has
+them. Without them a program shows no caret and no accent, and lets go of every key it holds: the releases go elsewhere.
 (`setu_srv_forward_key`, `src/setu_dispatch.cyr`.)
 
 **Claimed by the compositor — never delivered.** Every chrome key is a **Ctrl chord**

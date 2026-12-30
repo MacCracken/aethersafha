@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.2] - 2026-12-29 — a program is told when the launcher has the keys
+
+### Fixed
+
+- **A program is told that the launcher has the keys.** Opening it sends the focused window `SETU_INPUT_FOCUS` 0, and closing it 1, as
+  when another window gets them. Only the title bar gave its accent up; the program went on showing a caret, or a row for the arrow
+  keys, that no key reached. A key that is down when the launcher opens is let go of too. `tests/setu_focus.tcyr` is 32, from 19.
+- Seen on agnos 1.59.0 in QEMU on 2026-12-29, with crab.
+
 ## [0.19.1] - 2026-12-29 — programs are told the theme
 
 ### Added

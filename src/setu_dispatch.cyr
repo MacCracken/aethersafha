@@ -1017,8 +1017,15 @@ fn setu_srv_notify_focus(comp, old_id, new_id): i64 {
 # `comp_focus` raises what it focuses to `count - 1` — so after the first client a click or Ctrl+Tab
 # left the index where it was, and NO client was told its focus changed. When it did fire, the old
 # index could already name a different window.
-fn setu_srv_focus_sync(comp, prev_id): i64 {
+fn setu_srv_focus_sync(comp, prev_id): i64 { return setu_srv_keys_sync(comp, prev_id, 0); }
+
+# The same, where the desktop itself may have the keys: `taken` = 1 while the launcher is open (0.19.2).
+# ⛔ THE WINDOW UNDER IT IS TOLD THAT THEY ARE GONE, as when another window gets them. Until then only its title bar gave
+# the accent up, and the program went on showing a caret, or a row for the arrow keys, that no key reached. ⚠ It also
+# lets go of what it held: the release of a key that was down when the launcher opened goes to the launcher.
+fn setu_srv_keys_sync(comp, prev_id, taken): i64 {
     var cur = comp_focused_id(comp);
+    if (taken == 1) { cur = 0; }
     if (cur != prev_id) { setu_srv_notify_focus(comp, prev_id, cur); }
     return cur;
 }
