@@ -53,6 +53,7 @@ jobs:
         run: |
           mkdir -p build
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          cyrius build --agnos src/main.cyr build/${{ github.event.repository.name }}-agnos
 
       - name: Extract changelog
         # Pull the tagged section out of CHANGELOG.md for the release body.
@@ -71,8 +72,10 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           NAME="${{ github.event.repository.name }}"
           git archive --format=tar.gz --prefix="$NAME-$TAG/" -o "$NAME-$TAG.tar.gz" HEAD
-          sha256sum "$NAME-$TAG.tar.gz" build/"$NAME" > SHA256SUMS 2>/dev/null \
-            || sha256sum "$NAME-$TAG.tar.gz" > SHA256SUMS
+          sha256sum "$NAME-$TAG.tar.gz" > SHA256SUMS
+          # The programs are downloaded without their folder, so they are listed without it:
+          # then `sha256sum -c SHA256SUMS` finds them beside the tarball.
+          (cd build && sha256sum "$NAME" "$NAME-agnos") >> SHA256SUMS
 
       - name: Create release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2 (pinned — CVE-21)
@@ -83,3 +86,4 @@ jobs:
             ${{ github.event.repository.name }}-${{ github.ref_name }}.tar.gz
             SHA256SUMS
             build/${{ github.event.repository.name }}
+            build/${{ github.event.repository.name }}-agnos

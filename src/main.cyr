@@ -945,10 +945,15 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     # ⭐ THE PROGRAMS THE DESKTOP KNOWS BY ITSELF, for an image that has them and no files of theirs. An installed program is found
     # by its own file, when the launcher opens (programs.cyr), and one of these is told by it what it is.
-    # ⚠ puka and crab are listed whether they are there or not, and stand first: agnos's checks open the launcher, press Down
-    # and Enter, and that is crab.
-    lnch_tell(lnch_register("/bin/puka", 9, "puka"), "Terminal", "terminal shell console command");
-    lnch_tell(lnch_register("/bin/crab", 9, "crab"), "Files", "files folders file manager");
+    # ⭐ puka and crab stand first: agnos's checks open the launcher, press Down and Enter, and that is crab. ⛔ They are listed when
+    # they are there, as all the others. Until 0.19.7 they always were, and one that a package had put into /usr/bin stood in
+    # the list twice: the first of the two started nothing, and it was the one that Enter took.
+    if (file_exists("/bin/puka") == 1) {
+        lnch_tell(lnch_register("/bin/puka", 9, "puka"), "Terminal", "terminal shell console command");
+    }
+    if (file_exists("/bin/crab") == 1) {
+        lnch_tell(lnch_register("/bin/crab", 9, "crab"), "Files", "files folders file manager");
+    }
     if (file_exists("/bin/thoth") == 1) {
         lnch_tell(lnch_register("/bin/thoth gui", 14, "thoth"), "Agent", "agent code chat ai");
     }

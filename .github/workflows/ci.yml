@@ -55,6 +55,8 @@ jobs:
         run: |
           mkdir -p build
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          # The desktop for AGNOS, which the release publishes as well.
+          cyrius build --agnos src/main.cyr build/${{ github.event.repository.name }}-agnos
 
       - name: Test
         # v5.6.28: bare `cyrius test` picks up the [build].test entry

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
+## [0.19.8] - 2026-12-30 — the desktop as a package
+
+### Added
+
+- **The release has `aethersafha-agnos`, the desktop for AGNOS**, and `SHA256SUMS` lists it. It had the one for Linux alone, so a package of the desktop could not be made for AGNOS.
+  The programs are listed without the folder they were built in, so `sha256sum -c SHA256SUMS` finds them.
+
+### Fixed
+
+- **An installed puka or crab is in the launcher once, and starts.** The desktop listed `/bin/puka` and `/bin/crab` whether they were there or not. One that a package had put into `/usr/bin`
+  stood in the list twice, and "files" and Enter took the row that starts nothing. They are listed when they are there, as all the others.
+
+### Tests
+
+agnos has `scripts/harness/desktop-packages-test.py`: crab, abacus, settle, puka, jalwa, thoth and DOOM installed with `ark install` from packages for AGNOS, found in the launcher by a word such as
+"files" or "terminal", and opened. With crab, abacus and settle alone it failed with 0.19.6.
+
 ## [0.19.7] - 2026-12-29 — a settings app
 
 > SH7 of the 0.19.x line. The app is [settle](https://github.com/MacCracken/settle), a program of its own; this is what the desktop does for it.
