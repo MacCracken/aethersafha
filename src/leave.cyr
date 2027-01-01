@@ -34,6 +34,7 @@ enum LvK {
     LV_W       = 360;
     LV_PAD     = 14;
     LV_ROW_H   = 22;
+    LV_ICON_W  = 24;     # from a choice's icon to its name, as in the launcher. The programs' names begin there too
     LV_GAP     = 10;     # above and below a hairline
     LV_NAMES   = 8;      # programs named; the rest are counted
     LV_WAIT_MS = 10000;
@@ -69,6 +70,12 @@ fn lv_row_name(i) {
     if (i == LvAct.LV_RESTART) { return "Restart the machine"; }
     if (i == LvAct.LV_OFF) { return "Power off"; }
     return "Quit the desktop";
+}
+
+fn lv_row_icon(i): i64 {
+    if (i == LvAct.LV_RESTART) { return ico_restart; }
+    if (i == LvAct.LV_OFF) { return ico_off; }
+    return ico_quit;
 }
 
 # `by` = the key that opens it, 0 for the mouse. ⭐ The launcher's "Restart the machine" and "Power off" open it too, on that row
@@ -275,15 +282,20 @@ fn render_leave(fb, comp): i64 {
     y = y + LV_PAD;
     ae_lv_rows_y = y;
     var dy = (LV_ROW_H - FONT_H) / 2;
+    var di = (LV_ROW_H - AE_ICON_PX) / 2;
+    var nx = tx + LV_ICON_W;
     var i = 0;
     if (lv_state == LvState.LV_OPEN) {
         while (i < lv_rows()) {
             var c = ink;
+            var as = IcoInk.ICO_INK;
             if (i == lv_sel) {
                 fill_rect(fb, x + 4, y, LV_W - 8, LV_ROW_H, ink);
                 c = paper;
+                as = IcoInk.ICO_PAPER;
             }
-            draw_text(fb, lv_row_name(i), tx, y + dy, c);
+            ico_draw(fb, lv_row_icon(i), tx, y + di, as, c);
+            draw_text(fb, lv_row_name(i), nx, y + dy, c);
             y = y + LV_ROW_H;
             i = i + 1;
         }
@@ -291,7 +303,8 @@ fn render_leave(fb, comp): i64 {
         var what = "Quitting";
         if (lv_act == LvAct.LV_RESTART) { what = "Restarting"; }
         if (lv_act == LvAct.LV_OFF) { what = "Powering off"; }
-        draw_text(fb, what, tx, y + dy, ink);
+        ico_draw(fb, lv_row_icon(lv_act), tx, y + di, IcoInk.ICO_INK, ink);
+        draw_text(fb, what, nx, y + dy, ink);
         y = y + LV_ROW_H;
     }
     lv__rule(fb, x, y, line);
@@ -307,7 +320,7 @@ fn render_leave(fb, comp): i64 {
         var win = vec_get(v, i);
         if (lv_runs(win) == 1) {
             wl_label(&s, win, (LV_W - 2 * LV_PAD) / FONT_ADV - 2);
-            draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, ink);
+            draw_text(fb, &s, nx, y + dy, ink);
             y = y + LV_ROW_H;
             shown = shown + 1;
         }
@@ -315,7 +328,7 @@ fn render_leave(fb, comp): i64 {
     }
     while ((lv_state != LvState.LV_OPEN) && (shown < n) && (shown < LV_NAMES)) {
         rend_title_caption(&s, ae_spawn_name(shown), LV_W - 2 * LV_PAD - 2 * FONT_ADV);
-        draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, ink);
+        draw_text(fb, &s, nx, y + dy, ink);
         y = y + LV_ROW_H;
         shown = shown + 1;
     }
@@ -324,7 +337,7 @@ fn render_leave(fb, comp): i64 {
         if ((lv_state == LvState.LV_OPEN) && (w == shown)) { rest = " with no open window"; }
         memcpy(&s, "and ", 4);
         lv__count(&s + 4, n - shown, rest);
-        draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, mute);
+        draw_text(fb, &s, nx, y + dy, mute);
         y = y + LV_ROW_H;
     }
     lv__rule(fb, x, y, line);

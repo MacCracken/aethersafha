@@ -102,3 +102,18 @@ git = "https://github.com/MacCracken/takhti.git"
 tag = "0.1.0"
 # path = "../takhti"
 modules = ["dist/takhti.cyr"]
+
+# The icons of the programs (src/icons.cyr): rekhachitra reads an SVG and draws it with sadish, which stands before it. Its second
+# bundle is the set that is compiled in, as text. A package's own icon is read through it as well: nothing else here reads an SVG.
+# ⛔ sadish goes with rekhachitra: the tag is the one that rekhachitra's own manifest names.
+[deps.sadish]
+git = "https://github.com/MacCracken/sadish.git"
+# path = "../sadish"
+tag = "0.12.2"
+modules = ["dist/sadish.cyr"]
+
+[deps.rekhachitra]
+git = "https://github.com/MacCracken/rekhachitra.git"
+# path = "../rekhachitra"
+tag = "0.1.1"
+modules = ["dist/rekhachitra.cyr", "dist/rekhachitra-icons.cyr"]

@@ -178,6 +178,51 @@ fn t_open_says(d, fb, n, want): i64 {
 
 # ⛔ A program whose window was closed and that runs on, or one that never opened a window. The panel said "No program is
 # running." with Restart under it, and then waited ten seconds for one.
+# The first column of ink in the rows of the text that begins at `y`, from `x` on.
+fn t_first(fb, x, y): i64 {
+    var g = bhumi_fb_get(fb, x, y - 1);
+    while (x < T_W) {
+        var r = 0;
+        while (r < FONT_H) { if (bhumi_fb_get(fb, x, y + r) != g) { return x; } r = r + 1; }
+        x = x + 1;
+    }
+    return x;
+}
+
+fn t_column(): i64 {
+    test_group("leave — the programs are named in the column of the choices");
+    var d = desktop_new();
+    var c = desk_comp(d);
+    var fb = bhumi_fb_new(T_W, T_H);
+    # ⭐ Named as the third choice is, so that both begin with the same letter.
+    t_win(c, "Power off");
+    lv_power = 1;
+    lv_open(0);
+    render_desktop(d, fb);
+    var dy = (LV_ROW_H - FONT_H) / 2;
+    var nx = ae_lv_x + LV_PAD + LV_ICON_W;
+    var choice = t_first(fb, nx - 2, ae_lv_rows_y + 2 * LV_ROW_H + dy);
+    var line = ae_lv_rows_y + 4 * LV_ROW_H + 2 * LV_GAP + 1 + dy;
+    assert_eq((choice >= nx) & (choice < nx + FONT_ADV), 1, "a choice is named beside its icon");
+    assert_eq(t_first(fb, ae_lv_x + 1, line), choice,
+      "a program's name begins where that one does, and nothing stands before it");
+    var i = 0;
+    while (i < LV_NAMES) { t_win(c, "P"); i = i + 1; }
+    render_desktop(d, fb);
+    var a = t_first(fb, ae_lv_x + 1, line + LV_NAMES * LV_ROW_H);
+    assert_eq((a >= nx) & (a < nx + FONT_ADV), 1, "  and so does the line that counts the rest");
+    # While it waits the names are those of the programs that run.
+    var pn: i64[2];
+    pn[0] = "Power off";
+    pn[1] = 0;
+    t_progs(&pn);
+    lv_choose(LvAct.LV_RESTART);
+    render_desktop(d, fb);
+    assert_eq(t_first(fb, ae_lv_x + 1, line - 2 * LV_ROW_H), choice, "  and while it waits");
+    ae_spawn_n = 0;
+    return lv_close();
+}
+
 fn t_hidden(): i64 {
     test_group("leave — before anything is chosen, a program without a window counts too");
     ae_gpu_frame_ok = 0;
@@ -660,6 +705,7 @@ fn main(): i64 {
     kashi_font_init();
     ae_theme_select(0);
     t_words();
+    t_column();
     t_hidden();
     t_keys();
     t_waits();

@@ -3,7 +3,9 @@ commit	a74dbdf78048ddc53f75337f67fde7157a0b15d5	chitra	https://github.com/MacCra
 commit	e175547e2b8ceb80739cb3ac4ad7c7236a669213	kashi	https://github.com/MacCracken/kashi.git	1.5.0
 commit	f9f17e327f7bb5963aa7e17e78c33a14b6adf7a5	kavach	https://github.com/MacCracken/kavach.git	3.14.10
 commit	2fd7422a21fd7c51f42fb4903979c98f1f6f8dd3	mehman	https://github.com/MacCracken/mehman.git	1.2.0
+commit	7c97b4c98efada97cfc59e7b6d3e4f98a5638fb2	rekhachitra	https://github.com/MacCracken/rekhachitra.git	0.1.1
 commit	c3d0a87ef766216f3b7c5eb33abbcfa6a9433e9a	rupa	https://github.com/MacCracken/rupa.git	0.2.3
+commit	df1e858968bc92e31d530f491ae4f77bdd3f1bf2	sadish	https://github.com/MacCracken/sadish.git	0.12.2
 commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCracken/sankoch.git	2.10.2
 commit	c50021f9f82154bd46bae66e6c7b682eab825520	setu	https://github.com/MacCracken/setu.git	0.13.0
 commit	c8a1901f442ae644760c9d3e404bbda568902ebd	sigil	https://github.com/MacCracken/sigil.git	3.14.10
@@ -57,8 +59,11 @@ bfccd11129aee3575ed36c5373877096568d00d87731e36e5f227639b6b94347  lib/process.cy
 cee9ee7de818b3dc3a872ab9b90886dafb8e512c51844b9b6454017c71480957  lib/process_agnos.cyr
 96a82325a2485f1aad02ebd8de3e6923dd1974ba982fd835c672771531647e4d  lib/process_win.cyr
 3d643b57cb58f83119213d8a706674943a9cb42842a63dcb6ea97401e17971a8  lib/random.cyr
+d0b1c157d8ecf48a3a0601f196a68b6d92d7daf885e9caa110f9bb57f4b2607a  lib/rekhachitra-icons.cyr
+513999a908dc767b91c12215544223d031eb2c0b5b3e6123a02ab1891ba9fe52  lib/rekhachitra.cyr
 e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
 65a1bd0b10d8296ce156ae5ee484e2740990fa1d2db8d95f0dcb9d6e87cc7b89  lib/rupa.cyr
+ff68070eaca9783a865c5a7b2896ebccfbbe957e3b2fe2ab0535620b8b6aec36  lib/sadish.cyr
 55e87116852324fb2d01db9d3b557f6576225959b3762a8d19f1a6e20c108ca5  lib/sakshi.cyr
 7f6f5cdc8041047ae451b2a4f8f3baf6b678fd2966ae2e250fdd8dde2d4269b2  lib/sandhi.cyr
 532c80abafb76c71b11dd8f2e8b35f1d801566d563f8d9f6720f44b36a514476  lib/sankoch.cyr

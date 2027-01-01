@@ -258,6 +258,7 @@ fn pg_boot(w, h, ops): i64 {
     ae_gpu_glyph_slot = 0;
     ae_gpu_text_fail = 0;
     ae_text_gpu_ok = 1;
+    ae_icon_gpu_ok = 1;
     ae_chrome_gpu_ok = 1;
     ae_cursor_gpu_ok = 1;
     ae_band_gpu_ok = 1;

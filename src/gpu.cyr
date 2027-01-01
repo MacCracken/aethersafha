@@ -1348,6 +1348,38 @@ fn ae_gpu_emit_buttons_range(lo, hi): i64 {
     #endif
 }
 
+# The icons `lo` to `hi` - 1 of the queue, each op 0x01 out of the glyphs' slot. -> how many, or -2 as
+# `ae_gpu_emit_text_range` has it.
+# ⭐ ONE REFUSAL COSTS THE ICONS AND NOTHING ELSE: the names beside them are text, and say all there is to know.
+fn ae_gpu_emit_icons_range(lo, hi): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if ((hi <= lo) || (ae_icon_gpu_ok == 0)) { return 0; }
+    if (ae_gpu_glyph_ensure_slot() == 0) { return 0; }
+    # ⚠ The slot is the text's, and a later one of another size would be written past its end.
+    var rc = 0;
+    if ((ae_gpu_blend == 0) || (ae_gpu_op_supported(ae_gpu_op_mask, 1) == 0)) { rc = 0 - 1; }
+    if (AE_ICON_B > ae_text_bytes(AE_TEXT_CHARS)) { rc = 0 - 1; }
+    var i = lo;
+    while ((i < hi) && (rc == 0)) {
+        rc = sys_shm_write(ae_gpu_glyph_slot, ae_icon_get_px(i), AE_ICON_B);
+        if (rc == 0) {
+            rc = ae_gpu_blend_rect(ae_gpu_glyph_slot, (AE_ICON_PX << 16) | AE_ICON_PX,
+              (ae_icon_get_y(i) << 16) | ae_icon_get_x(i));
+            if (ae_gpu_err_is_batch(rc) == 1) { ae_icon_gpu_disable(); return 0 - 2; }
+        }
+        if (rc == 0) { i = i + 1; }
+    }
+    if (rc != 0) {
+        ae_icon_gpu_disable();
+        println("aethersafha: the graphics card refused an icon -- the names stand without them from now on");
+    }
+    return i - lo;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+}
+
 var ae_gpu_cursor_seen = 0;     # first-occurrence log latch
 # Visible-rect scratch for the cursor emit. MODULE scope => 4 x u64 = 32 bytes, reused every frame.
 var ae_cur_vr[4];
@@ -1487,14 +1519,19 @@ fn ae_gpu_emit_cursor(): i64 {
     #endif
 }
 
-# One layer over the windows: the rects [r0, r1) and then the runs of text [t0, t1). -> 1, or 0 when the frame is lost: the
-# path is demoted, and the caller presents by the CPU.
-fn ae_gpu_emit_layer(r0, r1, t0, t1): i64 {
+# One layer over the windows: the rects [r0, r1), then the icons [i0, i1), then the runs of text [t0, t1). -> 1, or 0
+# when the frame is lost: the path is demoted, and the caller presents by the CPU.
+fn ae_gpu_emit_layer(r0, r1, i0, i1, t0, t1): i64 {
     if (ae_chrome_on_gpu() == 1) {
         if (ae_gpu_emit_chrome_range(r0, r1) == 0 - 1) {
             ae_gpu_demote();
             return 0;
         }
+    }
+    if (ae_gpu_emit_icons_range(i0, i1) == 0 - 2) {
+        ae_gpu_batch_recover();
+        ae_gpu_demote();
+        return 0;
     }
     if (ae_gpu_emit_text_range(t0, t1) == 0 - 2) {
         ae_gpu_batch_recover();
@@ -1759,8 +1796,9 @@ fn ae_gpu_present_frame(comp, fb): i64 {
     # ⛔ The panel's picture FIRST: the notices and the launcher stand over it.
     ae_gpu_panel_emit(fw);
     # ⚠ In two goes: what stands over everything else is a layer of its own, rects and text (`ae_mark_top`).
-    if (ae_gpu_emit_layer(post_lo, ae_rect_top_n(), tpost_lo, ae_text_top_n()) == 0) { return 0; }
-    if (ae_gpu_emit_layer(ae_rect_top_n(), ae_rect_count(), ae_text_top_n(), ae_text_count()) == 0) { return 0; }
+    if (ae_gpu_emit_layer(post_lo, ae_rect_top_n(), 0, ae_icon_top_n(), tpost_lo, ae_text_top_n()) == 0) { return 0; }
+    if (ae_gpu_emit_layer(ae_rect_top_n(), ae_rect_count(), ae_icon_top_n(), ae_icon_count(), ae_text_top_n(),
+        ae_text_count()) == 0) { return 0; }
 
     # 2d. THE POINTER, LAST. Op order is paint order, so this is what makes it top-most — over
     #     chrome, over captions, over client surfaces. ⛔ It must stay AFTER the text drain for a second

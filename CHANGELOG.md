@@ -4,6 +4,55 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.22.0] - 2027-01-01 — an icon for each program
+
+### Added
+
+- **An icon for each program**, 16 pixels wide, beside its name in the launcher and on its window's entry in the window list. Quit, restart and power off have theirs in the Leave panel and in the launcher. They are solid, in
+  the colour of the name beside them: the ink, the quieter one for a window that is put away, and on the marked row the colour that is read on it. None of them is in the accent. The rows and the panel are as high as they were.
+- **Where a program's icon comes from** ([guide](docs/guides/a-program-in-the-launcher.md)), in this order: the SVG that `Icon=` in its `.desktop` file names, as `/usr/share/icons/hicolor/scalable/apps/<name>.svg` or by a whole path; the
+  set that is compiled in, by that name; the set by the name of the program's file. So puka, crab, thoth and the other programs of today have theirs without a change to their packages, and so has DOOM,
+  whose program is `doom` and whose icon is `cyrius-doom`. With none of these the name stands alone, where the other names stand. Several files that start one program are one row, and the last of them that names an icon counts.
+- **A package's icon may have colours of its own**, and is drawn in them. `currentColor` in it is the colour of the name.
+- ⛔ **An icon in a package is somebody else's file.** At most 64 KB of it are read, and one draw may take 20 ms (`rkc_patience`). One that is larger, slower, no SVG or empty counts as not there, and the log says so once:
+  `aethersafha: an icon is not used, it ends too early: /usr/share/icons/…`. Only a regular file is opened. A name with a `/` or `..` in it is none.
+  Where there was no memory for one, it is tried again when the launcher opens next.
+- **A program that gets its icon while its window is open** has it on the panel when the launcher opens next, and so has one whose icon is another file now.
+- ⚠ A window that the desktop did not start has its name alone, and on Linux that is every one: a program connects by itself there, and the desktop does not know which one it is.
+- ⛔ **The name never gives way to the icon.** Where many windows leave an entry no room for both, the icon goes and the name is as long as it was. What a program says of its window gives way to the icon: "voyager: Exam…" is the icon and "voyager" there.
+
+### Changed
+
+- The names in the launcher begin 24 pixels further to the right, and the second column 15. A name has room for 25 characters there where it had 26, and the second column has 39 where it had 41. In the Leave panel the choices' names have moved as far, and the programs that will close are named in the same column.
+- Two dependencies are new: rekhachitra 0.1.1, the SVG reader, whose second bundle is the set, and sadish 0.12.2, which it draws with. **The program is 340,416 bytes larger on Linux (3,343,464 → 3,683,880) and 344,600 on AGNOS
+  (3,326,792 → 3,671,392)**, as CI builds them.
+- On a graphics card each icon in the launcher and in the Leave panel is one `#92` op 0x01 out of the slot that the text has. A refused one costs the icons of that run and a line in the log, and nothing else leaves the card. The panel's are in its picture.
+  ⚠ No graphics card has drawn one yet (roadmap D19).
+
+### Performance
+
+- **Opening the launcher** with twenty installed programs takes 0.30 ms on the development host, where it took 0.24: each of their icons is looked for once more. The first time it takes 3.5 ms instead of 0.4, because every icon is read and drawn. After that
+  a file whose size and time are as they were is not opened, and the heap does not grow however often the launcher opens.
+- **Drawing it** takes 63 µs a frame instead of 54, with eight rows and eight icons. No row runs an SVG: an icon is drawn once, in black ink and in white, and what the two differ by says how much of any other ink a pixel takes. So another theme costs
+  no second look at the file either.
+- **Drawing the panel anew** with six windows takes 166 µs, and took 164. The Leave panel takes 24 µs, and took 20.
+- The start takes 0.8 ms longer, for the desktop's own three. Icons for twenty programs take 1.1 MB of memory, 0.7 of them sadish's, once.
+
+### Tests
+
+- `tests/icons.tcyr`, a new suite. It holds every icon on the screen to one that is drawn another way, straight onto the ground that lies under it: in the launcher, the window list and the Leave panel, in all four themes, on each row in turn.
+  It has the order of the four sources, names that lead out of the directory to files that are there, files that are cut short, empty, a byte too large, too slow, a FIFO and a directory, one that changes with the same size and one at the same time, a moment without memory, a thousand
+  openings, three hundred files one after the other, five hundred programs that come and go, and a hundred and forty files for one program. And it has ten windows on a panel that is too narrow for ten icons, and every width from 200 to 2,600.
+- `tests/icon_frames.tcyr`, a new suite, compares a played card's frames with the CPU's, pixel for pixel, and has the card refuse an icon in four ways.
+- The suites are 53 with 8,679 assertions. Of 70 faults put in on purpose, one at a time, 67 make a suite fail. One of the others leaves out the question whether the card has op 0x01, and the card's refusal then says the same. The other two round a
+  colour by one level in 255, and the suites let three pass.
+- ⚠ No suite runs `src/main.cyr`. `tests/frame_order.tcyr` reads in its source that the desktop makes its own icons, reads the programs' anew when the launcher opens, gives a program's row its file and a new window its icon. On AGNOS
+  `programs-end-test.py` looks for an icon before "puka" in the window list and before each choice of the Leave panel, and fails when the first, the third or the last of these calls is taken out.
+- On AGNOS 1.59.2 in QEMU `launcher-panel-test.py`, `leave-panel-test.py`, `super-key-test.py`, `programs-end-test.py` and `aethersafha-clients-test.py` (`bg`) pass with this desktop. `programs-end-test.py` reads the window list and the Leave panel as
+  text, and had to be told that an icon may stand before a name. And the desktop was looked at there, in a dark and in a light theme: eight installed programs, DOOM by the file of its package among them, one with an icon in colours of its own, one without any, one
+  whose file is cut short and one whose file is too large.
+- All fourteen scenarios of `scripts/qemu-linux-input.sh` pass.
+
 ## [0.21.0] - 2027-01-01 — a new pointer
 
 ### Added

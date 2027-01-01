@@ -1,0 +1,263 @@
+# The programs' icons on a graphics card: each frame is the one that the CPU draws of the same desktop, pixel for pixel,
+# and a card that refuses an icon costs the icons and nothing else.
+#
+# ⭐ THE CARD'S FRAMES ARE src/gpu.cyr'S OWN, with the kernel's calls played (tests/played_gpu.cyr). ⛔ What a shader
+# really does, only a card shows.
+include "src/frametime.cyr"
+include "lib/sys.cyr"             # ⛔ this, daimon_client.cyr and children.cyr because of the last line (played_gpu.cyr)
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/daimon_client.cyr"
+include "src/children.cyr"
+include "src/shell.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "lib/bhumi.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/wallpaper.cyr"
+include "src/launcher.cyr"
+include "src/input.cyr"
+include "src/shell_render.cyr"
+include "src/programs.cyr"
+include "tests/played_gpu.cyr"    # src/gpu.cyr, and last
+
+enum IfK { IF_W = 1000; IF_H = 420; }
+var if_desk = 0;
+var if_fb = 0;
+var if_cpu = 0;                   # a frame as the CPU draws it, and as it is shown by whoever is looked at
+var if_seen = 0;
+var if_path[16];
+var if_said[16];                  # a file that the log goes into
+var if_keep = 0;
+var if_log = 0;
+
+# A desktop with four windows, three of them programs', on a card that advertises `ops`, or on none for 0.
+fn if_start(ops): i64 {
+    pg_boot(IF_W, IF_H, ops);
+    if_desk = desktop_new();
+    var c = desk_comp(if_desk);
+    bhumi_fb_clear(if_fb, 0);
+    lnch_reset();
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_register("/bin/crab", 9, "crab");
+    lnch_register("/bin/own", 8, "own");
+    lnch_register("/bin/none", 9, "none");
+    lnch_keep();
+    prg_renew(c, 0, "");
+    lnch_set_icon(2, ico_file(&if_path));
+    var names = "/bin/puka|/bin/crab|/bin/own|/bin/none|";
+    var i = 0;
+    while (load8(names) != 0) {
+        var n = 0;
+        while (load8(names + n) != 124) { n = n + 1; }
+        var w = comp_create_window(c, 20 + i * 60, 60 + i * 40, 200, 90, lnch_name_at(i));
+        win_set_file(w, names, n);
+        prg_window(w);
+        if (i == 1) { win_minimize(w); }
+        names = names + n + 1;
+        i = i + 1;
+    }
+    ae_theme_select(0);
+    cursor_set(CursorShape.CUR_NONE);
+    lv_power = 1;
+    lv_close();
+    ae_lnch_was_open = 0;
+    ae_desk_had_keys = 0;
+    ae_frame_dmg = rend_dmg_new();
+    ae_prev_dmg = rend_dmg_new();
+    ae_dmg_primed = 0;
+    ae_last_bg = 0 - 1;
+    ae_last_path = 0;
+    ae_inval_owed = 0;
+    rend_band_carry_reset();
+    return 0;
+}
+
+# One frame as src/main.cyr draws it, and what is on the screen then into `to`, without the byte that no screen shows.
+# -> 1 when the card drew it.
+fn if_draw(to): i64 {
+    ae_gpu_frame_plan(desk_comp(if_desk), if_fb);
+    render_desktop(if_desk, if_fb);
+    var shown = bhumi_fb_pixels(if_fb);
+    var pitch = bhumi_fb_pitch(if_fb);
+    var card = ae_gpu_present_frame(desk_comp(if_desk), if_fb);
+    if (card == 1) { shown = pg_shown; pitch = pg_pitch; }
+    var i = 0;
+    while (i < IF_W * IF_H) {
+        store32(to + i * 4, load32(shown + (i / IF_W) * pitch + (i % IF_W) * 4) & 0xFFFFFF);
+        i = i + 1;
+    }
+    return card;
+}
+
+# What is up in scene `s`: nothing, the launcher with the first or the third row marked, the Leave panel.
+fn if_scene(s, theme): i64 {
+    ae_theme_select(theme);
+    lnch_close();
+    lv_close();
+    if ((s == 1) || (s == 2)) { lnch_openp(); lnch_build(desk_comp(if_desk)); lnch_sel = (s - 1) * 2; }
+    if (s == 3) { lv_open_at(0, 1); }
+    return 0;
+}
+
+# The pixels of the two that are not alike. ⚠ With `marked` but for the mark in the corner: without a slot for the panel
+# its edges are hard (shell_render.cyr, `panel_mark`).
+fn if_off(marked): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < IF_W * IF_H) {
+        if ((marked == 0) || (i / IF_W >= PANEL_H) || (i % IF_W >= PANEL_MARK_W)) {
+            if (load32(if_cpu + i * 4) != load32(if_seen + i * 4)) { n = n + 1; }
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+# Every scene in every theme: the CPU's frame, and then the card's second one of it. `apart` = the panel has no slot
+# there, and goes down piece by piece.
+fn if_all(apart, what): i64 {
+    var size = IF_W * IF_H * 4;
+    var all = alloc(16 * size);
+    var k = 0;
+    if_start(0);
+    while (k < 16) { if_scene(k % 4, k / 4); if_draw(if_cpu); if_draw(all + k * size); k = k + 1; }
+    if_start(PG_OPS);
+    if (apart == 1) { ae_gpu_pan_fail = 1; }
+    var bad = 0;
+    var cards = 0;
+    var most = 0;
+    k = 0;
+    while (k < 16) {
+        if_scene(k % 4, k / 4);
+        if_draw(if_seen);
+        cards = cards + if_draw(if_seen);
+        if (ae_icon_count() > most) { most = ae_icon_count(); }
+        memcpy(if_cpu, all + k * size, size);
+        if (if_off(apart) != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, what);
+    assert_eq(cards, 16, "  all of them the card's");
+    return most;
+}
+
+# What goes to the log from here on goes into a file, and `if_told` counts the lines in it that say that an icon was
+# refused.
+fn if_listen(): i64 {
+    if_keep = syscall(SYS_DUP, 1);
+    if_log = file_open(&if_said, O_RDWR | O_CREAT | O_TRUNC, 448);
+    return sys_dup2(if_log, 1);
+}
+fn if_told(): i64 {
+    sys_dup2(if_keep, 1);
+    sys_close(if_keep);
+    sys_close(if_log);
+    var b[4096];
+    var n = file_read_all(&if_said, &b, 4096);
+    var s = "aethersafha: the graphics card refused an icon -- the names stand without them from now on\n";
+    var k = strlen(s);
+    var got = 0;
+    var i = 0;
+    while (i + k <= n) { if (memeq(&b + i, s, k) == 1) { got = got + 1; } i = i + 1; }
+    return got;
+}
+
+# The card refuses an icon in the launcher's second frame: by the op for the reason `why`, or by the write into the slot
+# for 0. -> who drew the frame after that, and it is in if_seen.
+fn if_refuse(ops, why): i64 {
+    if_start(ops);
+    if_scene(1, 0);
+    assert_eq(if_draw(if_seen), 1, "the first frame is the card's");
+    if (why > 0) { pg_refuse(ae_gpu_glyph_slot, 1, why, 1); }
+    if (why == 0) { pg_refuse(ae_gpu_glyph_slot, 0, AE_ICON_B, 1); }
+    if_draw(if_seen);
+    if (why >= 0) { assert_eq(pg_no_slot, 0, "  (the card has refused one)"); }
+    return if_draw(if_seen);
+}
+
+# The launcher's rows in `if_seen` against the CPU's: 1 = alike but for the icons, and those are not there.
+fn if_names(): i64 {
+    var paper = ae_bhumi(rupa_theme_panel(rupa_theme_active()));
+    var ink = ae_bhumi(rupa_theme_ink(rupa_theme_active()));
+    var x0 = lnch_panel_x(IF_W) + LNCH_PAD;
+    var y = lnch_row_y(IF_H, 0);
+    var else_bad = 0;
+    var left = 0;
+    while (y < lnch_row_y(IF_H, LNCH_SEEN)) {
+        var x = lnch_panel_x(IF_W);
+        while (x < lnch_panel_x(IF_W) + LNCH_W) {
+            var at = (y * IF_W + x) * 4;
+            var got = load32(if_seen + at);
+            if ((x >= x0) && (x < x0 + AE_ICON_PX)) { if ((got != paper) && (got != ink)) { left = left + 1; } }
+            elif (got != load32(if_cpu + at)) { else_bad = else_bad + 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return (else_bad == 0) & (left == 0);
+}
+
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    ico_start();
+    if_fb = bhumi_fb_new(IF_W, IF_H);
+    if_cpu = alloc(IF_W * IF_H * 4);
+    if_seen = alloc(IF_W * IF_H * 4);
+    # One with colours of its own, half of one among them, and the ink
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+        + "<circle cx='9' cy='9' r='7.3' fill='#e0a010'/>"
+        + "<path d='M6 8h15v6H6z' fill='currentColor' fill-opacity='.6'/>"
+        + "<path d='M12 11l9 11H4z' fill='#20a0f0' opacity='.5'/></svg>";
+    var k = vin_put(&if_path, 0, "/tmp/ae-icon-frames-");
+    store8(&if_path + vin_put(&if_path, vin_put_int(&if_path, k, sys_getpid()), ".svg"), 0);
+    var fd = file_open(&if_path, O_WRONLY | O_CREAT | O_TRUNC, 448);
+    file_write(fd, svg, strlen(svg));
+    file_close(fd);
+
+    test_group("icons on the card — nothing, the launcher, the Leave panel, in every theme");
+    assert_eq(if_all(0, "⛔ the card's frames are the CPU's, pixel for pixel"), 6,
+      "  the launcher's six go through the queue, and the panel's three are in its picture");
+    assert_eq(if_all(1, "⛔ and where the panel has no slot for its picture"), 9, "  its three are queued as well");
+
+    test_group("icons on the card — one is refused");
+    if_start(0);
+    if_scene(1, 0);
+    if_draw(if_cpu);
+    store8(&if_said + vin_put(&if_said, vin_put(&if_said, 0, &if_path), ".log"), 0);
+    if_listen();
+    var who = if_refuse(PG_OPS, 5);
+    assert_eq(if_told(), 1, "the op refuses one: the log says so, once");
+    assert_eq(who, 1, "  and the next frame is the card's still");
+    assert_eq(if_names(), 1, "⛔ with every name in its place, and no icon");
+    if_listen();
+    who = if_refuse(PG_OPS, 0);
+    assert_eq(if_told(), 1, "the slot does not take one: the same line, once");
+    assert_eq(who, 1, "  the next frame is the card's");
+    assert_eq(if_names(), 1, "  the names alone");
+    if_listen();
+    who = if_refuse(PG_OPS & ~2, 0 - 1);
+    assert_eq(if_told(), 1, "a card that cannot blend: the same, once in three frames");
+    assert_eq(who, 1, "  which are all the card's");
+    assert_eq(if_names(), 1, "  the names alone");
+    assert_eq(ae_text_gpu_ok_get() & ae_chrome_gpu_ok_get(), 1, "  and nothing else has left the card");
+    assert_eq(if_refuse(PG_OPS, 15), 0, "⛔ a batch that fails: the CPU draws from then on");
+    assert_eq(if_off(0), 0, "  and the icons are there");
+    xunlink(&if_said);
+    xunlink(&if_path);
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+syscall(60, ec);

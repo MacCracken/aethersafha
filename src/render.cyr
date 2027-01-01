@@ -2063,6 +2063,8 @@ var ae_text_prelude = 0;
 # in that part too, so its text was drawn over a panel that covers the notice: up to 931 columns the launcher, up to 1,031 the other.
 var ae_rect_top = 0 - 1;
 var ae_text_top = 0 - 1;
+var ae_icon_top = 0 - 1;
+var ae_icon_n = 0;            # the icons of the frame, queued (`draw_icon`)
 
 fn ae_marks_reset(): i64 {
     ae_mark_n = 0;
@@ -2070,11 +2072,13 @@ fn ae_marks_reset(): i64 {
     ae_text_prelude = 0;
     ae_rect_top = 0 - 1;
     ae_text_top = 0 - 1;
+    ae_icon_top = 0 - 1;
     return 0;
 }
-fn ae_mark_top(): i64 { ae_rect_top = ae_rect_n; ae_text_top = ae_text_n; return 0; }
+fn ae_mark_top(): i64 { ae_rect_top = ae_rect_n; ae_text_top = ae_text_n; ae_icon_top = ae_icon_n; return 0; }
 fn ae_rect_top_n(): i64 { if (ae_rect_top < 0) { return ae_rect_n; } return ae_rect_top; }
 fn ae_text_top_n(): i64 { if (ae_text_top < 0) { return ae_text_n; } return ae_text_top; }
+fn ae_icon_top_n(): i64 { if (ae_icon_top < 0) { return ae_icon_n; } return ae_icon_top; }
 # Called once after the background and before the first window.
 fn ae_mark_prelude(): i64 { ae_rect_prelude = ae_rect_n; ae_text_prelude = ae_text_n; return 0; }
 # Called after EACH window, drawn or not.
@@ -2249,7 +2253,7 @@ var ae_text_gpu_ok = 1;
 fn ae_text_gpu_ok_get(): i64 { return ae_text_gpu_ok; }
 fn ae_text_gpu_disable(): i64 { ae_text_gpu_ok = 0; return 0; }
 
-fn ae_text_reset(): i64 { ae_text_n = 0; ae_text_used = 0; ae_btn_n = 0; return 0; }
+fn ae_text_reset(): i64 { ae_text_n = 0; ae_text_used = 0; ae_btn_n = 0; ae_icon_n = 0; return 0; }
 
 # ⭐ THE WINDOWS' BUTTONS, queued beside the text because op 0x03 paints both, and emptied with it. A queue of its own: a
 # frame has room for 48 runs of text, and a window's buttons should not take one from a title.
@@ -2267,6 +2271,39 @@ fn ae_btn_enqueue(x, y, color): i64 {
     store64(&ae_btn_y + ae_btn_n * 8, y);
     store64(&ae_btn_col + ae_btn_n * 8, color);
     ae_btn_n = ae_btn_n + 1;
+    return 1;
+}
+
+# ⭐ THE PROGRAMS' ICONS (icons.cyr): AE_ICON_PX pixels each way, premultiplied, without a gap between the rows. A queue
+# of their own, emptied with the text: a layer puts its icons down after its rects and before its text. ⚠ What is queued
+# is where the pixels are, and icons.cyr leaves them as they are for as long as a frame lasts.
+# Room for 80: a window list that is drawn piece by piece has AE_MARK_MAX entries, and the launcher has 8 rows.
+enum AeIcon { AE_ICON_PX = 16; AE_ICON_B = 1024; AE_ICON_MAX = 80; }
+var ae_icon_x[80];
+var ae_icon_y[80];
+var ae_icon_px[80];
+# 1 = the card takes them. ⭐ One refusal ends it for the run, and the names stand there without icons: nothing else of
+# the desktop leaves the card for one.
+var ae_icon_gpu_ok = 1;
+fn ae_icon_gpu_disable(): i64 { ae_icon_gpu_ok = 0; return 0; }
+fn ae_icon_count(): i64 { return ae_icon_n; }
+fn ae_icon_get_x(i): i64 { return load64(&ae_icon_x + i * 8); }
+fn ae_icon_get_y(i): i64 { return load64(&ae_icon_y + i * 8); }
+fn ae_icon_get_px(i): i64 { return load64(&ae_icon_px + i * 8); }
+
+# An icon with its corner at (x, y), over what is there. -> 1 when it was drawn or queued.
+# ⚠ On the card all of it has to be on the screen, as a run of text has: op 0x01 refuses what is not, and does not clip.
+fn draw_icon(fb, px, x, y): i64 {
+    if (ae_chrome_on_gpu() == 0) {
+        rend_composite_premul(fb, x, y, px, AE_ICON_PX, AE_ICON_PX, 255);
+        return 1;
+    }
+    if ((ae_icon_gpu_ok == 0) || (ae_icon_n >= AE_ICON_MAX) || (x < 0) || (y < 0)) { return 0; }
+    if ((x + AE_ICON_PX > bhumi_fb_width(fb)) || (y + AE_ICON_PX > bhumi_fb_height(fb))) { return 0; }
+    store64(&ae_icon_x + ae_icon_n * 8, x);
+    store64(&ae_icon_y + ae_icon_n * 8, y);
+    store64(&ae_icon_px + ae_icon_n * 8, px);
+    ae_icon_n = ae_icon_n + 1;
     return 1;
 }
 fn ae_text_count(): i64 { return ae_text_n; }

@@ -8,9 +8,11 @@
 #   GenericName=Calculator
 #   Keywords=maths;units;
 #   Exec=abacus
+#   Icon=abacus
 #
-# What is read of them is Name, GenericName, Keywords, Exec, and Type, Terminal, NoDisplay and Hidden, which leave one out. The
-# rest is passed over. ⛔ A program that is not there is left out as well: its row would take an Enter and do nothing.
+# What is read of them is Name, GenericName, Keywords, Exec, Icon (icons.cyr says where that leads), and Type, Terminal,
+# NoDisplay and Hidden, which leave one out. The rest is passed over. ⛔ A program that is not there is left out as well:
+# its row would take an Enter and do nothing.
 #
 # ⚠ ON agnos ONLY, where whatever has a window speaks setu. On Linux these files are of programs that speak something else.
 #
@@ -39,6 +41,7 @@ var prg_name[32];          # 256 bytes each
 var prg_about[32];
 var prg_words[64];
 var prg_exec[64];
+var prg_icon[32];
 var prg_off = 0;           # 1 = it is not for the launcher
 
 fn prg__trim(s, n): i64 {
@@ -81,6 +84,7 @@ fn prg_read(t, n): i64 {
     store8(&prg_about, 0);
     store8(&prg_words, 0);
     store8(&prg_exec, 0);
+    store8(&prg_icon, 0);
     prg_off = 0;
     var in_it = 0;                           # the lines of [Desktop Entry]; the ones of its actions come after
     var at = 0;
@@ -96,6 +100,7 @@ fn prg_read(t, n): i64 {
         prg__take(s, k, "GenericName", &prg_about, 48);
         prg__take(s, k, "Keywords", &prg_words, 80);
         prg__take(s, k, "Exec", &prg_exec, 256);
+        prg__take(s, k, "Icon", &prg_icon, 200);
         if ((prg__is_true(s, k, "Terminal") | prg__is_true(s, k, "NoDisplay") | prg__is_true(s, k, "Hidden")) == 1) { prg_off = 1; }
         var v = prg__key(s, k, "Type");
         if (v >= 0) { if (((k - v == 11) & (memeq(s + v, "Application", 11) == 1)) == 0) { prg_off = 1; } }
@@ -154,21 +159,6 @@ fn prg_command(root): i64 {
     return k;
 }
 
-# The program that starts the same file as the `n` bytes at prg_path up to their first blank, or -1.
-fn prg__same(): i64 {
-    var i = 0;
-    while (i < lnch_count()) {
-        var p = lnch_path_at(i);
-        var k = 0;
-        while ((load8(p + k) == load8(&prg_path + k)) && (load8(p + k) != 0) && (load8(p + k) != 32)) { k = k + 1; }
-        var a = load8(p + k);
-        var b = load8(&prg_path + k);
-        if (((a == 0) || (a == 32)) && ((b == 0) || (b == 32))) { return i; }
-        i = i + 1;
-    }
-    return 0 - 1;
-}
-
 # What was read is a row of the launcher. ⭐ A program that has a row already keeps it, with its name: the file says what it is.
 fn prg_add(root): i64 {
     var n = prg_command(root);
@@ -186,7 +176,7 @@ fn prg_add(root): i64 {
         i = i + 1;
     }
     store8(&words + k, 0);
-    var row = prg__same();
+    var row = lnch_same(&prg_path);
     if (row < 0) { row = lnch_register(&prg_path, n, &prg_name); }
     if (row < 0) {
         # The list is full: said once, by the first one that is left out.
@@ -201,6 +191,9 @@ fn prg_add(root): i64 {
     if (load8(&prg_about) != 0) { about = &prg_about; }
     var alias = 0;
     if (k > 0) { alias = &words; }
+    # ⛔ The icon itself is looked for when all the files are read (`prg_renew`). Many files can start one program, and if
+    # each had its icon read, one package could leave no slot for the others. The last of them that names one counts.
+    if (load8(&prg_icon) != 0) { lnch_set_named(row, &prg_icon); }
     return lnch_tell(row, about, alias);
 }
 
@@ -264,4 +257,36 @@ fn prg__file(dir, name, root): i64 {
     if (got <= 0) { return 0; }
     if (prg_read(&prg_buf, got) == 0) { return 0; }
     return prg_add(root);
+}
+
+# ⭐ WHAT THE LAUNCHER IS ABOUT TO SHOW IS READ ANEW: the files in `dir`, 0 for none that count here (Linux), and an icon
+# for every row. An open window gets its program's as well, so that one which was installed meanwhile is there.
+fn prg_renew(comp, dir, root): i64 {
+    ico_renew();
+    var i = 0;
+    while (i < lnch_count()) { lnch_set_icon(i, 0); lnch_set_named(i, ""); i = i + 1; }
+    if (dir != 0) { prg_scan(dir, root); }
+    i = 0;
+    while (i < lnch_count()) {
+        lnch_set_icon(i, ico_named(lnch_named_at(i), root));
+        if (lnch_icon_at(i) == 0) { lnch_set_icon(i, lnch_icon_of(lnch_path_at(i))); }
+        i = i + 1;
+    }
+    var v = comp_order(comp);
+    i = 0;
+    while (i < vec_len(v)) { prg_window(vec_get(v, i)); i = i + 1; }
+    return lnch_count();
+}
+
+# The icon of `win` is its program's. One whose program the desktop does not know has none.
+fn prg_window(win): i64 {
+    if (load8(win_file(win)) == 0) { return 0; }
+    return win_set_icon(win, lnch_icon_of(win_file(win)));
+}
+
+# Its first present has put the window `id` on the desktop: the icon is there from its first frame on.
+fn prg_window_up(comp, id): i64 {
+    var at = comp_find_by_id(comp, id);
+    if (at < 0) { return 0; }
+    return prg_window(comp_get(comp, at));
 }

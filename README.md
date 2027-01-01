@@ -34,7 +34,10 @@ when wanted, through the **mehman** swallow backend (kavach-sandboxed).
   announcements, high-contrast theme.
 - **Security UI** — permission dialogs, threat alerts, agent audit dashboard.
 - **Launcher** — a tap of Super, Ctrl+F2, or a click on the mark in the corner: programs, open windows and what the desktop
-  can do, found by typing. A program is in it by its `.desktop` file. Every window on the desktop belongs to a real client process.
+  can do, found by typing. A program is in it by its `.desktop` file
+  ([guide](docs/guides/a-program-in-the-launcher.md)). Every window on the desktop belongs to a real client process.
+- **An icon for each program**, beside its name in the launcher and in the window list: its package's own, or one of the set that
+  the desktop has with it. The name is always there.
 
 ## Architecture
 
@@ -46,7 +49,7 @@ full module map. In brief, the Cyrius source (`src/`) is:
   framebuffer, UTF-8 text, input routing, the command line (`aethersafha
   --help`), and the frame loop.
 - **Shell + leaf** — `desktop`, `shell`, `shell_render`, `launcher`, `acts`, `programs`,
-  `children`, `ended`, `gestures`, `accessibility`, `ai_features`, `daimon_client` (the agent list
+  `icons`, `children`, `ended`, `gestures`, `accessibility`, `ai_features`, `daimon_client` (the agent list
   from daimon), `security_ui`, `plugin_host`.
 - **Capture** — `screen_capture`, `screen_recording` (library code, not yet
   wired into the desktop).
@@ -71,6 +74,7 @@ maps every public Rust type to its Cyrius home or the ADR that retired it.
 - **kashi** — bitmap console fonts (VGA 8×16).
 - **mehman** + **kavach** — foreign-app swallow backend + sandbox execution.
 - **chitra** — PNG / JPEG decode, for the wallpaper.
+- **rekhachitra** + **sadish** — the SVG reader for the programs' icons, with the set of them, and what it draws with.
 - **setu** — the native display protocol's message types and wire codec.
 
 Versions are pinned in [`cyrius.cyml`](cyrius.cyml); the toolchain pin lives in

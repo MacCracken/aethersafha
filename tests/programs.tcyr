@@ -118,11 +118,11 @@ fn t_pieces(): i64 {
     lnch_register("/bin/jalwa gui", 14, "jalwa");
     lnch_register("/bin/puka", 9, "puka");
     memcpy(&prg_path, "/bin/puka --x", 14);
-    assert_eq(prg__same(), 1, "the row that starts the same file");
+    assert_eq(lnch_same(&prg_path), 1, "the row that starts the same file");
     memcpy(&prg_path, "/bin/jalwa", 11);
-    assert_eq(prg__same(), 0, "  also without what it is given");
+    assert_eq(lnch_same(&prg_path), 0, "  also without what it is given");
     memcpy(&prg_path, "/bin/puk", 9);
-    assert_eq(prg__same(), 0 - 1, "  and not one whose name only begins so");
+    assert_eq(lnch_same(&prg_path), 0 - 1, "  and not one whose name only begins so");
     lnch_reset();
     return 0;
 }

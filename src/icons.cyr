@@ -1,0 +1,338 @@
+# aethersafha — the programs' icons: where each one comes from, and its pixels, ready to be laid on (SH8).
+#
+# An icon is looked for in this order, and the first one that is there counts:
+#   1  `Icon=` of the program's own file: a name, which is /usr/share/icons/hicolor/scalable/apps/<name>.svg, or a whole
+#      path that ends in .svg
+#   2  the set that is compiled in, by that name
+#   3  the set by the name of the program's file (programs.cyr), so that a program needs no icon of its own
+#   4  none: the name alone. ⛔ No icon ever takes the place of a name: two windows are told apart by their names
+#
+# ⛔ A PACKAGE'S ICON IS A FILE OF SOMEBODY ELSE'S. At most ICO_BYTES of it are read, and ICO_PATIENCE is what one draw
+# may take. What is refused counts as not there, and the log says so once for each file, until that file is another one.
+#
+# ⭐ DRAWN ONCE, FOR EVERY COLOUR THERE IS. An SVG is drawn twice, in black ink and in white. What both pictures have is
+# in the file's own colours, and what they differ by is how much of the ink each pixel takes. So another theme, or the
+# row that is marked, costs a sum for each pixel and no second look at the file.
+# ⛔ NOTHING IS TAKEN ANEW EACH TIME THE LAUNCHER OPENS. A file whose size and time are as they were is not opened, and
+# the slot of a program that has gone is given to the next one, with its memory.
+
+include "src/keepfile.cyr"
+
+enum IcoK {
+    ICO_SLOTS    = 128;      # more than there can be at once: a file for each of LNCH_MAX rows, and the set's 22
+    ICO_PATH     = 256;
+    ICO_BYTES    = 65536;    # of one file
+    ICO_PATIENCE = 20;       # for one draw, in ms of a desktop processor (rkc_patience)
+    ICO_PINNED   = -1;       # in IC_ROUND: it stays for as long as the desktop runs
+    ICO_AGAIN    = -1;       # in IC_SIZE: there was no memory for it, and the file is read again
+}
+
+# Why a file has no picture, beside rekhachitra's own reasons
+enum IcoWhy { ICO_EMPTY = -1; ICO_LARGE = -2; ICO_UNREAD = -3; }
+
+# The colours that a name can have beside an icon: each has a picture of its own in the slot, so that none is made anew
+# while a frame goes on, and a graphics card can take it at the frame's end.
+enum IcoInk { ICO_INK = 0; ICO_MUTE = 1; ICO_PAPER = 2; ICO_INKS = 3; }
+
+enum IcoOff {
+    IC_KEY    = 0;           # the file's path, or "programs/crab" for one of the set. "" = the slot is free
+    IC_THERE  = 256;         # 1 = it has a picture; 0 = the file was refused
+    IC_SIZE   = 264;         # the file as it was when it was read: its size, its time,
+    IC_TIME   = 272;
+    IC_SUM    = 280;         # and where the disk knows no time, its bytes
+    IC_ROUND  = 288;         # the opening of the launcher that asked for it last
+    IC_SERIAL = 296;         # which picture this is, of all there ever were: what the panel remembers of it
+    IC_MEM    = 304;         # IcoMem. Once a slot has it, it keeps it
+    IC_WORD   = 312;         # the colour that each of the ready pictures is in, or -1
+    IC_SZ     = 336;
+}
+enum IcoMem {
+    IM_OWN   = 0;            # what the file says itself, premultiplied, AE_ICON_B
+    IM_INK   = 1024;         # a byte a pixel: how much of the ink
+    IM_READY = 1280;         # ICO_INKS pictures, AE_ICON_B each
+    IM_SZ    = 4352;
+}
+
+var ico_slots[5376];         # ⚠ module scope: ICO_SLOTS x IC_SZ bytes
+var ico_round = 0;
+var ico_drawn = 0;           # pictures made so far
+var ico_read = 0;            # files opened so far
+var ico_surf = 0;            # an SVG is drawn on this, AE_ICON_PX each way
+var ico_buf = 0;             # ICO_BYTES, from the first file on
+var ico_quit = 0;            # the desktop's own three (`ico_start`)
+var ico_restart = 0;
+var ico_off = 0;
+
+# Slots are counted from 1 on, so that 0 is no icon.
+fn ico__at(s): i64 { return &ico_slots + (s - 1) * IC_SZ; }
+
+# What the panel keeps of an icon, to see that it is another one. 0 for none.
+fn ico_serial(s): i64 {
+    if (s == 0) { return 0; }
+    return load64(ico__at(s) + IC_SERIAL);
+}
+
+fn ico__find(key): i64 {
+    var s = 1;
+    while (s <= ICO_SLOTS) {
+        if (streq(ico__at(s), key) == 1) { return s; }
+        s = s + 1;
+    }
+    return 0;
+}
+
+# The launcher opens: what nobody asks for from now on (`ico_keep`) is free for another.
+fn ico_renew(): i64 { ico_round = ico_round + 1; return ico_round; }
+
+# It is in use: nothing takes its slot before the launcher opens again.
+fn ico_keep(s): i64 {
+    if (s == 0) { return 0; }
+    var at = ico__at(s);
+    if (load64(at + IC_ROUND) != ICO_PINNED) { store64(at + IC_ROUND, ico_round); }
+    return s;
+}
+
+# A slot for `key`, without a picture: a free one, or the one that nobody has asked for the longest. -> it, or 0.
+fn ico__take(key): i64 {
+    if (strlen(key) >= ICO_PATH) { return 0; }
+    var best = 0;
+    var s = 1;
+    while (s <= ICO_SLOTS) {
+        var at = ico__at(s);
+        if (load8(at) == 0) { best = s; break; }
+        var r = load64(at + IC_ROUND);
+        if ((r != ICO_PINNED) && (r != ico_round)) {
+            if (best == 0) { best = s; } elif (r < load64(ico__at(best) + IC_ROUND)) { best = s; }
+        }
+        s = s + 1;
+    }
+    if (best == 0) { return 0; }
+    var to = ico__at(best);
+    if (load64(to + IC_MEM) == 0) {
+        var mem = alloc(IM_SZ);
+        if (mem == 0) { return 0; }
+        store64(to + IC_MEM, mem);
+    }
+    memcpy(to, key, strlen(key) + 1);
+    store64(to + IC_THERE, 0);
+    store64(to + IC_ROUND, ico_round);
+    return best;
+}
+
+fn ico__why(r) {
+    if (r == IcoWhy.ICO_EMPTY) { return "nothing in it can be drawn"; }
+    if (r == IcoWhy.ICO_LARGE) { return "it is larger than 64 KB"; }
+    if (r == IcoWhy.ICO_UNREAD) { return "it cannot be read"; }
+    return rkc_err_name(r);
+}
+
+# The file of slot `s` is not used. Said in one write: programs share the console.
+fn ico__refuse(s, r): i64 {
+    var line[512];
+    var k = vin_put(&line, 0, "aethersafha: an icon is not used, ");
+    k = vin_put(&line, k, ico__why(r));
+    k = vin_put(&line, k, ": ");
+    k = vin_put(&line, k, ico__at(s));
+    store8(&line + k, 10);
+    sys_write(1, &line, k + 1);
+    return 0;
+}
+
+# Draw `doc` in the colour `ink` on an empty ground. -> RKC_OK or why not.
+fn ico__draw(doc, ink): i64 {
+    memset(sd_surface_pixels(ico_surf), 0, AE_ICON_B);
+    return rkc_draw_premul(doc, ico_surf, 0, 0, AE_ICON_PX, AE_ICON_PX, ink);
+}
+
+# Make the picture of slot `s` out of the `n` bytes of an SVG at `text`. `a` is the allocator that it is read with.
+# -> RKC_OK, or why it has none (`ico__why`).
+fn ico__make(s, text, n, a): i64 {
+    if (ico_surf == 0) { ico_surf = sd_surface_new(AE_ICON_PX, AE_ICON_PX); }
+    if (ico_surf == 0) { return RKC_ERR_MEMORY; }
+    var e: i64[2];
+    var doc = rkc_read(a, text, n, &e);
+    if (doc == 0) { return rkc_err_code(&e); }
+    rkc_patience(doc, ICO_PATIENCE);
+    var mem = load64(ico__at(s) + IC_MEM);
+    var px = sd_surface_pixels(ico_surf);
+    var r = ico__draw(doc, sd_rgb(0, 0, 0));
+    memcpy(mem + IM_OWN, px, AE_ICON_B);
+    if (r == RKC_OK) { r = ico__draw(doc, sd_rgb(255, 255, 255)); }
+    rkc_free(doc);
+    if (r != RKC_OK) { return r; }
+    var any = 0;
+    var i = 0;
+    while (i < AE_ICON_B) {
+        # White has what the ink adds in all three colours, and black has nothing of it in any.
+        var more = load8(px + i + 1) - load8(mem + IM_OWN + i + 1);
+        if (more < 0) { more = 0; }
+        store8(mem + IM_INK + i / 4, more);
+        any = any | load8(px + i + 3);
+        i = i + 4;
+    }
+    if (any == 0) { return IcoWhy.ICO_EMPTY; }
+    var at = ico__at(s);
+    i = 0;
+    while (i < ICO_INKS) { store64(at + IC_WORD + i * 8, 0 - 1); i = i + 1; }
+    ico_drawn = ico_drawn + 1;
+    store64(at + IC_SERIAL, ico_drawn);
+    store64(at + IC_THERE, 1);
+    return RKC_OK;
+}
+
+# The icon `name` of the set that is compiled in. -> its slot, or 0 when the set has none of that name.
+# ⚠ One program's file has another name than its project, which the set goes by: DOOM's is /usr/bin/doom.
+fn ico_set(name): i64 {
+    var key[80];
+    if (streq(name, "doom") == 1) { name = "cyrius-doom"; }
+    if (strlen(name) > 64) { return 0; }
+    store8(&key + vin_put(&key, vin_put(&key, 0, "programs/"), name), 0);
+    var s = ico__find(&key);
+    if (s != 0) { return ico_keep(s); }
+    var text = agnos_icon(&key);
+    if (text == 0) { return 0; }
+    s = ico__take(&key);
+    if (s == 0) { return 0; }
+    # ⭐ Without an allocator: the set does not change, so what its few drawings take serves the next of them.
+    if (ico__make(s, text, strlen(text), 0) != RKC_OK) { store8(ico__at(s), 0); return 0; }
+    return s;
+}
+
+# The bytes of a file as one number.
+fn ico__sum(p, n): i64 {
+    var h = n;
+    var i = 0;
+    while (i < n) { h = kf_mix(h, load8(p + i)); i = i + 1; }
+    return h;
+}
+
+# The icon in the file `path`. -> its slot, or 0 when there is none that can be used.
+fn ico_file(path): i64 {
+    # ⚠ A FIFO of that name would stop the desktop.
+    var st[STAT_BUFSZ];
+    if (xstat(path, &st) != 0) { return 0; }
+    if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { return 0; }
+    var size = load64(&st + STAT_SIZE);
+    var time = load64(&st + STAT_MTIME);
+    #ifndef CYRIUS_TARGET_AGNOS
+    time = time * 1000000000 + load64(&st + STAT_MTIME_NSEC);
+    #endif
+    var s = ico__find(path);
+    var at = 0;
+    var said = 0;
+    if (s != 0) {
+        at = ico__at(ico_keep(s));
+        said = load64(at + IC_SIZE) == ICO_AGAIN;
+        if ((time != 0) && (size == load64(at + IC_SIZE)) && (time == load64(at + IC_TIME))) {
+            return s * load64(at + IC_THERE);
+        }
+    }
+    # ⭐ The files are read into one buffer, and what is made of them is given back: `fl_allocator`, for the heap would
+    # keep the megabytes that a file made for it can ask for.
+    if (ico_buf == 0) { ico_buf = alloc(ICO_BYTES); }
+    if (ico_buf == 0) { return 0; }
+    var n = 0;
+    if (size <= ICO_BYTES) { n = file_read_all(path, ico_buf, ICO_BYTES); ico_read = ico_read + 1; }
+    var sum = 0;
+    if (time == 0) { sum = 1; }
+    if ((time == 0) && (n > 0)) { sum = ico__sum(ico_buf, n); }
+    if ((sum != 0) && (s != 0)) {
+        if ((size == load64(at + IC_SIZE)) && (sum == load64(at + IC_SUM))) { return s * load64(at + IC_THERE); }
+    }
+    if (s == 0) { s = ico__take(path); }
+    if (s == 0) { return 0; }
+    at = ico__at(s);
+    store64(at + IC_THERE, 0);
+    store64(at + IC_SIZE, size);
+    store64(at + IC_TIME, time);
+    store64(at + IC_SUM, sum);
+    var r = IcoWhy.ICO_LARGE;
+    if (size <= ICO_BYTES) {
+        r = IcoWhy.ICO_UNREAD;
+        if (n > 0) { r = ico__make(s, ico_buf, n, fl_allocator()); }
+    }
+    if (r == RKC_OK) { return s; }
+    if (r == RKC_ERR_MEMORY) {
+        # ⭐ That is not the file's fault, so the next opening tries it again. It is said once all the same.
+        store64(at + IC_SIZE, ICO_AGAIN);
+        if (said == 1) { return 0; }
+    }
+    return ico__refuse(s, r);
+}
+
+# The icon that a program's own file names: its file, and then the set by that name. `root` stands ahead of the
+# directory, and is "" but for the tests. -> its slot, or 0.
+# ⚠ A name that has a '/' or ".." in it is none, and a path has to end in ".svg".
+fn ico_named(name, root): i64 {
+    var n = strlen(name);
+    var path[ICO_PATH];
+    if ((n == 0) || (strlen(root) + n + 48 > ICO_PATH)) { return 0; }
+    var k = vin_put(&path, 0, root);
+    if (load8(name) == 47) {
+        if (n < 5) { return 0; }
+        if (streq(name + n - 4, ".svg") == 0) { return 0; }
+        store8(&path + vin_put(&path, k, name), 0);
+        return ico_file(&path);
+    }
+    var i = 0;
+    while (i < n) {
+        if (load8(name + i) == 47) { return 0; }
+        if ((load8(name + i) == 46) && (load8(name + i + 1) == 46)) { return 0; }
+        i = i + 1;
+    }
+    k = vin_put(&path, k, "/usr/share/icons/hicolor/scalable/apps/");
+    k = vin_put(&path, k, name);
+    store8(&path + vin_put(&path, k, ".svg"), 0);
+    var s = ico_file(&path);
+    if (s != 0) { return s; }
+    return ico_set(name);
+}
+
+fn ico__pin(name): i64 {
+    var s = ico_set(name);
+    if (s != 0) { store64(ico__at(s) + IC_ROUND, ICO_PINNED); }
+    return s;
+}
+
+# Once, when the desktop starts: the desktop's own, which are there from the first frame on and stay.
+fn ico_start(): i64 {
+    ico_quit = ico__pin("quit");
+    ico_restart = ico__pin("restart");
+    ico_off = ico__pin("power-off");
+    return 0;
+}
+
+# The pixels of slot `s` in the colour `word`, which the name beside it has as `ink` (IcoInk). -> AE_ICON_B bytes,
+# premultiplied.
+fn ico_pixels(s, ink, word): i64 {
+    var at = ico__at(s);
+    var mem = load64(at + IC_MEM);
+    var to = mem + IM_READY + ink * AE_ICON_B;
+    if (load64(at + IC_WORD + ink * 8) == word) { return to; }
+    store64(at + IC_WORD + ink * 8, word);
+    var i = 0;
+    while (i < AE_ICON_B) {
+        var own = load32(mem + IM_OWN + i);
+        var of = load8(mem + IM_INK + i / 4);
+        if (of > 0) {
+            var a = own >> 24;
+            var r = ((own >> 16) & 0xFF) + (((word >> 16) & 0xFF) * of + 127) / 255;
+            var g = ((own >> 8) & 0xFF) + (((word >> 8) & 0xFF) * of + 127) / 255;
+            var b = (own & 0xFF) + ((word & 0xFF) * of + 127) / 255;
+            # ⚠ No colour above the alpha: the blend would add light that is not there.
+            if (r > a) { r = a; }
+            if (g > a) { g = a; }
+            if (b > a) { b = a; }
+            own = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        store32(to + i, own);
+        i = i + 4;
+    }
+    return to;
+}
+
+# Icon `s` with its corner at (x, y), in the colour `word` of the name beside it, which is `ink` (IcoInk). 0 is none.
+fn ico_draw(fb, s, x, y, ink, word): i64 {
+    if (s == 0) { return 0; }
+    return draw_icon(fb, ico_pixels(s, ink, word), x, y);
+}

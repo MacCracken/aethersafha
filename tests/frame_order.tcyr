@@ -196,6 +196,25 @@ fn main(): i64 {
     assert_eq(fo_lt(leave, shape), 1, "  ...and every window that goes has gone");
     assert_eq(fo_lt(shape, plan), 1, "  ...and before the plan");
     assert_eq(fo_times("cursor_set(", loop, fo_len), 1, "  ...and nowhere else");
+    # ⚠ What each of these does, tests/icons.tcyr and tests/ended.tcyr hold. That the desktop does it, only its source
+    # says here, and agnos's scripts/harness/programs-end-test.py on its screen.
+    test_group("frame order — the programs' icons");
+    var first = fo_find("ico_start()", 0);
+    assert_gt(first, 0, "the desktop's own are made");
+    assert_eq(fo_lt(first, loop), 1, "  ...before the first frame");
+    assert_eq(fo_find("ae_client_placed(row, mine, pk, title, path, lnch_file_n(path))", launch), placed,
+      "a program is put on its row with its file");
+    var act = fo_find("if (act == Act.ACT_LAUNCHER)", 0);
+    var anew = fo_find("ae_programs_read(comp)", act);
+    assert_gt(act, 0, "the launcher's act is found");
+    assert_eq(fo_lt(anew, fo_find("lnch_open_by(by)", act)), 1,
+      "the programs and their icons are read anew before the launcher opens");
+    assert_eq(fo_lt(anew, fo_find("return 1;", act)), 1, "  ...within that act");
+    var ahead = fo_find("ae_programs_read(comp)", fo_find("lnch_keep()", 0));
+    assert_eq(fo_lt(ahead, fo_find("flg_spawn_n(fl)", 0)), 1, "  ...and once before a program is started by its name");
+    var up = fo_find("prg_window_up(comp, psid)", serve);
+    assert_eq(fo_lt(fo_find("if (psid > 0)", serve), up), 1, "a window that has come gets its program's icon");
+    assert_eq(fo_lt(up, plan), 1, "  ...before the frame that shows it first");
     test_group("frame order — the fill counters and their switch are wired");
     assert_eq(fo_lt(fo_find("rend_fill_by_row_set(", 0), loop), 1, "--rowfill is applied before the loop");
     assert_gt(fo_find("ft_gpu_commit(", present), 0, "each frame's counts are closed after its present");

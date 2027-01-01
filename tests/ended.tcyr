@@ -95,7 +95,7 @@ fn e_start(how, name): i64 {
     var pid = sys_fork();
     if (pid == 0) { sys_close(mine); e_child(give, how); }
     ae_conn_close(give);
-    ae_client_placed(row, mine, pid, name);
+    ae_client_placed(row, mine, pid, name, "/bin/ender well", 10);
     e_pid = pid;
     return row;
 }
@@ -266,6 +266,7 @@ fn t_windows(sh, comp): i64 {
     assert_gte(at, 0, "its window is there");
     var w = comp_get(comp, at);
     assert_gt(win_gone(w), 0, "  marked");
+    assert_streq(win_file(w), "/bin/ender", "  and it still knows its program's file, for its icon");
     assert_eq(win_cfd(w), 0, "  naming no connection: the number is the next client's");
     e_says(sh, "crab", "It has stopped. Its window stays.", "Exit 3: it reported an error.");
     e_frame(comp, sh, 1000000);

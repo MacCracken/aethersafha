@@ -624,7 +624,7 @@ fn t_looks(): i64 {
     t_type(c, "a window");
     render_desktop(d, nf);
     t_read(nf);
-    assert_eq(memeq(&t_s, "a window/a window with a na open window/", 37), 1, "on a screen of 500 the columns are narrower");
+    assert_eq(memeq(&t_s, "a window/a window with a n open window/", 36), 1, "on a screen of 500 the columns are narrower");
     assert_eq(lnch_panel_x(500) >= 0, 1, "  and all of it is on the screen");
     assert_eq(lnch_panel_x(500) + lnch_panel_w(500) <= 500, 1, "  to its right edge");
     assert_eq(lnch_panel_y(600) + LNCH_H < 600, 1, "it fits a screen of 600 rows");

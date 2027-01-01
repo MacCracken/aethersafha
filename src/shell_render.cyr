@@ -376,9 +376,15 @@ fn render_window_list(fb, comp, x1): i64 {
             fill_rect(fb, x, PANEL_H - 2, w, 2, strip);
         }
         var ink = ae_bhumi(rupa_theme_ink(th));
-        if (win_state(win) == WinState.WS_MINIMIZED) { ink = ae_bhumi(rupa_theme_mute(th)); }
-        var cells = wl_label_said(&label, win, wl_cells(w));
-        draw_text(fb, &label, x + (w - cells * FONT_ADV) / 2, panel_text_y(), ink);
+        var as = IcoInk.ICO_INK;
+        if (win_state(win) == WinState.WS_MINIMIZED) { ink = ae_bhumi(rupa_theme_mute(th)); as = IcoInk.ICO_MUTE; }
+        var icon = wl_icon_w(win, w);
+        var cells = wl_label_said(&label, win, wl_cells(w, icon));
+        # ⭐ Beside an icon the label begins where the icon ends, and does not move with its own length.
+        var tx = x + wl_pad(w) + icon;
+        if (icon == 0) { tx = x + (w - cells * FONT_ADV) / 2; }
+        else { ico_draw(fb, win_icon(win), x + wl_pad(w), (PANEL_H - AE_ICON_PX) / 2, as, ink); }
+        draw_text(fb, &label, tx, panel_text_y(), ink);
         fill_rect(fb, x + w, 6, WL_LINE, PANEL_H - 12, ae_bhumi(rupa_theme_line(th)));
         i = i + 1;
     }
@@ -439,6 +445,7 @@ fn panel_key(fw, shell, comp): i64 {
         var t = win_title(win);
         if (t != 0) { while (load8(t) != 0) { h = panel_mix(h, load8(t)); t = t + 1; } }
         h = panel_mix(h, win_talks(win));                 # how wide the entry is
+        h = panel_mix(h, ico_serial(win_icon(win)));
         if (win_says(win) == 1) {
             t = win_said(win);
             while (load8(t) != 0) { h = panel_mix(h, load8(t)); t = t + 1; }

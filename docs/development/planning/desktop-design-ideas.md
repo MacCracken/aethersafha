@@ -189,17 +189,17 @@ buffer **wider** than its window still does, so halves and quarters cost a CPU f
 | **Halves and quarters** | Arrange by key or by dragging to an edge, and restore the old size | here | medium | fair | 0.20.x, after the smaller-buffer fix |
 | **Chords one key at a time** | Use every shortcut without holding two keys | here | small | fair | 0.20.x |
 | **Greeting accepted before anyone sends it** | Old and new programs keep working together | setu, here | small | fair | 0.20.x |
-| **Draw nothing when nothing changed** | A quiet machine; then partial repaint as a second release | setu, here, crab, puka | large | strong | 0.21.x (planned) |
-| **The pointer on its own path** | A smooth pointer during a slow frame | agnos, bhumi, here | large | fair | 0.21.x |
-| **Titles, roles, sizes, state words** | Tell two terminals apart; dialogs stay with their owner; `failed 1` in the bar | setu, here, clients | large | fair | 0.22.x (mostly planned) |
-| **One theme in every window** | Change it once and all programs follow; text size and reduced motion travel with it | setu, dhancha, puka, thoth, jalwa | medium | fair | 0.22.x |
-| **Clipboard held by the desktop** | A copy survives closing its source; pasting is the permission | setu, here, dhancha, puka | large | fair | 0.22.x (planned) |
-| **Restore with a reason** | Programs come back after a crash, a restart or a new build | setu, here | medium | fair | 0.22.x |
-| **What a game needs** | Full screen on your key, pointer lock, held keys released on focus loss, no freeze when covered | setu, here, cyrius-doom | medium | fair | 0.22.x |
-| **What needs you, and back** | Two keys, plus a log that says "4 since 13:30" | here | medium | thin | 0.23.x |
-| **Workspaces that switch** | Four, named by you | here | medium | fair | 0.23.x |
-| **The window record** | `Super+I`: facts and claims, signature included | here, ark | medium | thin | 0.23.x |
-| **High contrast, zoom, SHANTA as focus mode** | Read it from further away; one window at a time | rupa, here | medium | fair | 0.23.x |
+| **Draw nothing when nothing changed** | A quiet machine; then partial repaint as a second release | setu, here, crab, puka | large | strong | 0.23.x (planned) |
+| **The pointer on its own path** | A smooth pointer during a slow frame | agnos, bhumi, here | large | fair | 0.23.x |
+| **Titles, roles, sizes, state words** | Tell two terminals apart; dialogs stay with their owner; `failed 1` in the bar | setu, here, clients | large | fair | 0.24.x (mostly planned) |
+| **One theme in every window** | Change it once and all programs follow; text size and reduced motion travel with it | setu, dhancha, puka, thoth, jalwa | medium | fair | 0.24.x |
+| **Clipboard held by the desktop** | A copy survives closing its source; pasting is the permission | setu, here, dhancha, puka | large | fair | 0.24.x (planned) |
+| **Restore with a reason** | Programs come back after a crash, a restart or a new build | setu, here | medium | fair | 0.24.x |
+| **What a game needs** | Full screen on your key, pointer lock, held keys released on focus loss, no freeze when covered | setu, here, cyrius-doom | medium | fair | 0.24.x |
+| **What needs you, and back** | Two keys, plus a log that says "4 since 13:30" | here | medium | thin | 0.25.x |
+| **Workspaces that switch** | Four, named by you | here | medium | fair | 0.25.x |
+| **The window record** | `Super+I`: facts and claims, signature included | here, ark | medium | thin | 0.25.x |
+| **High contrast, zoom, SHANTA as focus mode** | Read it from further away; one window at a time | rupa, here | medium | fair | 0.25.x |
 
 **Ideas with no line yet**, each needing something first:
 - **Review what a script or an agent changed, then keep or discard it.** The most promising idea for a machine that runs agents, and

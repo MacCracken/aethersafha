@@ -119,7 +119,11 @@ enum WinOff {
     W_CURSOR = 296;     # the pointer's shape over its content, a CursorShape its program asked for (`route_cursor`)
     W_SAID  = 304;      # what its program says of it, a title: WIN_SAID_MOST bytes and a 0, cleaned (`win_say`). "" is
     # nothing.
-    W_SZ    = 440;
+    # ⭐ THE PROGRAM BEHIND IT: its file by the whole path, "" where the desktop did not start it, and the icon that it
+    # has (icons.cyr), 0 for none. The file is kept because a program can get its icon while its window is open.
+    W_FILE  = 440;
+    W_ICON  = 568;
+    W_SZ    = 576;
 }
 
 enum WinPool { WIN_POOLED = -1; }
@@ -164,6 +168,8 @@ fn win_new(id, x, y, w, h, title): i64 {
     store64(p + W_TALKS, 0);
     store64(p + W_CURSOR, 0);
     store8(p + W_SAID, 0);
+    store8(p + W_FILE, 0);
+    store64(p + W_ICON, 0);
     # ⛔ W_PREMUL WAS MISSING HERE while every other slot was zeroed, and the allocator does not
     # cover for it: lib/alloc.cyr is a bump pointer with no memset, so an uninitialised field reads
     # whatever the previous tenant of that address left behind. A garbage premul flag routes an
@@ -199,6 +205,16 @@ fn win_recycle(p): i64 {
     ae_win_pool = p;
     return 1;
 }
+
+# The `n` bytes at `path` are the file of the program that opened it. ⚠ One that does not fit is not known.
+fn win_set_file(p, path, n): i64 {
+    if (n >= W_ICON - W_FILE) { n = 0; }
+    memcpy(p + W_FILE, path, n);
+    return store8(p + W_FILE + n, 0);
+}
+fn win_file(p): i64 { return p + W_FILE; }
+fn win_icon(p): i64 { return load64(p + W_ICON); }
+fn win_set_icon(p, slot): i64 { return store64(p + W_ICON, slot); }
 
 fn win_gone(p): i64 { return load64(p + W_GONE); }
 # The row that named this window is finished with it. Marked once: the order is when its client went.

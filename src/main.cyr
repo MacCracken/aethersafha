@@ -122,7 +122,7 @@ fn ae_client_spawn(path, plen, cname): i64 {
         ae_conn_close(mine);
         return ae_client_unplace(row);
     }
-    ae_client_placed(row, mine, pk, title);
+    ae_client_placed(row, mine, pk, title, path, lnch_file_n(path));
     println("aethersafha: client spawned on a placed channel");
     println_int(afd);
     return 1;
@@ -138,12 +138,19 @@ fn ae_client_spawn(path, plen, cname): i64 {
     #endif
 }
 
+# The programs and their icons, read anew. On Linux no file says which programs there are (programs.cyr).
+fn ae_programs_read(comp): i64 {
+    var dir = 0;
+    #ifdef CYRIUS_TARGET_AGNOS
+    dir = "/usr/share/applications";
+    #endif
+    return prg_renew(comp, dir, "");
+}
+
 # Do what a row of the launcher, or a key of the desktop's own, stands for. `by` = the key that asked, 0 for the mouse.
 fn ae_do_act(comp, act, by): i64 {
     if (act == Act.ACT_LAUNCHER) {
-        #ifdef CYRIUS_TARGET_AGNOS
-        prg_scan("/usr/share/applications", "");         # a program that was installed since is there
-        #endif
+        ae_programs_read(comp);              # a program that was installed since is there
         lnch_open_by(by);
         println("aethersafha: launcher opened");
         return 1;
@@ -780,6 +787,7 @@ fn main(): i64 {
     #endif
     # rust: DesktopEnvironment::initialize (main.rs:112-133, called at :307) — welcome notice + AI on.
     desktop_initialize(desk, clock_epoch_secs());
+    ico_start();
     #ifdef CYRIUS_TARGET_AGNOS
     lv_power = 1;                        # the machine is agnos's to restart and to turn off
     #endif
@@ -988,7 +996,7 @@ fn main(): i64 {
         lnch_tell(lnch_register("/bin/settle", 11, "settle"), "Settings", "settings preferences theme wallpaper picture clock time");
     }
     lnch_keep();
-    prg_scan("/usr/share/applications", "");             # for `--spawn`, which can name an installed one
+    ae_programs_read(comp);                              # for `--spawn`, which can name an installed one
     if (ae_probe == 1) {
         ae_client_spawn("/bin/puka", 9, "puka");
         ae_client_spawn("/bin/crab", 9, "crab");
@@ -1409,6 +1417,7 @@ fn main(): i64 {
                 # takes focus now — its own window, by id, whatever was created or raised meanwhile.
                 if (psid > 0) {
                     plc_put(comp, psid, accepted, ae_geom_w, ae_geom_h - TITLEBAR_H, hc_now);
+                    prg_window_up(comp, psid);
                     ae_client_presented_say(psid);
                     ae_client_focus_new(comp, psid);
                     # ⛔ THE MEANS START AT THE FIRST CLIENT. The desktop opens empty, and every report but the

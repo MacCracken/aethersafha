@@ -1,0 +1,1020 @@
+# aethersafha — the programs' icons (src/icons.cyr): where each comes from, what a file of somebody else's may cost, and
+# that what is on the screen is the picture, in the theme's ink.
+# ⭐ THE PICTURES ARE HELD TO ONES DRAWN ANOTHER WAY: here the SVG is drawn onto the ground that lies under it, in the
+# ink that counts there. The desktop draws it twice on no ground at all, and puts the colours in later.
+# The files are in a directory of this run's own under /tmp.
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/launcher.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "src/programs.cyr"
+include "tests/read_text.cyr"
+
+enum TiK { TI_W = 1280; TI_H = 800; TI_NARROW = 1180; }
+var ti_root[16];
+var ti_p[64];
+var ti_desk = 0;
+var ti_fb = 0;
+var ti_surf = 0;
+var ti_secs = 1000;          # the time of the last file that was written: each is another one
+
+var TI_RED = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+    + "<path d='M3 3h18v18H3z' fill='#d02030'/></svg>";
+var TI_BLU = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+    + "<path d='M3 3h18v18H3z' fill='#2030d0'/></svg>";
+# Colours of its own, half of one, and the ink, over and beside each other.
+var TI_MIX = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+    + "<circle cx='9' cy='9' r='7.3' fill='#e0a010'/>"
+    + "<path d='M6 8h15v6H6z' fill='currentColor' fill-opacity='.6'/>"
+    + "<path d='M12 11l9 11H4z' fill='#20a0f0' opacity='.5'/>"
+    + "<circle cx='17' cy='6' r='3' fill='none' stroke='currentColor' stroke-width='1.3'/></svg>";
+
+fn ti_at(name): i64 {
+    store8(&ti_p + vin_put(&ti_p, vin_put(&ti_p, 0, &ti_root), name), 0);
+    return &ti_p;
+}
+# `name`'s time is `secs` from now on.
+fn ti_time(name, secs): i64 {
+    var t: i64[4];
+    t[0] = secs; t[1] = 0; t[2] = secs; t[3] = 0;
+    return syscall(280, 0 - 100, ti_at(name), &t, 0);            # utimensat
+}
+fn ti_bytes(name, p, n): i64 {
+    var fd = file_open(ti_at(name), O_WRONLY | O_CREAT | O_TRUNC, 448);
+    file_write(fd, p, n);
+    file_close(fd);
+    ti_secs = ti_secs + 1;
+    return ti_time(name, ti_secs);
+}
+fn ti_write(name, s): i64 { return ti_bytes(name, s, strlen(s)); }
+
+# The file of the program "prog", with `icon` in it, or none for 0.
+fn ti_prog(icon): i64 {
+    var s[512];
+    var k = vin_put(&s, 0, "[Desktop Entry]\nName=Prog\nExec=prog gui\n");
+    if (icon != 0) { k = vin_put(&s, k, "Icon="); k = vin_put(&s, k, icon); k = vin_put(&s, k, "\n"); }
+    return ti_bytes("/apps/prog.desktop", &s, k);
+}
+fn ti_comp(): i64 { return desk_comp(ti_desk); }
+
+# As the launcher opens. -> the slot of the program "Prog".
+fn ti_open(): i64 {
+    var dir[256];
+    memcpy(&dir, ti_at("/apps"), strlen(ti_at("/apps")) + 1);
+    prg_renew(ti_comp(), &dir, &ti_root);
+    return lnch_icon_at(lnch_find("Prog"));
+}
+
+fn ti_far(a, b): i64 { if (a > b) { return a - b; } return b - a; }
+# How far two words are apart, in the colour that differs most
+fn ti_apart(a, b): i64 {
+    var most = ti_far(a & 0xFF, b & 0xFF);
+    var g = ti_far((a >> 8) & 0xFF, (b >> 8) & 0xFF);
+    var r = ti_far((a >> 16) & 0xFF, (b >> 16) & 0xFF);
+    if (g > most) { most = g; }
+    if (r > most) { most = r; }
+    return most;
+}
+
+# `text` in the colour `ink` on the ground `g`, onto ti_surf: the picture that there should be.
+fn ti_want(text, ink, g): i64 {
+    var px = sd_surface_pixels(ti_surf);
+    var i = 0;
+    while (i < AE_ICON_B) { store32(px + i, g | 0xFF000000); i = i + 4; }
+    var doc = rkc_read(0, text, strlen(text), 0);
+    var r = rkc_draw(doc, ti_surf, 0, 0, AE_ICON_PX, AE_ICON_PX, ink);
+    rkc_free(doc);
+    return r;
+}
+# Is the icon at (x, y) of `fb` that picture, but for three levels in any colour? -> the pixels that are not.
+fn ti_off(fb, x, y, text, ink, g): i64 {
+    ti_want(text, ink, g);
+    var bad = 0;
+    var i = 0;
+    while (i < AE_ICON_PX * AE_ICON_PX) {
+        var got = bhumi_fb_get(fb, x + i % AE_ICON_PX, y + i / AE_ICON_PX);
+        if (ti_apart(got, load32(sd_surface_pixels(ti_surf) + i * 4)) > 3) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+# The same for a slot by itself, on a middle grey, in white. 1 = it is `text`'s picture.
+fn ti_is(s, text): i64 {
+    if (s == 0) { return 0; }
+    var fb = ti_fb;
+    fill_rect(fb, 0, 700, 20, 20, 0x606060);
+    ico_draw(fb, s, 2, 702, IcoInk.ICO_INK, 0xFFFFFF);
+    return ti_off(fb, 2, 702, text, 0xFFFFFF, 0x606060) == 0;
+}
+# The icon `name` of the set, as its text
+fn ti_set(name): i64 {
+    var k[64];
+    store8(&k + vin_put(&k, vin_put(&k, 0, "programs/"), name), 0);
+    return agnos_icon(&k);
+}
+
+# ---- where an icon comes from ----------------------------------------------------------------------------------------
+fn t_order(): i64 {
+    test_group("icons — the program's own file, the set by that name, the set by the program's, none");
+    var apps = "/usr/share/icons/hicolor/scalable/apps/";
+    ti_write("/usr/bin/prog", "x");
+    ti_prog("puka");
+    assert_eq(ti_is(ti_open(), ti_set("puka")), 1, "Icon=puka, and no file of that name: the set's puka");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    assert_eq(ti_is(ti_open(), TI_RED), 1, "⛔ with a file it is the file's");
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"));
+    assert_eq(ti_is(ti_open(), ti_set("puka")), 1, "  and the set's again without it");
+    ti_prog("nowhere");
+    assert_eq(ti_open(), 0, "a name that neither has, for a program that the set does not know: none");
+    ti_prog(0);
+    assert_eq(ti_open(), 0, "no Icon line, and the same: none");
+    # By the name of the program's file, which is what today's programs have.
+    lnch_reset();
+    ti_write("/usr/bin/crab", "x");
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Prog\nExec=crab --x\nIcon=system-file-manager\n");
+    assert_eq(ti_is(ti_open(), ti_set("crab")), 1, "a name that nobody has, for /usr/bin/crab: the set's crab");
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Prog\nExec=crab\n");
+    assert_eq(ti_is(ti_open(), ti_set("crab")), 1, "  and so without an Icon line");
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Prog\nExec=crab\nIcon=thoth\n");
+    assert_eq(ti_is(ti_open(), ti_set("thoth")), 1, "⛔ the name in the file comes before the program's");
+    assert_eq(ti_is(ti_open(), ti_set("crab")), 0, "  (the two are not one picture)");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/crab.svg", TI_RED);
+    assert_eq(ti_is(ti_open(), ti_set("thoth")), 1,
+      "⛔ and a file that only bears the program's name is not looked for");
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/crab.svg"));
+
+    test_group("icons — a whole path, and names that are none");
+    lnch_reset();
+    ti_write("/opt.svg", TI_MIX);
+    ti_prog("/opt.svg");
+    assert_eq(ti_is(ti_open(), TI_MIX), 1, "an absolute path that ends in .svg is taken as it is");
+    ti_write("/opt.png", TI_MIX);
+    ti_prog("/opt.png");
+    assert_eq(ti_open(), 0, "one that ends in something else is none");
+    ti_prog("/.sv");
+    assert_eq(ti_open(), 0, "one that is shorter than the ending too");
+    # ⛔ There is a file where each of these would lead, so a program that took one would show it.
+    ti_write("/usr/share/icons/hicolor/scalable/up.svg", TI_RED);
+    xmkdir(ti_at("/usr/share/icons/hicolor/scalable/apps/sub"), 448);
+    ti_write("/usr/share/icons/hicolor/scalable/apps/sub/in.svg", TI_RED);
+    ti_write("/usr/share/icons/hicolor/scalable/apps/a..b.svg", TI_RED);
+    ti_prog("../up");
+    assert_eq(ti_open(), 0, "⛔ ../up is none");
+    ti_prog("sub/in");
+    assert_eq(ti_open(), 0, "  nor is sub/in");
+    ti_prog("a..b");
+    assert_eq(ti_open(), 0, "  nor a..b");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/a.b.svg", TI_RED);
+    ti_prog("a.b");
+    assert_eq(ti_is(ti_open(), TI_RED), 1, "one dot is part of a name");
+    var long[260];
+    memset(&long, 97, 250);
+    store8(&long + 250, 0);
+    ti_prog(&long);
+    assert_eq(ti_open(), 0, "a name of 250 letters is none");
+    store8(&long + 199, 0);
+    assert_eq(ico_named(&long, &ti_root), 0, "  and one that just fits in the line leads nowhere");
+    assert_eq(ico_named("", &ti_root), 0, "an empty one too");
+
+    test_group("icons — the set");
+    var i = 0;
+    var n = 0;
+    while (agnos_icon_name(i) != 0) {
+        var nm = agnos_icon_name(i);
+        if (memeq(nm, "programs/", 9) == 1) {
+            n = n + 1;
+            assert_eq(ti_is(ico_set(nm + 9), agnos_icon(nm)), 1, nm);
+        }
+        i = i + 1;
+    }
+    assert_eq(n, 22, "twenty-two");
+    assert_eq(ico_set("folder"), 0, "the ones for files are no program's");
+    assert_eq(ico_set("../programs/puka") | ico_set(&long) | ico_set(""), 0, "nor is any other name");
+    # ⭐ DOOM's program is /usr/bin/doom, and the set has it by its project's name. These are the lines of its recipe in
+    # zugot.
+    lnch_reset();
+    lnch_register("/bin/doom", 9, "doom");
+    lnch_keep();
+    ti_write("/usr/bin/doom", "x");
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Cyrius DOOM\n"
+      + "Comment=The first episode of DOOM. Needs DOOM1.WAD\nGenericName=Game\nKeywords=doom;shooter;fps;\n"
+      + "Exec=doom /usr/share/games/doom/doom1.wad\nIcon=applications-games\n"
+      + "Terminal=false\nType=Application\nCategories=Game;ActionGame;\nStartupWMClass=cyrius-doom\n");
+    ti_open();
+    assert_eq(ti_is(lnch_icon_at(lnch_find("Cyrius DOOM")), ti_set("cyrius-doom")), 1,
+      "⛔ DOOM, installed by its package, has the set's");
+    assert_eq(ti_is(lnch_icon_at(0), ti_set("cyrius-doom")), 1, "  and so has the desktop's own row of it");
+    var doom = ti_win(ti_comp(), "Cyrius DOOM", lnch_path_at(lnch_find("Cyrius DOOM")));
+    assert_eq(ti_is(win_icon(doom), ti_set("cyrius-doom")), 1, "  and its window");
+    comp_close_window(ti_comp(), win_id(doom));
+    xunlink(ti_at("/usr/bin/doom"));
+    # Two files that start one program are one row.
+    lnch_reset();
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Prog\nExec=crab\nIcon=thoth\n");
+    ti_write("/apps/two.desktop", "[Desktop Entry]\nName=Two\nExec=crab --two\n");
+    assert_eq(ti_is(ti_open(), ti_set("thoth")) & (lnch_count() == 1), 1,
+      "a second file without an icon leaves the first one's");
+    ti_write("/apps/two.desktop", "[Desktop Entry]\nName=Two\nExec=crab --two\nIcon=salai\n");
+    assert_eq(ti_is(ti_open(), ti_set("salai")), 1, "  and the last one that names an icon counts");
+    xunlink(ti_at("/apps/two.desktop"));
+    # The desktop's own row of a program that is installed as well, and then is not any more.
+    lnch_reset();
+    lnch_register(ti_at("/usr/bin/crab"), strlen(ti_at("/usr/bin/crab")), "crab");
+    lnch_keep();
+    ti_write("/apps/prog.desktop", "[Desktop Entry]\nName=Prog\nExec=crab\nIcon=thoth\n");
+    ti_open();
+    assert_eq(ti_is(lnch_icon_at(0), ti_set("thoth")), 1, "the desktop's own row has what its program's file says");
+    xunlink(ti_at("/apps/prog.desktop"));
+    ti_open();
+    return assert_eq(ti_is(lnch_icon_at(0), ti_set("crab")), 1, "  for as long as that file is there");
+}
+
+# ---- a file of somebody else's ---------------------------------------------------------------------------------------
+var ti_out = 0;
+var ti_keep = 0;
+# What is written to the log from here on goes into a file, and `ti_said` counts `s` in it.
+fn ti_listen(): i64 {
+    ti_keep = syscall(SYS_DUP, 1);
+    ti_out = file_open(ti_at("/log"), O_RDWR | O_CREAT | O_TRUNC, 448);
+    return sys_dup2(ti_out, 1);
+}
+fn ti_said(s): i64 {
+    sys_dup2(ti_keep, 1);
+    sys_close(ti_keep);
+    sys_close(ti_out);
+    var b[4096];
+    var n = file_read_all(ti_at("/log"), &b, 4096);
+    var k = strlen(s);
+    var got = 0;
+    var i = 0;
+    while (i + k <= n) { if (memeq(&b + i, s, k) == 1) { got = got + 1; } i = i + 1; }
+    return got;
+}
+
+# The icon is the `n` bytes at `p`. -> 1 when it is not used, is said once in two openings with `why`, and the set's
+# stands in.
+fn ti_refuses(p, n, why): i64 {
+    ti_bytes("/usr/share/icons/hicolor/scalable/apps/puka.svg", p, n);
+    ti_listen();
+    var a = ti_open();
+    var r0 = ico_read;
+    var b = ti_open();
+    var more = ico_read - r0;
+    var line[256];
+    var k = vin_put(&line, 0, "aethersafha: an icon is not used, ");
+    store8(&line + vin_put(&line, k, why), 0);
+    var said = ti_said(&line);
+    var all = 0;
+    if ((said != 1) || (more != 0)) { all = 1; }
+    if ((a != b) || (ti_is(a, ti_set("puka")) == 0)) { all = all + 2; }
+    if (all != 0) { println_int(all); println_int(said); }
+    return all == 0;
+}
+
+# An SVG of some `n` bytes into `p`, all of it curves from one end of the picture to the other. -> its bytes.
+fn ti_slow(p, n): i64 {
+    var k = vin_put(p, 0, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M0 0");
+    while (k < n) { k = vin_put(p, k, "C99 -99 -99 99 50 -88C-99 99 99 -99 -50 88"); }
+    return vin_put(p, k, "'/></svg>");
+}
+
+fn t_hostile(): i64 {
+    test_group("icons — a file that is refused: the next source, one line in the log, and it is not read again");
+    lnch_reset();
+    ti_prog("puka");
+    assert_eq(ti_refuses("junk", 4, "not an SVG: "), 1, "no SVG");
+    assert_eq(ti_refuses(TI_RED, strlen(TI_RED) / 2, "it ends too early: "), 1, "half of one");
+    var words = "<svg xmlns='http://www.w3.org/2000/svg'><text>x</text></svg>";
+    assert_eq(ti_refuses(words, strlen(words), "nothing in it can be drawn: "), 1,
+      "one with nothing in it that is drawn here");
+    # As large as it may be, and a byte more.
+    var big = alloc(70000);
+    memset(big, 32, 70000);
+    memcpy(big, TI_RED, strlen(TI_RED));
+    ti_bytes("/usr/share/icons/hicolor/scalable/apps/puka.svg", big, 65536);
+    assert_eq(ti_is(ti_open(), TI_RED), 1, "64 KB are read");
+    var r0 = ico_read;
+    assert_eq(ti_refuses(big, 65537, "it is larger than 64 KB: "), 1, "⛔ and a byte more is not");
+    assert_eq(ico_read, r0, "  it is not even opened");
+    ti_time("/usr/share/icons/hicolor/scalable/apps/puka.svg", 0);
+    ti_listen();
+    ti_open();
+    ti_open();
+    assert_eq(ti_said("it is larger than 64 KB: "), 1, "  and one without a time is named once as well");
+    # Curves from one end to the other. ⚠ With as much patience as rekhachitra has by itself, 24 KB of them are drawn.
+    # ⛔ THE FIRST SLOW FILES OF THIS RUN: in the heap they would leave megabytes taken for good, once, which no later
+    # file shows.
+    var h0 = alloc_used();
+    var m0 = ti_rss();
+    var t0 = clock_now_ms();
+    assert_eq(ti_refuses(big, ti_slow(big, 24000), "too much to draw: "), 1, "⛔ one that takes too long");
+    assert_eq(ti_refuses(big, ti_slow(big, 65400), "too much to draw: "), 1, "  and one that takes three times that");
+    assert_lt(clock_now_ms() - t0, 2000, "  are given up, and nobody waits for them");
+    assert_eq(alloc_used() - h0, 0, "  and take 0 B of the heap");
+    assert_lt(ti_rss() - m0, 3072, "  nor does the process keep the megabytes that they asked for");
+    # ⚠ A FIFO would hold the desktop for ever, and a directory cannot be read.
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"));
+    sys_mknodat(0 - 100, ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"), 0x1180, 0);
+    r0 = ico_read;
+    assert_eq(ti_is(ti_open(), ti_set("puka")), 1, "⛔ a FIFO is no file");
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"));
+    xmkdir(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"), 448);
+    assert_eq(ti_is(ti_open(), ti_set("puka")), 1, "  nor is a directory");
+    assert_eq(ico_read, r0, "  and neither is opened");
+    xrmdir(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"));
+    # ⭐ And when it is mended it is there.
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    return assert_eq(ti_is(ti_open(), TI_RED), 1, "a good one in its place is taken");
+}
+
+# The memory that this process may have at most, in bytes, and -1 for no limit (prlimit64, RLIMIT_AS). -> what it was.
+fn ti_limit(most): i64 {
+    var new: i64[2];
+    var old: i64[2];
+    syscall(302, 0, 9, 0, &old);
+    new[0] = most;
+    new[1] = old[1];
+    syscall(302, 0, 9, &new, 0);
+    return old[0];
+}
+
+fn t_short(): i64 {
+    test_group("icons — no memory at the moment when the launcher opens");
+    ti_write("/good.svg", TI_MIX);
+    var held = 0;
+    ti_listen();
+    var was = ti_limit(0);
+    var size = 65536;
+    while (size >= 16) {
+        var p = fl_alloc(size);
+        if (p == 0) { size = size / 2; } else { store64(p, held); held = p; }
+    }
+    ico_renew();
+    var a = ico_file(ti_at("/good.svg"));
+    ico_renew();
+    var b = ico_file(ti_at("/good.svg"));
+    ti_limit(was);
+    while (held != 0) { var next = load64(held); fl_free(held); held = next; }
+    var said = ti_said("an icon is not used, no memory: ");
+    assert_eq((a == 0) & (b == 0), 1, "two openings without memory: none");
+    assert_eq(said, 1, "  and the log says so once");
+    ico_renew();
+    assert_eq(ti_is(ico_file(ti_at("/good.svg")), TI_MIX), 1,
+      "⛔ when there is memory again the same file is there, unchanged as it is");
+    var drawn = ico_drawn;
+    ico_renew();
+    ico_file(ti_at("/good.svg"));
+    assert_eq(ico_drawn, drawn, "  and is then drawn no more");
+    return xunlink(ti_at("/good.svg"));
+}
+
+# ---- a file that changes, and one that does not ----------------------------------------------------------------------
+fn t_again(): i64 {
+    test_group("icons — opened again and again");
+    lnch_reset();
+    ti_prog("puka");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    var s = ti_open();
+    var was = ico_serial(s);
+    var drawn = ico_drawn;
+    var read = ico_read;
+    assert_eq(ti_open(), s, "nothing has changed: the same slot");
+    assert_eq((ico_serial(s) == was) & (ico_drawn == drawn) & (ico_read == read), 1,
+      "⛔ and it is neither read nor drawn again");
+    var p = ico_pixels(s, IcoInk.ICO_INK, 0x123456);
+    store32(p, 0x7F010203);
+    assert_eq(load32(ico_pixels(s, IcoInk.ICO_INK, 0x123456)), 0x7F010203,
+      "  nor coloured anew for a name in the same colour: the pixels are ready");
+    ico_pixels(s, IcoInk.ICO_INK, 0);
+    # As many bytes, and others.
+    assert_eq(strlen(TI_BLU), strlen(TI_RED), "(two files of one size)");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_BLU);
+    s = ti_open();
+    assert_eq(ti_is(s, TI_BLU), 1, "another time: it is read, and is the new one");
+    assert_neq(ico_serial(s), was, "  which the panel can tell");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_MIX);
+    ti_time("/usr/share/icons/hicolor/scalable/apps/puka.svg", ti_secs - 1);
+    assert_eq(ti_is(ti_open(), TI_MIX), 1, "another size at the same time: the new one too");
+    # ⚠ A disk that knows no time: its bytes say whether it is another one.
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    ti_time("/usr/share/icons/hicolor/scalable/apps/puka.svg", 0);
+    assert_eq(ti_is(ti_open(), TI_RED), 1, "one without a time");
+    drawn = ico_drawn;
+    ti_open();
+    assert_eq(ico_drawn, drawn, "  is not drawn again");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_BLU);
+    ti_time("/usr/share/icons/hicolor/scalable/apps/puka.svg", 0);
+    assert_eq(ti_is(ti_open(), TI_BLU), 1, "  until its bytes are others");
+
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    ti_open();
+    lnch_openp();
+    render_desktop(ti_desk, ti_fb);
+    drawn = ico_drawn;
+    read = ico_read;
+    var h0 = alloc_used();
+    var i = 0;
+    while (i < 1000) { ti_open(); lnch_openp(); render_launcher(ti_fb, ti_comp()); lnch_close(); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "⛔ opened a thousand times: 0 B");
+    assert_eq((ico_drawn == drawn) & (ico_read == read), 1, "  and nothing read or drawn");
+    # And with a file that is another one each time, which is read and drawn, a slow one among them.
+    var big = alloc(70000);
+    var k = ti_slow(big, 65400);
+    ti_listen();
+    ti_bytes("/usr/share/icons/hicolor/scalable/apps/puka.svg", big, k);
+    ti_open();
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED);
+    ti_open();
+    h0 = alloc_used();
+    var m0 = ti_rss();
+    i = 0;
+    while (i < 300) {
+        if (i % 30 == 29) { ti_bytes("/usr/share/icons/hicolor/scalable/apps/puka.svg", big, k); }
+        elif (i % 2 == 0) { ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_RED); }
+        else { ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_BLU); }
+        ti_open();
+        i = i + 1;
+    }
+    var m1 = ti_rss();
+    assert_eq(ti_said("too much to draw: "), 11,
+      "three hundred files one after the other, ten of them too slow and named");
+    assert_eq(alloc_used() - h0, 0, "  0 B of the heap");
+    return assert_lt(m1 - m0, 1024, "  and the process is not a megabyte larger");
+}
+
+# The memory that this process has, in KB
+fn ti_rss(): i64 {
+    var b[256];
+    var n = file_read_all("/proc/self/statm", &b, 255);
+    var i = 0;
+    while ((i < n) && (load8(&b + i) != 32)) { i = i + 1; }
+    i = i + 1;
+    var v = 0;
+    while ((i < n) && (load8(&b + i) != 32)) { v = v * 10 + load8(&b + i) - 48; i = i + 1; }
+    return v * 4;
+}
+
+# "<name><i>.svg" into `dst`
+fn ti_nth(dst, name, i): i64 {
+    return store8(dst + vin_put(dst, vin_put_int(dst, vin_put(dst, 0, name), i), ".svg"), 0);
+}
+
+# ⛔ More programs than there are slots, over a long time. What is in use keeps its picture.
+fn t_many(): i64 {
+    test_group("icons — five hundred programs come and go");
+    lnch_reset();
+    ti_prog("puka");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/puka.svg", TI_MIX);
+    ti_open();
+    var win = comp_create_window(ti_comp(), 40, 80, 200, 100, "Prog");
+    win_set_file(win, lnch_path_at(0), lnch_file_n(lnch_path_at(0)));
+    assert_eq(win_icon(win), 0, "(a window that nobody has told of has no icon)");
+    prg_window_up(ti_comp(), win_id(win) + 1);
+    assert_eq(win_icon(win), 0, "(nor has it another's)");
+    prg_window_up(ti_comp(), win_id(win));
+    assert_eq(ti_is(win_icon(win), TI_MIX), 1, "a window has its program's");
+    var nm[80];
+    var bad = 0;
+    var lost = 0;
+    var h0 = 0;
+    var i = 0;
+    while (i < 500) {
+        ti_nth(&nm, "/usr/share/icons/hicolor/scalable/apps/n", i);
+        ti_write(&nm, TI_RED);
+        var s[200];
+        var k = vin_put(&s, 0, "[Desktop Entry]\nName=Other\nExec=crab\nIcon=n");
+        # ⚠ Its file comes after the other one's, so that its icon takes a slot when the other one's is in use already.
+        ti_bytes("/apps/zother.desktop", &s, vin_put(&s, vin_put_int(&s, k, i), "\n"));
+        ti_open();
+        xunlink(ti_at(&nm));
+        if (ti_is(lnch_icon_at(lnch_find("Other")), TI_RED) == 0) { bad = bad + 1; }
+        if (ti_is(win_icon(win), TI_MIX) == 0) { lost = lost + 1; }
+        if (i == 200) { h0 = alloc_used(); }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "each has its own in its turn");
+    assert_eq(lost, 0, "⛔ and the window's is what it was, after each of them");
+    assert_eq(ico_quit * ico_restart * ico_off != 0, 1, "  and so are the desktop's own");
+    assert_eq(ti_is(ico_quit, ti_set("quit")) & ti_is(ico_restart, ti_set("restart"))
+      & ti_is(ico_off, ti_set("power-off")), 1,
+      "  all three");
+    assert_eq(alloc_used() - h0, 0, "the last three hundred: 0 B");
+    # The ones that are asked for no longer go in their turn.
+    var last = 0;
+    var first = 0;
+    i = 300;
+    while (i < 499) {
+        ti_nth(&nm, "/usr/share/icons/hicolor/scalable/apps/n", i);
+        if (ico__find(ti_at(&nm)) != 0) { last = i; if (first == 0) { first = i; } }
+        i = i + 1;
+    }
+    assert_eq((last == 498) & (first > 350), 1, "  the one that nobody has asked for the longest goes first");
+    # ⛔ And with more at once than there is room for, nobody's is taken away: the last ones have none.
+    ico_renew();
+    i = 0;
+    bad = 0;
+    var none = 0;
+    while (i < ICO_SLOTS + 10) {
+        ti_nth(&nm, "/m", i);
+        ti_write(&nm, TI_RED);
+        var got = ico_file(ti_at(&nm));
+        if (got == 0) { none = none + 1; } elif (none > 0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < ICO_SLOTS + 10) {
+        ti_nth(&nm, "/m", i);
+        if ((i < ICO_SLOTS + 10 - none) && (ico__find(ti_at(&nm)) == 0)) { bad = bad + 1; }
+        xunlink(ti_at(&nm));
+        i = i + 1;
+    }
+    assert_eq(none, 13, "138 at once: thirteen find no room, for three are the desktop's own");
+    assert_eq(bad, 0, "  and the others keep theirs");
+    xunlink(ti_at("/apps/zother.desktop"));
+    comp_close_window(ti_comp(), win_id(win));
+
+    # ⛔ Every file that starts a program it has already is one row, and only one of them has its icon read.
+    test_group("icons — one package with a hundred and forty files for one program");
+    lnch_reset();
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_keep();
+    var open = ti_win(ti_comp(), "puka", "/bin/puka");
+    var t[200];
+    var n = 0;
+    i = 0;
+    while (i < 140) {
+        ti_nth(&nm, "/usr/share/icons/hicolor/scalable/apps/i", 100 + i);
+        ti_write(&nm, TI_RED);
+        store8(&nm + vin_put(&nm, vin_put_int(&nm, vin_put(&nm, 0, "/apps/a"), 100 + i), ".desktop"), 0);
+        n = vin_put(&t, 0, "[Desktop Entry]\nName=Many\nExec=crab\nIcon=i");
+        ti_bytes(&nm, &t, vin_put(&t, vin_put_int(&t, n, 100 + i), "\n"));
+        i = i + 1;
+    }
+    ti_write("/apps/zz.desktop", "[Desktop Entry]\nName=Last\nExec=prog\nIcon=thoth\n");
+    var r0 = ico_read;
+    ti_open();
+    assert_eq(ti_is(lnch_icon_at(lnch_find("Many")), TI_RED) & (ico_read - r0 <= 2), 1,
+      "its row has its last one's, and the others are not read");
+    assert_eq(ti_is(lnch_icon_at(lnch_find("Prog")), ti_set("thoth")), 1, "⛔ the program after it has its own");
+    assert_eq(ti_is(lnch_icon_at(0), ti_set("puka")) & ti_is(win_icon(open), ti_set("puka")), 1,
+      "  and so have the desktop's and its open window");
+    comp_close_window(ti_comp(), win_id(open));
+    i = 0;
+    while (i < 140) {
+        ti_nth(&nm, "/usr/share/icons/hicolor/scalable/apps/i", 100 + i);
+        xunlink(ti_at(&nm));
+        store8(&nm + vin_put(&nm, vin_put_int(&nm, vin_put(&nm, 0, "/apps/a"), 100 + i), ".desktop"), 0);
+        xunlink(ti_at(&nm));
+        i = i + 1;
+    }
+    return xunlink(ti_at("/apps/zz.desktop"));
+}
+
+# ---- on the screen ---------------------------------------------------------------------------------------------------
+# Which colours the ready pictures are in, of every icon, as one number. ⭐ While it stays the same, no icon was coloured
+# anew.
+fn ti_words(): i64 {
+    var h = 0;
+    var s = 1;
+    while (s <= ICO_SLOTS) {
+        var k = 0;
+        while (k < ICO_INKS) { h = h * 31 + load64(ico__at(s) + IC_WORD + k * 8); k = k + 1; }
+        s = s + 1;
+    }
+    return h;
+}
+
+# The first column of ink in the rows of the text that begins at `y`, from `x` on
+fn ti_first(fb, x, y): i64 {
+    var g = bhumi_fb_get(fb, x, y - 1);
+    while (x < TI_W) {
+        var r = 0;
+        while (r < FONT_H) { if (bhumi_fb_get(fb, x, y + r) != g) { return x; } r = r + 1; }
+        x = x + 1;
+    }
+    return x;
+}
+
+fn t_launcher(): i64 {
+    test_group("icons — in the launcher, in every theme");
+    lnch_reset();
+    lv_power = 1;
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/puka.svg"));
+    lnch_register("/bin/puka", 9, "puka");
+    lnch_register("/bin/none", 9, "puka");
+    lnch_register("/bin/crab", 9, "crab");
+    lnch_keep();
+    ti_prog("mix");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/mix.svg", TI_MIX);
+    ti_open();
+    var fb = ti_fb;
+    var x = lnch_panel_x(TI_W) + LNCH_PAD;
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        var paper = ae_bhumi(rupa_theme_panel(t));
+        var on = 0;
+        while (on < 4) {
+            lnch_openp();
+            lnch_build(ti_comp());
+            lnch_sel = on;
+            render_desktop(ti_desk, fb);
+            var bad = 0;
+            var i = 0;
+            while (i < 4) {
+                var c = ink;
+                var g = paper;
+                if (i == on) { c = paper; g = ink; }
+                var y = lnch_row_y(TI_H, i) + 3;
+                if (i == 0) { bad = bad + ti_off(fb, x, y, ti_set("puka"), c, g); }
+                if (i == 1) { if (ti_first(fb, x, y) < x + LNCH_ICON_W) { bad = bad + 1; } }
+                if (i == 2) { bad = bad + ti_off(fb, x, y, ti_set("crab"), c, g); }
+                if (i == 3) { bad = bad + ti_off(fb, x, y, TI_MIX, c, g); }
+                i = i + 1;
+            }
+            assert_eq(bad, 0, rupa_theme_name(t));
+            on = on + 1;
+        }
+        var words = ti_words();
+        var anew = 0;
+        on = 0;
+        while (on < 4) {
+            lnch_sel = on;
+            render_launcher(fb, ti_comp());
+            if (ti_words() != words) { anew = anew + 1; }
+            on = on + 1;
+        }
+        assert_eq(anew, 0, "  and the mark goes over the rows again without one being coloured anew");
+        th = th + 1;
+    }
+    ae_theme_select(0);
+    # ⭐ The same name with an icon and without one: in one column.
+    lnch_openp();
+    render_desktop(ti_desk, fb);
+    var nx = x + LNCH_ICON_W;
+    var y0 = lnch_row_y(TI_H, 1) + 3;
+    assert_eq(ti_first(fb, nx, y0), ti_first(fb, nx, lnch_row_y(TI_H, 0) + 3),
+      "a name without an icon stands where the others stand");
+    assert_eq(ti_first(fb, x, y0) == ti_first(fb, nx, y0), 1, "  and nothing stands before it");
+    # The desktop's own rows
+    assert_eq(lnch_row_y(TI_H, LNCH_SEEN) <= lnch_panel_y(TI_H) + LNCH_H, 1, "(eight rows, as before)");
+    var seen = 0;
+    var a = 0;
+    while (a < lnch_item_n()) {
+        if (lnch_item_kind(a) == LnchKind.LK_ACT) {
+            var id = lnch_item_id(a);
+            var want = 0;
+            if (id == Act.ACT_QUIT) { want = ti_set("quit"); }
+            if (id == Act.ACT_RESTART) { want = ti_set("restart"); }
+            if (id == Act.ACT_OFF) { want = ti_set("power-off"); }
+            if (want == 0) { assert_eq(lnch_item_icon(ti_comp(), a), 0, act_name(id)); }
+            else { seen = seen + ti_is(lnch_item_icon(ti_comp(), a), want); }
+        }
+        a = a + 1;
+    }
+    assert_eq(seen, 3, "quit, restart and power off have theirs, and no other act has one");
+    return lnch_close();
+}
+
+fn t_leave(): i64 {
+    test_group("icons — in the Leave panel, in every theme");
+    var fb = ti_fb;
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        var paper = ae_bhumi(rupa_theme_panel(t));
+        var on = 0;
+        while (on < 3) {
+            lv_open_at(0, on);
+            render_desktop(ti_desk, fb);
+            var bad = 0;
+            var i = 0;
+            while (i < 3) {
+                var c = ink;
+                var g = paper;
+                if (i == on) { c = paper; g = ink; }
+                var nm = "quit";
+                if (i == LvAct.LV_RESTART) { nm = "restart"; }
+                if (i == LvAct.LV_OFF) { nm = "power-off"; }
+                bad = bad + ti_off(fb, ae_lv_x + LV_PAD, ae_lv_rows_y + i * LV_ROW_H + 3, ti_set(nm), c, g);
+                i = i + 1;
+            }
+            assert_eq(bad, 0, rupa_theme_name(t));
+            on = on + 1;
+        }
+        var words = ti_words();
+        var anew = 0;
+        on = 0;
+        while (on < 3) {
+            lv_open_at(0, on);
+            render_desktop(ti_desk, fb);
+            if (ti_words() != words) { anew = anew + 1; }
+            on = on + 1;
+        }
+        assert_eq(anew, 0, "  and the mark goes over the three again without one being coloured anew");
+        lv_choose(LvAct.LV_RESTART);
+        render_desktop(ti_desk, fb);
+        assert_eq(ti_off(fb, ae_lv_x + LV_PAD, ae_lv_rows_y + 3, ti_set("restart"), ink, paper), 0,
+          "  and while it waits");
+        lv_close();
+        th = th + 1;
+    }
+    ae_theme_select(0);
+    return 0;
+}
+
+fn ti_win(c, title, path): i64 {
+    var w = comp_create_window(c, 40, 80, 200, 100, title);
+    win_set_file(w, path, lnch_file_n(path));
+    prg_window(w);
+    return w;
+}
+# What the panel's picture is, drawn afresh: 1 when it is that.
+fn ti_fresh(c): i64 {
+    var sh = desk_shell(ti_desk);
+    var a = bhumi_fb_new(TI_W, 40);
+    panel_refresh(TI_W, sh, c);
+    panel_draw(a, sh, c);
+    return memeq(bhumi_fb_pixels(a), bhumi_fb_pixels(ae_pan_fb), bhumi_fb_pitch(a) * PANEL_H);
+}
+
+fn t_panel(): i64 {
+    test_group("icons — in the window list");
+    var c = ti_comp();
+    var fb = ti_fb;
+    while (comp_count(c) > 0) { comp_close_window(c, win_id(comp_get(c, 0))); }
+    ti_open();
+    var puka = ti_win(c, "puka", "/bin/puka");
+    var crab = ti_win(c, "crab", "/bin/crab");
+    var who = ti_win(c, "setu-surface", "");
+    var prog = ti_win(c, "Prog", lnch_path_at(lnch_find("Prog")));
+    assert_eq(win_icon(who), 0, "a window whose program the desktop does not know has none");
+    var th = 0;
+    while (th < 4) {
+        ae_theme_select(th);
+        var t = rupa_theme_active();
+        var ink = ae_bhumi(rupa_theme_ink(t));
+        var paper = ae_bhumi(rupa_theme_panel(t));
+        comp_focus(c, comp_find_by_id(c, win_id(crab)));
+        render_desktop(ti_desk, fb);
+        var bad = ti_off(fb, wl_x(0) + WL_PAD, 5, ti_set("puka"), ink, paper);
+        bad = bad + ti_off(fb, wl_x(1) + WL_PAD, 5, ti_set("crab"), ink, ae_bhumi(rupa_theme_widget(t)));
+        bad = bad + ti_off(fb, wl_x(3) + WL_PAD, 5, TI_MIX, ink, paper);
+        assert_eq(bad, 0, rupa_theme_name(t));
+        win_minimize(puka);
+        render_desktop(ti_desk, fb);
+        assert_eq(ti_off(fb, wl_x(0) + WL_PAD, 5, ti_set("puka"), ae_bhumi(rupa_theme_mute(t)), paper), 0,
+          "  one that is put away is as quiet as its name");
+        win_unminimize(puka);
+        th = th + 1;
+    }
+    ae_theme_select(0);
+    render_desktop(ti_desk, fb);
+    var s[256];
+    rt_line(&s, fb, wl_x(0) + WL_PAD + AE_ICON_PX, wl_x(0) + wl_w(0), panel_text_y());
+    assert_streq(&s, "puka", "⛔ the name is there, beside it");
+    assert_eq(wl_w(0), 4 * FONT_ADV + WL_ICON_W + 2 * WL_PAD, "  in an entry that is wider by the icon");
+    assert_eq(wl_w(2), 12 * FONT_ADV + 2 * WL_PAD, "one without an icon is as wide as it was");
+    rt_line(&s, fb, wl_x(2), wl_x(2) + wl_w(2), panel_text_y());
+    assert_streq(&s, "setu-surface", "  with its name in it");
+    lnch_openp();
+    lnch_build(c);
+    var i = 0;
+    var same = 0;
+    while (i < lnch_item_n()) {
+        if (lnch_item_kind(i) == LnchKind.LK_WIN) {
+            var w = comp_get(c, comp_find_by_id(c, lnch_item_id(i)));
+            if (lnch_item_icon(c, i) == win_icon(w)) { same = same + 1; }
+        }
+        i = i + 1;
+    }
+    assert_eq(same, 4, "and a window's row in the launcher has the same one");
+    lnch_close();
+
+    test_group("icons — whatever changes them is seen on the panel");
+    assert_eq(ti_fresh(c), 1, "the picture is the panel drawn afresh");
+    var k = ae_pan_serial;
+    panel_refresh(TI_W, desk_shell(ti_desk), c);
+    assert_eq(ae_pan_serial, k, "  and is not drawn again");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/mix.svg", TI_RED);
+    ti_open();
+    assert_eq(panel_refresh(TI_W, desk_shell(ti_desk), c), 1, "⛔ a program's file is another one: it is drawn again");
+    assert_eq(ti_fresh(c) & ti_is(win_icon(prog), TI_RED), 1, "  with the new one");
+    xunlink(ti_at("/usr/share/icons/hicolor/scalable/apps/mix.svg"));
+    ti_open();
+    assert_eq(panel_refresh(TI_W, desk_shell(ti_desk), c) & (win_icon(prog) == 0), 1, "it goes: the name alone");
+    ti_write("/usr/share/icons/hicolor/scalable/apps/mix.svg", TI_MIX);
+    ti_open();
+    assert_eq(panel_refresh(TI_W, desk_shell(ti_desk), c) & ti_is(win_icon(prog), TI_MIX), 1,
+      "⛔ a program gets its icon while its window is open");
+    assert_eq(ti_fresh(c), 1, "  and that is what the panel shows");
+    comp_close_window(c, win_id(puka));
+    assert_eq(panel_refresh(TI_W, desk_shell(ti_desk), c) & ti_fresh(c), 1,
+      "a window closes: the others' icons move up with their names");
+    comp_focus(c, comp_find_by_id(c, win_id(who)));
+    render_desktop(ti_desk, fb);
+    assert_eq(ti_off(fb, wl_x(0) + WL_PAD, 5, ti_set("crab"), ae_bhumi(rupa_theme_ink(rupa_theme_active())),
+        ae_bhumi(rupa_theme_panel(rupa_theme_active()))), 0, "  crab's is the first");
+    # ⛔ A window that is taken out of the pool is nobody's yet.
+    win_mark_gone(crab);
+    comp_close_window(c, win_id(crab));
+    win_recycle(crab);
+    var next = comp_create_window(c, 0, 80, 100, 50, "x");
+    assert_eq((win_icon(next) == 0) & (load8(win_file(next)) == 0), 1, "a new window has nothing of the one before it");
+
+    test_group("icons — where there is no room, the icon gives way and the name stays");
+    while (comp_count(c) > 0) { comp_close_window(c, win_id(comp_get(c, 0))); }
+    i = 0;
+    while (i < 16) { ti_win(c, "puka", "/bin/puka"); i = i + 1; }
+    wl_layout(c, 46, 900);
+    var v = comp_order(c);
+    var bad = 0;
+    var least = 99;
+    i = 0;
+    while (i < 16) {
+        var l[AE_NAME_CAP_B];
+        var win = vec_get(v, i);
+        var icon = wl_icon_w(win, wl_w(i));
+        var n = wl_label(&l, win, wl_cells(wl_w(i), icon));
+        if (n < least) { least = n; }
+        if ((icon > 0) && (wl_label(&l, win, 64) > wl_cells(wl_w(i), icon))) { bad = bad + 1; }
+        if (wl_pad(wl_w(i)) + icon + n * FONT_ADV > wl_w(i)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "no icon cuts a short name, and nothing stands past its entry");
+    assert_gt(least, 3, "  four letters at least in each of sixteen");
+    assert_eq(wl_icon_w(vec_get(v, 1), wl_w(1)), 0, "  and \"puka 2\" has no icon there");
+    wl_layout(c, 46, 3000);
+    assert_eq(wl_icon_w(vec_get(v, 1), wl_w(1)), WL_ICON_W, "with room it has one");
+    var lw = ti_win(c, "a name that is rather long", "/bin/puka");
+    assert_eq(wl_icon_w(lw, 26 * FONT_ADV + WL_ICON_W + 2 * WL_PAD), WL_ICON_W,
+      "a long name has one beside it where all of it has room");
+    assert_eq(wl_icon_w(lw, 26 * FONT_ADV + WL_ICON_W + 2 * WL_PAD - 1), 0,
+      "⛔ and where a letter would go for it, it has none");
+
+    # Ten windows on a screen that has room for ten names, and not for an icon beside each.
+    while (comp_count(c) > 0) { comp_close_window(c, win_id(comp_get(c, 0))); }
+    var names = "puka|crab|cyrius-doom|secureyeoman|voyager|thoth|photisnadi|settle|abacus|";
+    var voy = 0;
+    var w = 0;
+    var t[AE_NAME_CAP_B];
+    while (load8(names) != 0) {
+        var one[40];
+        k = 0;
+        while (load8(names + k) != 124) { k = k + 1; }
+        memcpy(&one, names, k);
+        store8(&one + k, 0);
+        w = ti_win(c, lnch_title(&one), "/bin/puka");
+        if (streq(&one, "voyager") == 1) { voy = w; }
+        names = names + k + 1;
+    }
+    win_say(voy, "Example Domain", 14);
+    ti_win(c, "echo", "");
+    var nf = bhumi_fb_new(TI_NARROW, 300);
+    render_desktop(ti_desk, nf);
+    bad = 0;
+    var with = 0;
+    i = 0;
+    while (i < 10) {
+        w = vec_get(comp_order(c), i);
+        rt_line(&s, nf, wl_x(i) + wl_pad(wl_w(i)) + wl_icon_w(w, wl_w(i)), wl_x(i) + wl_w(i), panel_text_y());
+        if (wl_icon_w(w, wl_w(i)) > 0) { with = with + 1; }
+        # Without an icon the same entry has room for as much of it as this.
+        wl_label(&t, w, wl_cells(wl_w(i), 0));
+        if (memeq(&s, &t, strlen(&t)) == 0) { bad = bad + 1; println(&s); println(&t); }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "⛔ ten windows: every name is as long as it is without icons");
+    assert_eq(with, 8,
+      "  the ones that leave room for an icon have it: all but secureyeoman, and echo, which has none");
+    # Every width that a panel can have
+    var x1 = 200;
+    bad = 0;
+    var both = 0;
+    while (x1 < 2600) {
+        wl_layout(c, 46, x1);
+        i = 0;
+        while (i < wl_count()) {
+            w = vec_get(comp_order(c), i);
+            var iw = wl_icon_w(w, wl_w(i));
+            var n = wl_label(&t, w, wl_cells(wl_w(i), iw));
+            if ((iw > 0) && (n < wl_label(&t, w, AE_TEXT_CHARS))) { bad = bad + 1; }
+            if (w == voy) {
+                # What its program says of it goes first, and then the icon.
+                wl_label_said(&t, w, wl_cells(wl_w(i), iw));
+                if (load8(&t + 7) == 58) { if (iw == 0) { bad = bad + 1; } else { both = 1; } }
+            }
+            i = i + 1;
+        }
+        x1 = x1 + 7;
+    }
+    assert_eq(bad, 0, "⛔ on no panel does a letter of a name go for an icon, nor an icon for a program's own words");
+    return assert_eq(both, 1, "  and with room there are all three");
+}
+
+# ⛔ The card refuses a picture that is not on the screen with all of it, and one refusal would end the icons for the
+# run.
+fn t_edges(): i64 {
+    test_group("icons — at the edges of the screen");
+    var fb = bhumi_fb_new(100, 60);
+    var px = ico_pixels(ico_quit, IcoInk.ICO_INK, 0xFFFFFF);
+    ae_gpu_frame_ok = 1;
+    ae_text_reset();
+    assert_eq(draw_icon(fb, px, 0, 0) + draw_icon(fb, px, 84, 44), 2, "in two corners: queued for the card");
+    assert_eq(draw_icon(fb, px, 0 - 1, 0) + draw_icon(fb, px, 0, 0 - 1)
+      + draw_icon(fb, px, 85, 0) + draw_icon(fb, px, 0, 45), 0,
+      "  one that looks over any of the four edges is not");
+    assert_eq(ae_icon_count(), 2, "  two in the queue");
+    var i = 0;
+    while (i < 100) { draw_icon(fb, px, 0, 0); i = i + 1; }
+    assert_eq(ae_icon_count(), AE_ICON_MAX, "no more than there is room for");
+    ae_text_reset();
+    assert_eq(ae_icon_count(), 0, "and the next frame begins with none");
+    ae_gpu_frame_ok = 0;
+    fill_rect(fb, 0, 0, 100, 60, 0x202020);
+    draw_icon(fb, px, 0 - 8, 0 - 8);
+    draw_icon(fb, px, 92, 52);
+    return assert_neq(bhumi_fb_get(fb, 99, 59) + bhumi_fb_get(fb, 0, 0), 0x404040,
+      "the CPU draws the part that is on it");
+}
+
+# Take the files of `list` away, which have a '|' after each, out of `dir` or (0) the root.
+fn ti_gone(list, dir): i64 {
+    var one[256];
+    var k = 0;
+    if (dir != 0) { k = vin_put(&one, 0, dir); }
+    var from = k;
+    while (load8(list) != 0) {
+        if (load8(list) == 124) { store8(&one + k, 0); xunlink(ti_at(&one)); k = from; }
+        else { store8(&one + k, load8(list)); k = k + 1; }
+        list = list + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    ico_start();
+    var k = vin_put(&ti_root, 0, "/tmp/ae-icons-test-");
+    store8(&ti_root + vin_put_int(&ti_root, k, sys_getpid()), 0);
+    xmkdir_p(ti_at("/usr/share/icons/hicolor/scalable/apps"), 448);
+    xmkdir_p(ti_at("/usr/bin"), 448);
+    xmkdir(ti_at("/apps"), 448);
+    ti_desk = desktop_new();
+    ti_fb = bhumi_fb_new(TI_W, TI_H);
+    ti_surf = sd_surface_new(AE_ICON_PX, AE_ICON_PX);
+    t_order();
+    t_hostile();
+    t_short();
+    t_again();
+    t_many();
+    t_launcher();
+    t_leave();
+    t_panel();
+    t_edges();
+    var made = "/opt.svg|/opt.png|/log|/usr/bin/prog|/usr/bin/crab|/apps/prog.desktop|"
+        + "/usr/share/icons/hicolor/scalable/up.svg|";
+    ti_gone(made, 0);
+    var h = "/usr/share/icons/hicolor/scalable/apps";
+    made = "/sub/in.svg|/a..b.svg|/a.b.svg|/puka.svg|/mix.svg|";
+    ti_gone(made, h);
+    xrmdir(ti_at("/usr/share/icons/hicolor/scalable/apps/sub"));
+    xrmdir(ti_at("/usr/share/icons/hicolor/scalable/apps"));
+    xrmdir(ti_at("/usr/share/icons/hicolor/scalable"));
+    xrmdir(ti_at("/usr/share/icons/hicolor"));
+    xrmdir(ti_at("/usr/share/icons"));
+    xrmdir(ti_at("/usr/share"));
+    xrmdir(ti_at("/usr/bin"));
+    xrmdir(ti_at("/usr"));
+    xrmdir(ti_at("/apps"));
+    assert_eq(xrmdir(&ti_root), 0, "nothing is left behind");
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

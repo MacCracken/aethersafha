@@ -246,7 +246,7 @@ fn t_said(): i64 {
     var cut = 0;
     while (k < wl_count()) {
         var l[AE_NAME_CAP_B];
-        var n = wl_label_said(&l, vec_get(comp_order(d), k), wl_cells(wl_w(k)));
+        var n = wl_label_said(&l, vec_get(comp_order(d), k), wl_cells(wl_w(k), 0));
         if (wl_pad(wl_w(k)) + n * FONT_ADV > wl_w(k)) { cut = cut + 1; }
         k = k + 1;
     }
@@ -272,10 +272,10 @@ fn t_places(): i64 {
         i = 0;
         while (i < wl_count()) {
             if (wl_x(i) != at) { bad = bad + 1; }
-            if (wl_cells(wl_w(i)) < 1) { bad = bad + 1; }
+            if (wl_cells(wl_w(i), 0) < 1) { bad = bad + 1; }
             # What the label is given is what it takes, and it ends inside its entry.
             var l[AE_NAME_CAP_B];
-            var k = wl_label(&l, vec_get(comp_order(c), i), wl_cells(wl_w(i)));
+            var k = wl_label(&l, vec_get(comp_order(c), i), wl_cells(wl_w(i), 0));
             if (wl_pad(wl_w(i)) + k * FONT_ADV > wl_w(i)) { bad = bad + 1; }
             at = at + wl_w(i) + WL_LINE;
             i = i + 1;

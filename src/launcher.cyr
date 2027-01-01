@@ -23,6 +23,7 @@
 # (programs.cyr) when it opens.
 
 include "src/acts.cyr"
+include "src/icons.cyr"
 
 # ============================================================================================
 # THE PROGRAMS
@@ -37,10 +38,12 @@ enum LnchRow {
     LR_ABOUT   = 192;    # what it is, "Calculator": 47
     LR_ALIAS   = 240;    # other words for it, with a blank between them: 127
     LR_PLEN    = 368;
-    LR_SZ      = 376;
+    LR_ICON    = 376;    # its icon's slot (icons.cyr), or 0
+    LR_NAMED   = 384;    # the icon that its .desktop file names, as it stands there: 199
+    LR_SZ      = 584;
 }
 
-var lnch_rows[3008];     # ⚠ module scope: LNCH_MAX x LR_SZ bytes
+var lnch_rows[4672];     # ⚠ module scope: LNCH_MAX x LR_SZ bytes
 var lnch_n = 0;
 var lnch_fixed = 0;      # the ones before this one stay when the files are read again
 var LNCH_ENV_CAP     = 1024;   # the kernel's blob cap, and the buffer size `lnch_env_pack` needs
@@ -109,6 +112,8 @@ fn lnch_register(path, plen, name): i64 {
     store8(r + LR_ABOUT, 0);
     store8(r + LR_ALIAS, 0);
     store64(r + LR_PLEN, plen);
+    store64(r + LR_ICON, 0);
+    store8(r + LR_NAMED, 0);
     lnch_n = lnch_n + 1;
     return lnch_n - 1;
 }
@@ -128,11 +133,49 @@ fn lnch_unread(): i64 { lnch_n = lnch_fixed; return 0; }
 fn lnch_count(): i64 { return lnch_n; }
 fn lnch_is_open(): i64 { return lnch_open; }
 fn lnch_path_at(i): i64 { if ((i < 0) || (i >= lnch_n)) { return 0; } return lnch__row(i) + LR_PATH; }
+fn lnch_icon_at(i): i64 { if ((i < 0) || (i >= lnch_n)) { return 0; } return load64(lnch__row(i) + LR_ICON); }
+fn lnch_set_icon(i, slot): i64 { return store64(lnch__row(i) + LR_ICON, slot); }
+# What the .desktop file of program `i` has as its icon. "" = nothing.
+fn lnch_named_at(i): i64 { return lnch__row(i) + LR_NAMED; }
+fn lnch_set_named(i, icon): i64 { return lnch__copy(lnch__row(i) + LR_NAMED, icon, 200); }
 fn lnch_plen_at(i): i64 { if ((i < 0) || (i >= lnch_n)) { return 0; } return load64(lnch__row(i) + LR_PLEN); }
 # ⚠ NO `: i64` ON PURPOSE (0.16.25): annotated, `println(lnch_name_at(sel))` took the INTEGER path and
 # the launcher announced the app it started as an address (`9671447`), which is how a QEMU harness
 # could not read which app it had launched. `rupa_theme_name` is the precedent.
 fn lnch_name_at(i) { if ((i < 0) || (i >= lnch_n)) { return 0; } return lnch__row(i) + LR_NAME; }
+
+# The bytes of a command line that are the program's file: up to the first blank.
+fn lnch_file_n(path): i64 {
+    var n = 0;
+    while ((load8(path + n) != 0) && (load8(path + n) != 32)) { n = n + 1; }
+    return n;
+}
+
+# The program that starts the same file as the command line at `path`, or -1. What either is given does not count.
+fn lnch_same(path): i64 {
+    var n = lnch_file_n(path);
+    var i = 0;
+    while (i < lnch_n) {
+        var p = lnch_path_at(i);
+        if (lnch_file_n(p) == n) { if (memeq(p, path, n) == 1) { return i; } }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The icon of the program whose command line is at `path`: its row's, or what the set has by the name of its file.
+fn lnch_icon_of(path): i64 {
+    var i = lnch_same(path);
+    if (i >= 0) { if (lnch_icon_at(i) != 0) { return lnch_icon_at(i); } }
+    var name[128];
+    var n = lnch_file_n(path);
+    if (n > 127) { return 0; }
+    var k = n;
+    while ((k > 0) && (load8(path + k - 1) != 47)) { k = k - 1; }
+    memcpy(&name, path + k, n - k);
+    store8(&name + n - k, 0);
+    return ico_set(&name);
+}
 
 # The same name in memory that stays: a window keeps it as its title, and the row it came from is written over when the files are
 # read again. ⭐ One for each name there ever is, so a program that is opened all day costs its name once.
@@ -509,6 +552,7 @@ enum LnchLook {
     LNCH_ROW_H  = 22;
     LNCH_SEEN   = 8;         # rows in sight
     LNCH_LIST_Y = 47;        # from its top to the first row: the field, and a hairline
+    LNCH_ICON_W = 24;        # from an icon to the name beside it. ⭐ A row without an icon has its name there too
     LNCH_H      = 262;       # the list, a hairline, and what the keys do
 }
 
@@ -550,6 +594,22 @@ fn lnch_item_about(comp, i) {
     if (win_gone(comp_get(comp, at)) > 0) { return "open window, program gone"; }
     if (win_state(comp_get(comp, at)) == WinState.WS_MINIMIZED) { return "open window, put away"; }
     return "open window";
+}
+
+# The icon of row `i`, or 0: of a program, of an open window by its program, and the three of the desktop's own that the
+# Leave panel has as well.
+fn lnch_item_icon(comp, i): i64 {
+    var id = lnch_item_id(i);
+    if (lnch_item_kind(i) == LnchKind.LK_PROG) { return lnch_icon_at(id); }
+    if (lnch_item_kind(i) == LnchKind.LK_ACT) {
+        if (id == Act.ACT_QUIT) { return ico_quit; }
+        if (id == Act.ACT_RESTART) { return ico_restart; }
+        if (id == Act.ACT_OFF) { return ico_off; }
+        return 0;
+    }
+    var at = comp_find_by_id(comp, id);
+    if (at < 0) { return 0; }
+    return win_icon(comp_get(comp, at));
 }
 
 # `s` cut to `cells`, then blanks, then `end` at the last of them, into `dst`. One run of text for two columns: a GPU frame has
@@ -596,7 +656,8 @@ fn render_launcher(fb, comp): i64 {
     if (lnch_qn == 0) { draw_text(fb, act_name(ACT_LAUNCHER), tx + 6, ty, mute); }
     else { draw_text(fb, &lnch_q, tx, ty, ink); }
     fill_rect(fb, tx, y + LNCH_LIST_Y - 5, w - 2 * LNCH_PAD, 1, line);
-    var cells = (w - 2 * LNCH_PAD) / FONT_ADV;
+    var nx = tx + LNCH_ICON_W;
+    var cells = (w - 2 * LNCH_PAD - LNCH_ICON_W) / FONT_ADV;
     var left = cells * 2 / 5;
     var s[AE_NAME_CAP_B];
     var k[16];
@@ -607,22 +668,25 @@ fn render_launcher(fb, comp): i64 {
         var ry = lnch_row_y(bhumi_fb_height(fb), i);
         var c = ink;
         var m = mute;
-        # ⛔ THE ROW THAT IS MARKED IS INVERTED: a bar of ink with the panel's colour as its text.
+        var as = IcoInk.ICO_INK;
+        # ⛔ THE ROW THAT IS MARKED IS INVERTED: a bar of ink with the panel's colour as its text, and as its icon.
         if (it == lnch_sel) {
             fill_rect(fb, x + 4, ry, w - 8, LNCH_ROW_H, ink);
             c = paper;
             m = paper;
+            as = IcoInk.ICO_PAPER;
         }
+        ico_draw(fb, lnch_item_icon(comp, it), tx, ry + (LNCH_ROW_H - AE_ICON_PX) / 2, as, c);
         lnch_item_name(&s, comp, it);
         if (utf8_count(&s) > left - 1) { store8(&s + utf8_offset(&s, left - 1), 0); }
-        draw_text(fb, &s, tx, ry + dy, c);
+        draw_text(fb, &s, nx, ry + dy, c);
         store8(&k, 0);
         if (lnch_item_kind(it) == LnchKind.LK_ACT) { act_key_into(&k, lnch_item_id(it)); }
         lnch__line(&s, lnch_item_about(comp, it), &k, cells - left);
-        draw_text(fb, &s, tx + left * FONT_ADV, ry + dy, m);
+        draw_text(fb, &s, nx + left * FONT_ADV, ry + dy, m);
         i = i + 1;
     }
-    if (lnch_items == 0) { draw_text(fb, "Nothing is called that.", tx, y + LNCH_LIST_Y + dy, mute); }
+    if (lnch_items == 0) { draw_text(fb, "Nothing is called that.", nx, y + LNCH_LIST_Y + dy, mute); }
     var fy = y + LNCH_LIST_Y + LNCH_SEEN * LNCH_ROW_H + 5;
     fill_rect(fb, tx, fy, w - 2 * LNCH_PAD, 1, line);
     draw_text(fb, "Enter: do it   Tab: fill in   Esc: go back", tx, fy + 9, mute);
@@ -630,5 +694,5 @@ fn render_launcher(fb, comp): i64 {
     # How many there are, at the right: the ones out of sight are reached by going on.
     var at = panel_u2s(&k, lnch_items);
     memcpy(&k + at, " in all", 8);
-    return draw_text(fb, &k, tx + (cells - at - 7) * FONT_ADV, fy + 9, mute);
+    return draw_text(fb, &k, nx + (cells - at - 7) * FONT_ADV, fy + 9, mute);
 }

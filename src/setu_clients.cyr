@@ -125,6 +125,7 @@ var chan_close_due[8]; # the ms a client whose window left the desktop must be g
 # serve then asks for that row alone. Read once by the serve, which puts it back to -1.
 var chan_ready[8];
 var chan_pid[8];       # PLACED: the program that was given the other end; 0 = none that this desktop started
+var chan_file[128];    # PLACED: that program's file, 128 bytes for each row; "" = not known
 var chan_n = 0;
 
 enum AeRow {
@@ -179,7 +180,15 @@ fn ae_client_fill(i, fd, name, kind): i64 {
     store64(&chan_close_due + i * 8, 0);
     store64(&chan_ready + i * 8, 0 - 1);
     store64(&chan_pid + i * 8, 0);
+    store8(&chan_file + i * 128, 0);
     return i;
+}
+
+# The `n` bytes at `path` are the file of the program on row `i`, for its window to know (`win_file`).
+fn ae_client_file(i, path, n): i64 {
+    if (n > 127) { n = 0; }
+    memcpy(&chan_file + i * 128, path, n);
+    return store8(&chan_file + i * 128 + n, 0);
 }
 
 # A row for a new client: one whose client has gone and whose connection is closed, else a fresh one.
@@ -219,10 +228,11 @@ fn ae_client_take(fd, name, kind): i64 {
 fn ae_client_place(fd, name): i64 { return ae_client_take(fd, name, AeRow.AE_ROW_PLACED); }
 
 # The program `pid`, called `name`, runs, and its connection is `fd`: from now on row `i` is served, and the program is
-# known.
-fn ae_client_placed(i, fd, pid, name): i64 {
+# known. Its file is the first `n` bytes at `file`.
+fn ae_client_placed(i, fd, pid, name, file, n): i64 {
     store64(&chan_fd + i * 8, fd);
     store64(&chan_pid + i * 8, pid);
+    ae_client_file(i, file, n);
     return ae_spawn_add(pid, name, 0, AeLeft.AE_LEFT_NOT);
 }
 
@@ -386,6 +396,7 @@ fn ae_client_serve(comp, i, dstx, dsty, now_ms): i64 {
         store64(&chan_fail + i * 8, 0);             # a present is progress: see the note below
         if (load64(&chan_served + i * 8) != 0) { return 0; }
         store64(&chan_served + i * 8, 1);
+        win_set_file(load64(st + HS_ST_WIN), &chan_file + i * 128, strlen(&chan_file + i * 128));
         return psid;
     }
     # ⛔⛔ RESET THE FAILURE COUNT ON PROGRESS, or "consecutive" is a claim the comment makes and the

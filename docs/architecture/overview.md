@@ -36,6 +36,7 @@ aethersafha
 ├── acts.cyr             — what the desktop itself can do, once: its name, its key, what it does
 ├── launcher.cyr         — run or find: programs, open windows and those acts in one list, narrowed by typing
 ├── programs.cyr         — the installed programs, from their .desktop files (agnos)
+├── icons.cyr            — the programs' icons: where each comes from, and its pixels, drawn once (rekhachitra)
 ├── leave.cyr            — the Leave panel: quit, restart, power off, and what each of them closes
 ├── leave_clients.cyr    — its other half: the programs are told and waited for, then the machine is stopped
 ├── children.cyr         — the programs that the desktop started, and what one that has ended calls for

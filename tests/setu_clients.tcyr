@@ -839,9 +839,11 @@ fn main(): i64 {
     var odcli = sc_cli;
     var odsrv = sc_srv;
     var odrow = ae_client_place(odsrv, "first");
+    ae_client_file(odrow, "/bin/first gui", 10);
     var odid = sc_created(odc, odcli, odrow, 100, 50, 1001);
     var odbuf = sc_attach(odcli, odid, 100, 50, 1);
     assert_eq(sc_serve(odc, odrow, 1002), odid, "a placed client presents");
+    assert_streq(win_file(comp_get(odc, 0)), "/bin/first", "  and its window knows its program's file");
     sys_close(odcli);
     sc_serve(odc, odrow, 1003);
     assert_eq(row_dead(odrow), 1, "  and hangs up");
@@ -872,6 +874,8 @@ fn main(): i64 {
     assert_eq(comp_close_window(wc, wid), 0 - 1, "Ctrl+F4 cannot reach it: no such window on the desktop");
     var wbuf = sc_attach(wcli, wid, 100, 50, 1);
     assert_eq(sc_serve(wc, wrow, 1002), wid, "its commit presents it, as any client's");
+    assert_streq(win_file(comp_get(wc, 0)), "",
+      "one off the listener does not know its program, and has nothing of the row's last one");
     assert_eq(row_dead(wrow), 0, "the client is not retired");
     assert_eq(comp_find_by_id(wc, wid), 0, "its window is on the desktop");
     assert_eq(sc_read_kind(wcli, 50), 0 - 1, "and the client was told nothing but surface_created");

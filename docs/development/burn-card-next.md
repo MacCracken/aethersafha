@@ -156,6 +156,17 @@ see-through title bars, with a mask of one value; a mask with a shape in it only
    **Let it stand still where the shape changes**: nothing of the old one may stay or flicker. One that flickers is one flip buffer.
 10. Load another page. The entry on the panel changes its text, in place, and no entry beside it moves.
 
+## 1f. THE ICONS — in the launcher and in the Leave panel
+⭐ Each is one `#92` op 0x01 out of the slot that the text uses too: written, blended, written again for the next one, up to eight in a frame.
+Op 0x01 has run on iron for whole client surfaces. A slot written again between two of them has run for the text, through op 0x03.
+
+1. Ctrl+F2. Every row that has an icon has its own. ⛔ **The same icon in several rows, or one row's in another** ⇒ the card read the slot after
+   the next write. Say so here: the text would show it too, and never has.
+2. Down, twice. The icon on the marked row is dark on a dark theme, like its name. Ctrl+Q: three icons, and the same there.
+3. In the log there is no `the graphics card refused an icon`. ⛔ With it the names stand alone in the launcher and the Leave panel from there on,
+   and nothing else has changed. The icons on the panel stay: they are in its picture.
+4. Ctrl+F3 through all four themes, with the launcher shut and two windows open. The panel's icons have the colour of the names beside them each time.
+
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).
 - Panel: **mem** shows a real %, **cpu** and **disk** show `--%` — never a fabricated 0%.

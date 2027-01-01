@@ -13,7 +13,7 @@
 - [x] Runs on agnos via bhumi, iron-proven: `--selftest` exits 95, keyboard and pointer work, every frame layer
       is on the GPU
 - [x] CHANGELOG complete from v0.1.0: every tag has an entry
-- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (959 of 1,362 fns); CI's floor is `--min 69`. See 0.23.x
+- [ ] Test coverage ≥ 80%. Reference coverage is **70%** (1,146 of 1,623 fns); CI's floor is `--min 69`. See 0.25.x
 - [ ] Security audit pass. The first ran at 0.18.2 ([`2026-11-06-audit.md`](../audit/2026-11-06-audit.md)); it is
       closed when 0.18.x's iron checks pass and no finding above LOW stays open
 
@@ -24,16 +24,18 @@
 | **0.18.x** | Hardening: prove 0.18.2 on iron, read the phase line, clear the cleanup list | here, burn | a burn |
 | **0.19.x** | The shell, a desktop you can see: window list, clock, launcher, readable controls, settings that last | here, rupa, dhancha, crab, zugot | 0.18.x |
 | **0.20.x** | Input: the Super key, and who may take focus | here, setu, puka, dhancha | 0.18.x |
-| **0.21.x** | Present and pacing: damage, band present, a Linux frame clock | setu, bhumi, here | D1's answer |
-| **0.22.x** | Protocol depth and client identity | setu, here, clients | 0.20.x |
-| **0.23.x** | Library code wired, and coverage to 80% | here | the arc above |
-| **0.24.x** | The foreign-app lane | mehman, here | 0.22.x |
+| **0.23.x** | Present and pacing: damage, band present, a Linux frame clock | setu, bhumi, here | D1's answer |
+| **0.24.x** | Protocol depth and client identity | setu, here, clients | 0.20.x |
+| **0.25.x** | Library code wired, and coverage to 80% | here | the arc above |
+| **0.26.x** | The foreign-app lane | mehman, here | 0.24.x |
 | **1.0.0** | Every v1.0 criterion ticked | | |
 
 Input and every line after it moved up one on 2026-12-26, when the shell took 0.19.x. Older text that says 0.19.x for
 input, or 0.23.x for the foreign-app lane, means the numbers before that.
 
-0.21.0 brought the new pointer ahead of its line's theme (operator, 2026-12-31).
+0.21.0 brought the new pointer and 0.22.0 the programs' icons, both ahead of the lines that had those numbers (operator,
+2026-12-31). So the four lines after input moved up two on 2027-01-01: present and pacing was 0.21.x, and the foreign-app
+lane 0.24.x.
 
 Reactive repairs interleave as patches on the current line. A pin bump happens only when the operator asks for it or
 the work needs it.
@@ -50,6 +52,7 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, but only if a client copy costs far more than one wait a row (D16); flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; D16 times it. | needs iron |
 | D16 | **Was the frame spent waiting, once per pixel row?** Through agnos 1.58.2, `#88` and a windowed `#87` waited for the GPU after every row. Both halves of the repair are built and neither is burned: 0.18.4 sends a full-width rect as one `#85` band and skips a body that an opaque client covers, and agnos 1.58.3 waits once for up to 256 rows. The evidence: with one terminal up throughout, 2026-08-22 took 150.4 ms for about 1,430 rows, 105 µs each, and agnos measured 108 µs a row by itself. Read fill time over fill packets on the `per GPU frame` line, after `/bin/gpucopy` exits 95 (burn card §1a). ⚠ Every timed window of that burn ran with `--bandbg`, so 0.18.3's own clear has no iron time. | needs iron |
 | D17 | **The pointer through `#92` op 0x02** (0.21.0; burn card §1e): two masks of a byte a pixel in the theme's colours, over both flip buffers, and what they cost. The op has run on iron, and so has a mask with a shape in it (`/bin/gpucov`), but no pointer. | needs iron |
+| D19 | **The programs' icons through `#92` op 0x01** (burn card §1f): 1,024 bytes each out of the glyphs' slot, in the launcher and the Leave panel. The op has run on iron for client surfaces, and never out of a slot that is written between two of them. The panel's are in its picture and need nothing new. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
 | D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
@@ -89,7 +92,7 @@ this is new design: the panel, the launcher, the welcome card, Ctrl+Tab and wher
 | # | Item | Owner | Gate |
 |---|---|---|---|
 | SH4 | **Controls you can read: what is left, in the clients.** This repo's half and rupa's are done, and dhancha's and crab's too (0.15.0 and 0.12.2, 2026-12-29). **The accent means where the keys go, and nothing else** (operator, 2026-12-26); a test in each finds it only on the thing that has the keys. Left after that: abacus and puka on that dhancha, and their own drawing held to the same rule. | dhancha, crab | rupa's release |
-| SH8 | **An icon for each program** (operator, 2026-12-31, and next): in the launcher's list, and on its entry in the window list. A program's `.desktop` file names it (`Icon=`), and `src/programs.cyr` reads the file already. The icons are SVG, read by rekhachitra and drawn in the theme's ink, from one set that crab uses as well, so that a folder looks the same everywhere. ⚠ Beside the name and never in its place: a name is what tells two windows apart ([the evidence](prior-art/desktop-design-prior-art.md)). No icons on the desktop itself, as [settled](planning/desktop-design-ideas.md). A program whose icon is missing has its name alone, as today. **Chosen by the operator on 2027-01-01, out of three versions:** solid, like crab's folders and the crab itself. There are 22 drawings on a grid of 24 with their edges on whole pixels at 16: abacus, aequi, agnostic, crab, cyrius-doom, jalwa, mneme, photisnadi, puka, salai, secureyeoman, settle, shruti, tanur, tarang, tazama, thoth (its ibis), vidhana and voyager (the spacecraft), and quit, restart and power off. | here, rekhachitra, crab | rekhachitra 0.1.0 |
+| SH9 | **The icons in a package of their own**, when there are many of them (operator, 2027-01-01). Until then they are compiled in, out of rekhachitra. | rekhachitra, zugot, here | more icons |
 
 ## 0.20.x — input
 
@@ -119,7 +122,7 @@ Both are verified in QEMU, and no real keyboard has been tried.
   repeats there as a fresh press: Enter after `exit` in a terminal opens what crab has selected. The launcher and the Leave
   panel pass over a key that was down when they came up, and a window that gets the focus this way has no such guard.
 
-## 0.21.x — present and pacing
+## 0.23.x — present and pacing
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
@@ -129,7 +132,7 @@ Both are verified in QEMU, and no real keyboard has been tried.
 | P3 | **Skip an unchanged window.** Measured 561 → 24 µs on an idle frame, but focus, title and z-order changes are not in the damage model, so it would draw stale: a title now changes with every page of a browser. Do it after P2, or it only spins faster. | here | P2 and D2 |
 | P4 | **Mixed GPU and CPU frames (LC-4).** The plan is all-or-nothing, so one client on a slot the GPU cannot read keeps every window on the CPU while it is on screen. That beats the permanent demotion it replaced, but the cost falls on the other clients. A window dragged narrower than its buffer does the same until its client answers, because `#87` and `#92` take no stride; one that is enlarged no longer does. | here | after D1 |
 
-## 0.22.x — protocol depth and client identity
+## 0.24.x — protocol depth and client identity
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
@@ -138,7 +141,7 @@ Both are verified in QEMU, and no real keyboard has been tried.
 | I2 | **A buffer id is not bound to the client naming it (CL-10).** One client can show another's pixels in its own window, on screen only. On Linux compare the file's owner with `SO_PEERCRED`; agnos needs a kernel grant. | here, agnos | open |
 | I3 | **The default rendezvous is `/tmp/setu-display.sock` (CL-11),** with no mode or peer check, so another uid can squat it. Move the default under `$XDG_RUNTIME_DIR`, mode 0600, and refuse a foreign node loudly. | setu, then here and every client | open |
 
-## 0.23.x — library code wired, and coverage
+## 0.25.x — library code wired, and coverage
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
@@ -146,7 +149,7 @@ Both are verified in QEMU, and no real keyboard has been tried.
 | D14 | **Per-window opacity (PX-2).** `win_set_opacity` has no caller, so the coverage slot uploads its 3.69 MB once per run. Wiring it makes that per frame: track a high-water mark and upload only that, first. | here | none |
 | T1 | **Coverage to 80%.** Raise `--min` as it climbs, and never lower it to make a red run green. | here | none |
 
-## 0.24.x — the foreign-app lane
+## 0.26.x — the foreign-app lane
 
 | # | Item | Owner | Gate |
 |---|---|---|---|

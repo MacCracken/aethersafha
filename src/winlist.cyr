@@ -17,6 +17,7 @@ enum WinListK {
     WL_PAD_S  = 4;    # the same where the panel is crowded
     WL_LINE   = 1;    # the hairline after each entry
     WL_SAID_CELLS = 24;   # the cells of an entry whose program says something of its window, or has once
+    WL_ICON_W = 22;       # from a program's icon to the label beside it
 }
 
 var ae_wl_n = 0;
@@ -103,7 +104,18 @@ fn wl_pad(w): i64 {
     if (w < 5 * FONT_ADV + 2 * WL_PAD) { return WL_PAD_S; }
     return WL_PAD;
 }
-fn wl_cells(w): i64 { return (w - 2 * wl_pad(w)) / FONT_ADV; }
+# `icon` = the px of them that its program's icon has (`wl_icon_w`).
+fn wl_cells(w, icon): i64 { return (w - 2 * wl_pad(w) - icon) / FONT_ADV; }
+
+# The px that an icon takes in an entry of `win` that is `w` px wide, or 0: no icon.
+# ⛔ THE ICON GIVES WAY BEFORE A LETTER OF THE NAME DOES: with many windows open the names are what is left. What its
+# program says of it gives way to the icon.
+fn wl_icon_w(win, w): i64 {
+    if (win_icon(win) == 0) { return 0; }
+    var l[AE_NAME_CAP_B];
+    if (wl_label(&l, win, AE_TEXT_CHARS) > wl_cells(w, WL_ICON_W)) { return 0; }
+    return WL_ICON_W;
+}
 
 # The widest an entry may be, so that `n` of them with the widths at `want` fit in `room` px: the narrow ones keep their
 # width, and the wide ones share what is left.
@@ -150,7 +162,9 @@ fn wl_layout(comp, x0, x1): i64 {
     if (n == 0) { return 0; }
     var i = 0;
     while (i < n) {
-        store64(&want + i * 8, wl_label_cells(vec_get(v, i)) * FONT_ADV + 2 * WL_PAD);
+        var wide = wl_label_cells(vec_get(v, i)) * FONT_ADV + 2 * WL_PAD;
+        if (win_icon(vec_get(v, i)) != 0) { wide = wide + WL_ICON_W; }
+        store64(&want + i * 8, wide);
         i = i + 1;
     }
     var cap = wl_share(&want, n, x1 - x0 - n * WL_LINE);
