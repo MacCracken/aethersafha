@@ -46,7 +46,7 @@ full module map. In brief, the Cyrius source (`src/`) is:
   framebuffer, UTF-8 text, input routing, the command line (`aethersafha
   --help`), and the frame loop.
 - **Shell + leaf** — `desktop`, `shell`, `shell_render`, `launcher`, `acts`, `programs`,
-  `gestures`, `accessibility`, `ai_features`, `daimon_client` (the agent list
+  `children`, `ended`, `gestures`, `accessibility`, `ai_features`, `daimon_client` (the agent list
   from daimon), `security_ui`, `plugin_host`.
 - **Capture** — `screen_capture`, `screen_recording` (library code, not yet
   wired into the desktop).

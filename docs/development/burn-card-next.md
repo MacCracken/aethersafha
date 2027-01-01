@@ -55,7 +55,9 @@ covers is left out. ⚠ Burn both together; 0.18.4 on an older kernel should tak
    and compares every pixel. **87 or 88** means rows sent back to back do not keep their order on this GPU: a kernel fault, so
    stop. **85, 86, 89** name another wrong picture. **84** is a refused, timed-out or faulted call. ⛔ After any red, save the
    log and reboot: the kernel refuses every later fill, so the next program's exit code is an echo.
-2. `run /bin/aethersafha --selftest` must exit 95. **78** means an opaque client's copy came back wrong.
+2. `run /bin/aethersafha --selftest` must exit 95. **78** means an opaque client's copy came back wrong. **79** means a surface
+   smaller than its window did, in one of the two flip buffers; the log says which frame, 4 or 5, and what each step answered.
+   ⚠ After a 79 leave out §1c: the picture is known to be wrong there.
 3. `run /bin/aethersafha`, open ONE puka, leave its size alone, wait ~20 s without typing, Ctrl+Q twice.
 
 Read at exit: `aethersafha: per GPU frame (fill rects, fill packets, fill us, client copy packets)`, and `frame` on the line above
@@ -70,6 +72,46 @@ about **1,000 fill packets** and **384 client copy packets**.
   timed 32 MB at 848 us), so look for a `FORENSIC BLOCK` in the log.
 - ⚠ No hole may show where a window's body should be.
 4. Only if step 3 is unclear: `run /bin/aethersafha --rowfill`, the same again. It fills as 0.18.3 did, about 2,900 packets.
+
+## 1b. PROGRAMS THAT END — a run of its own, not the one of §1a
+A window goes with a program that ends with 0. It has run on Linux with real processes; the kernel's side of it (the channel
+that is closed, the wait, the exit code) needs an AGNOS kernel, and the screen needs this GPU.
+
+1. **Open puka and type `exit`, ten times over.** Each time the window goes by itself and the next Ctrl+F2 opens another: the
+   ninth launch of a session used to be refused. The log has ten times
+   `aethersafha: a program has ended: puka -- Exit 0: it reported no error.` and never `client table full`.
+   - ⭐ **`frame path` is there once for the whole run.** A second line means that the frames went to the CPU when a client went.
+   - ⛔ Look where the window was: a rect that blinks or stays there is one flip buffer that was not painted.
+   - Did `(gone)` show in the title bar for a frame before the window went? Say so; it is no fault. The program and the desktop
+     are on two CPUs then.
+   - `a client's slot was refused` says that one frame named a buffer the kernel had just freed. The line comes once a run, and
+     `at exit — copies of a client's surface that the GPU refused:` has the number. Up to one for each program that ended is fine.
+   - Read `frame` and `period` of the report around a close: the kernel frees all of a program's memory inside the desktop's call.
+2. **After the ten, the `#86` slot budget** at the next start of the desktop still prints 16.
+3. **A program that breaks.** `kill -9` puka's process from a second puka. Its window stays, `(gone)` in the title bar, and a
+   notice says `Signal 9 ended it.` Close the window with Ctrl+F4: the notice goes with it.
+4. **Ctrl+F5 while a window's edge is held** with the mouse, then move on, then let go. The window stays maximized, and the log says
+   `a drag or resize ended early -- its window was changed or has gone`. ⚠ With that line, a missing `drag released` is no fault.
+   ⚠ Pull the edge outwards, not inwards: a window narrower than its buffer is drawn on the CPU until the client answers, and
+   `frame path` then has more lines than step 1 allows.
+5. **Type fast into puka and go on to Ctrl+F2.** The last letter must not repeat.
+
+## 1c. A WINDOW THAT IS ENLARGED — again a run of its own
+Until its client has answered, a window that grew shows its old picture at its old size, with the window's body beside it. That
+frame is the GPU's now; it used to send the whole desktop to the CPU. ⚠ Outwards only, for the reason in §1b step 4.
+
+1. Open puka. **Pull its bottom right corner outwards, slowly, for about 5 s**, and let go. Then **Ctrl+F5**. Quit.
+2. The same in a second run with crab. Its surface is premultiplied and goes through `#92` op 0x01, puka's through `#87`.
+   - ⭐ **`frame path -> CPU` must not stay, and none may come after Ctrl+F5.** ⚠ One with `-> GPU` right behind it during the pull is
+     no fault: a single pixel inwards makes the window narrower than its buffer, until the client answers. ⚠ One right beside a
+     refused slot is the next point, and no new fault. ⚠ Only the first twelve of these lines are written: with twelve in the log
+     the last one says nothing, and the run is done again with a steadier hand.
+   - **The content must not blink.** A frame of plain body colour is a copy the kernel refused: setu through 0.12.0 frees the old
+     buffer right behind the COMMIT. `at exit — copies of a client's surface that the GPU refused:` counts them. Write down the
+     number and the setu each client was built on. With a later setu it must be 0.
+   - ⛔ Beside the old picture there is the body's one colour and nothing else. What lay there before, or a part of the window
+     below, is a rest that was not filled. Say whether it stood still or flickered: one that flickers is one flip buffer.
+   - Read `client copy packets` and `fill packets`: a window that is larger than its surface has its body filled, a packet a row.
 
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).

@@ -184,6 +184,24 @@ fn main(): i64 {
     assert_eq(t_next(cli6t), 0 - 1, "  ...and no release after it");
     assert_eq(t_next(cli6u), 0 - 1, "the window underneath hears nothing");
 
+    # -----------------------------------------------------------------------
+    test_group("route wire — a grip of a maximized window: the client is told that it is maximized no more");
+    var c7 = comp_new();
+    var cli7 = t_client(c7, 100, 100, 400, 300);
+    var w7 = t_win;
+    input_apply(c7, InputAction.IA_MAXIMIZE_FOCUSED, T_SW, T_SH - TITLEBAR_H);
+    assert_eq(t_next(cli7), SETU_CONFIGURE, "Ctrl+F5 asks the client for a size");
+    assert_eq(t_arg(1), T_SW, "  ...the screen's width");
+    assert_eq(t_arg(3), WinState.WS_MAXIMIZED, "  ...maximized");
+    input_ptr_set(T_SW - 2, 300);
+    t_event(c7, bhumi_button_event(1, 1));
+    t_event(c7, bhumi_motion_event(0 - 100, 0));
+    assert_eq(t_next(cli7), SETU_CONFIGURE, "the grip asks for another one");
+    assert_eq(t_arg(0), win_id(w7), "  ...for this window");
+    assert_eq(t_arg(1), T_SW - 100, "  ...as wide as it was pulled");
+    assert_eq(t_arg(3), WinState.WS_NORMAL, "  ...and not maximized");
+    t_event(c7, bhumi_button_event(0, 0));
+
     return assert_summary();
 }
 

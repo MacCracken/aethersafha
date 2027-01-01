@@ -11,7 +11,8 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `sigint`  — two focus_clients, then SIGINT from PID 1 instead of Ctrl+Q: the teardown must run
     (0.17.1 fails it: KILLED by signal 2; with the child's mask reset removed, the clients read SigBlk 2)
   scenario `drag`    — two focus_clients and a USB mouse; the focused window is dragged by its titlebar,
-    then pressed on its left edge (0.17.4: pointer routing moved to src/route.cyr)
+    then pressed on its left edge (0.17.4: pointer routing moved to src/route.cyr). Then its left edge is held once more,
+    and Ctrl+F5 comes while the button is down: it is maximized and stays so. Through 0.19.8 the next motion undid that.
   scenario `silent`  — a focus_client, a `silent_client` (-D AE_SILENT: connects, sends nothing) and a
     `stall_client` (-D AE_STALL: sends CREATE_SURFACE, then nothing). The desktop must keep running: a
     Ctrl+Tab while they are connected is handled, both are disconnected at the 10 s handshake budget (the
@@ -21,7 +22,8 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
     seven checks the scenario had then.
   scenario `gone`    — a `leave_client` (-D AE_LEAVE: presents, runs 6 s, presents a last frame, exits) and a
     focus_client. The window stays with that last frame, its title bar says "(gone)", and the live client's
-    title bar does not change. Through 0.18.2 both title bars read the same after it had gone.
+    title bar does not change. Through 0.18.2 both title bars read the same after it had gone. The desktop waits for its
+    program, and says in the log how that ended.
   scenario `panel`   — two focus_clients and a USB mouse; the focused window is maximized (Ctrl+F5), then the
     panel's right end is clicked, then the window's close button. Through 0.18.3 the panel covered the
     titlebar and the click on the panel closed the window.
@@ -478,6 +480,15 @@ def main():
                 if box2:
                     gesture(box2[0] + 2, box2[1] + 80, LEFT_DX, 0)
                     shot("3-left-edge")
+                box3 = bbox(read_ppm(shots[2]), BRIGHT) if len(shots) > 2 and shots[2] else None
+                if box3:
+                    for step in ((qmp.rel, box3[0] + 2, box3[1] + 80), (qmp.btn, True), (qmp.rel, -20, 0),
+                                 (qmp.chord, "ctrl", "f5"), (qmp.rel, -20, 0)):
+                        step[0](*step[1:])
+                        time.sleep(0.8)
+                    shot("4-maximized-held")
+                    qmp.btn(False)
+                    time.sleep(0.8)
         if scenario == "panel" and shots[0]:
             # 15 px in from the right edge: "Leave" on the panel's middle row, then the close button's middle.
             right = read_ppm(shots[0])[0] - 15
@@ -820,6 +831,12 @@ def main():
                   "left (%.0f%% match)" % (-LEFT_DX, 100 * moved))
         else:
             check(False, "every screendump was taken (the guest died mid-run, or the window was not found)")
+        d = bbox(img[3], BRIGHT) if len(img) > 3 and img[3] else None
+        check(d is not None and d[:2] == (0, PANEL_H + TITLEBAR_H),
+              "Ctrl+F5 with the left edge held maximized it, and the motion after that left it so (its content starts at %s)"
+              % (d[:2] if d else None,))
+        check("a drag or resize ended early -- its window was changed or has gone, frames held:" in flat,
+              "  ...and the log says that the resize was over before the button came up")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "panel":
         img = [read_ppm(p) if p else None for p in shots]
@@ -940,6 +957,8 @@ def main():
         check("LEAVING" not in deltas[0], "the first shot was taken with both clients still there")
         check("LEFT -- exiting" in flat and "hung up -- its window stays, without a connection" in flat,
               "one client presented its last frame and exited, and the compositor kept its window")
+        check(flat.count("a program has ended: leave_client -- Exit 0: it reported no error.") == 1,
+              "  ...and waited for its program, which ended with 0")
         img = [read_ppm(p) if p else None for p in shots]
         dead = bbox(img[1], ORANGE) if len(img) > 1 and img[1] else None
         live = bbox(img[1], BRIGHT) or bbox(img[1], DIM) if dead else None
@@ -976,7 +995,7 @@ def main():
     for line in full.splitlines():
         if any(k in line for k in ("focus_client", "presented surface", "surface refused",
                                    "qemu_init: aethersafha", "KILLED", "SIGINT", "SigBlk", "SIGNALFD",
-                                   "drag started", "drag released", "resize started", "pointer ",
+                                   "drag started", "drag released", "resize started", "ended early", "has ended", "pointer ",
                                    "accepted client", "client connected", "focus cycled", "quit on")):
             print("    " + line.rstrip())
     print("  %s %s (screendumps and montage in %s)" % (

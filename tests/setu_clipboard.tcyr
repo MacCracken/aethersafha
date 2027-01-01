@@ -170,6 +170,10 @@ fn main() {
     setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0xE1), 1);
     cb_frame();
     assert_eq(cb_state, SETU_KEY_DOWN, "and Shift beside Ctrl is Shift");
+    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(0, 0x07), 1);
+    cb_frame();
+    assert_eq(cb_key, 0x07, "a letter that went down before Ctrl is let go");
+    assert_eq(cb_state, 0, "  up, and with no Ctrl: it is no key of the clipboard's");
     cb_focus(2);
     cb_frame();
     cb_key = 0;

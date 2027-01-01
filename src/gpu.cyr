@@ -87,7 +87,7 @@ fn ae_gpu_wp_publish(staged, frame_ok, chrome_on_gpu): i64 {
 # ⚠ `ae_gpu_alpha_chrome` — the third member of the frame plan — is declared in render.cyr beside
 # `ae_gpu_frame_ok` and `ae_gpu_plan_n`, for the same forward-reference reason those two are. It is
 # WRITTEN below by `ae_gpu_frame_plan` and READ by `ae_chrome_on_gpu()`; its banner is at that
-# declaration, and `ae_chrome_on_gpu()`'s states what the 1.56.44 burn showed when it did not exist.
+# declaration, and `ae_chrome_gpu_ready()`'s states what the 1.56.44 burn showed when it did not exist.
 
 # PURE: does a `fw` x `fh` XRGB wallpaper fit one `#86` slot of `slot_max` bytes? -> 1 / 0.
 # ⭐ Split out for the same reason `_bhumi_fbinfo_rc` and `ae_gpu_op_supported` are: this is the whole
@@ -455,14 +455,15 @@ fn ae_gpu_caps_flags(): i64 {
 # way, so the window goes to the CPU, which reads it through `setu_buf_read`, while the pair stands: the frames it is
 # on screen cost that, and the mode stays. The pair ends with a re-attach to another slot or with the window, whose
 # id is never reused. The generation is what makes the first true: slot ids recycle in one table shared by `#71`
-# and `#86`, so an id that left and came back is a new slot, and the plan is all-or-nothing, so a stale refusal would
-# hold the whole desktop on the CPU. A window that keeps re-attaching one slot keeps its generation.
+# and `#86`, so an id that left and came back is a new slot, as is the same id at another size, and the plan is
+# all-or-nothing, so a stale refusal would hold the whole desktop on the CPU. A window that keeps re-attaching one slot
+# at one size keeps its generation.
 # Eight is one per live client row; the oldest entry goes first.
 enum AeGpuRefusedK { AE_GPU_REFUSED_MAX = 8; }
 var ae_gpu_refused_win[8];
 var ae_gpu_refused_gen[8];
 var ae_gpu_refused_next = 0;
-var ae_gpu_refused_n = 0;         # refusals answered, for the one log line and the tests
+var ae_gpu_refused_n = 0;         # refusals answered, for the one log line, the exit report and the tests
 
 fn ae_gpu_refuse_has(id, gen): i64 {
     var i = 0;
@@ -583,17 +584,22 @@ fn ae_gpu_capture_result(): i64 { return ae_gpu_cap_rc; }
 fn ae_gpu_window_admissible(win, fw, fh): i64 {
     if (win_bufid(win) == 0) { return 1; }   # no client buffer: nothing for the GPU to blit
     # ⛔⛔ THE WINDOW MAY BE BIGGER THAN THE BUFFER BEHIND IT. Every bound below checks the window
-    # against the SCREEN, which a maximized window passes trivially — it fits exactly. Nothing here
-    # compared the blit extent to the client's slot, so `sys_gpu_blit_shm` read `win_w x win_h` out
-    # of a buffer holding `buf_w x buf_h` and faulted (2026-08-18: F5 on a 640x384 client asked for
-    # 2560x1416; `cr2=0x12600000`, exit 142). Refusing here routes the frame to the CPU path, which
-    # applies the same guard, until the client re-attaches at the size CONFIGURE asked for.
-    if (win_buf_covers(win) == 0) { return 0; }
-    # ⛔ `#87` AND `#92` TAKE NO STRIDE: both read rows `w * 4` bytes apart (`gpu_blit_shm_sys`, `gpo_slot_bytes`). A
-    # window narrower than its buffer would shear on the GPU, so it goes to the CPU, which walks the buffer's own
-    # rows, until the client re-attaches at the size CONFIGURE asked for.
-    if (win_w(win) != win_buf_w(win)) { return 0; }
-    if (win_buf_stride(win) > 0) { if (win_buf_stride(win) != win_w(win) * 4) { return 0; } }
+    # against the SCREEN, which a maximized window passes trivially — it fits exactly. The copy used to be
+    # `win_w x win_h` out of a buffer holding `buf_w x buf_h`, and it faulted (2026-08-18: F5 on a 640x384
+    # client asked for 2560x1416; `cr2=0x12600000`, exit 142). It is `win_surf_w x win_surf_h` now, over a body that is
+    # filled whole (`rend_body_hidden`), so such a window stays here. An id with no extent behind it does not:
+    # `win_surf_*` answers with the window's size for one, and that is the fault again.
+    if ((win_buf_w(win) < 1) || (win_buf_h(win) < 1)) { return 0; }
+    # ⛔ `#87` AND `#92` TAKE NO STRIDE: both read rows `w * 4` bytes apart (`gpu_blit_shm_sys`, `gpo_slot_bytes`), so a
+    # copy has to be as wide as the buffer's own rows. A window narrower than its buffer would shear on the GPU, so it
+    # goes to the CPU, which walks those rows, until the client re-attaches at the size CONFIGURE asked for. A window
+    # that is only shorter does not: the copy ends early.
+    if (win_buf_w(win) > win_w(win)) { return 0; }
+    if (win_buf_stride(win) > 0) { if (win_buf_stride(win) != win_buf_w(win) * 4) { return 0; } }
+    # ⛔ A SMALLER BUFFER NEEDS THE CHROME ON THE GPU TOO. Beside it one sees this window's body. With the chrome on the
+    # CPU every body goes down with the `#39` band, before the first surface, and a lower window's surface then covers
+    # it.
+    if (win_buf_covers(win) == 0) { if (ae_chrome_gpu_ready() == 0) { return 0; } }
     # ⚠ A SURFACE THE GPU HAS REFUSED stays on the CPU, which can read it, for as long as the pair stands.
     if (ae_gpu_refuse_has(win_id(win), win_buf_gen(win)) == 1) { return 0; }
     var w = win_w(win);
@@ -1627,8 +1633,10 @@ fn ae_gpu_present_frame(comp, fb): i64 {
             # ⚠ NO BOUNDS RE-CHECK HERE. ae_gpu_window_admissible already cleared every window in
             # this frame, on the state this loop reads: nothing mutates a window after the plan. A
             # second, independently-written copy of the same rule is how the two drift apart.
-            var w = win_w(win);
-            var h = win_h(win);
+            # ⛔ THE SURFACE'S EXTENT, NOT THE WINDOW'S. It lies inside the window's rect, which the plan has found on
+            # the screen, and inside the client's slot. Where it is less than the window, the body is already down.
+            var w = win_surf_w(win);
+            var h = win_surf_h(win);
             var dx = win_x(win);
             var dy = win_body_y(win);              # the content sits below the titlebar — see window.cyr
             var wh = (h << 16) | w;

@@ -62,6 +62,28 @@ fn fn_mutates_nothing(lo, hi, name): i64 {
     return 1;
 }
 
+# How many of the `return`s in [lo, hi) are not `s`. ⚠ -1 when there is no `return` at all: nothing was looked at.
+fn fo_returns_but(lo, hi, s): i64 {
+    var n = 0;
+    var bad = 0;
+    var at = fo_find("return ", lo);
+    while ((at >= 0) && (at < hi)) {
+        n = n + 1;
+        if (fo_find(s, at) != at) { bad = bad + 1; }
+        at = fo_find("return ", at + 1);
+    }
+    if (n == 0) { return 0 - 1; }
+    return bad;
+}
+
+# How often `s` stands in [lo, hi).
+fn fo_times(s, lo, hi): i64 {
+    var n = 0;
+    var at = fo_find(s, lo);
+    while ((at >= 0) && (at < hi)) { n = n + 1; at = fo_find(s, at + 1); }
+    return n;
+}
+
 fn main(): i64 {
     alloc_init();
     test_group("frame order — src/main.cyr's loop");
@@ -74,6 +96,8 @@ fn main(): i64 {
     var accept = fo_find("setu_srv_accept(", loop);
     var poll = fo_find("ae_clients_poll(", loop);
     var serve = fo_find("ae_client_serve(", loop);
+    var ended = fo_find("ae_programs_ended(", loop);
+    var leave = fo_find("ae_clients_leave(", loop);
     var plan = fo_find("ae_gpu_frame_plan(", loop);
     var render = fo_find("render_desktop(", loop);
     var present = fo_find("ae_gpu_present_frame(", loop);
@@ -82,12 +106,17 @@ fn main(): i64 {
     assert_eq(fo_lt(accept, poll), 1, "a new connection is taken before the clients are polled");
     assert_eq(fo_lt(poll, serve), 1, "the clients are polled before they are served");
     assert_eq(fo_lt(serve, plan), 1, "every client is served BEFORE the plan");
+    # A program's window can go with it, and which programs have ended is known only when their connections were read.
+    assert_eq(fo_lt(serve, ended), 1, "the programs that have ended are waited for after the serve");
+    assert_eq(fo_lt(ended, leave), 1, "  ...before the Leave panel counts the ones that have not");
+    assert_eq(fo_lt(leave, plan), 1, "  ...and all of that before the plan");
     assert_eq(fo_lt(plan, render), 1, "the plan comes before the render");
     assert_eq(fo_lt(render, present), 1, "the render comes before the present");
     # the plan's verdict stands until the present: nothing here touches a window or a buffer
     assert_eq(fn_mutates_nothing(plan, present, "ae_client_"), 1,
       "no client is served, admitted or retired after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "setu_srv_accept("), 1, "no connection is taken after the plan");
+    assert_eq(fn_mutates_nothing(plan, present, "ae_programs_ended("), 1, "no program is waited for after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "comp_create_window("), 1, "no window is created after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "comp_close_window("), 1, "no window is closed after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "comp_remove_window("), 1, "no window is removed after the plan");
@@ -97,11 +126,62 @@ fn main(): i64 {
     assert_eq(fn_mutates_nothing(plan, present, "win_set_premul("), 1, "no surface changes kind after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "win_set_opacity("), 1, "no window changes opacity after the plan");
     assert_eq(fn_mutates_nothing(plan, present, "rend_fill_by_row_set("), 1, "--rowfill is not switched after the plan");
+    # ...nor the size that says how much of a buffer is copied, and how much of the body is seen beside it
+    assert_eq(fn_mutates_nothing(plan, present, "win_resize("), 1, "no window changes size after the plan");
+    assert_eq(fn_mutates_nothing(plan, present, "input_apply("), 1, "  ...by an action either");
+    # ⚠ Compiled for agnos only, so no host test runs it.
+    test_group("frame order — a launch on agnos gives back what it took");
+    var launch = fo_find("fn ae_client_spawn(", 0);
+    var row = fo_find("ae_launch_row(", launch);
+    var mint = fo_find("sys_chan_mint(", launch);
+    var endow = fo_find("sys_chan_endow(", launch);
+    var spawn = fo_find("sys_spawn_path_env(", launch);
+    var gone = fo_find("ae_conn_close(give)", spawn);
+    var placed = fo_find("ae_client_placed(", launch);
+    assert_eq(fo_lt(row, mint), 1, "the row is taken before there is a channel");
+    assert_eq(fo_lt(mint, endow), 1, "  ...the channel before its end is promised");
+    assert_eq(fo_lt(endow, spawn), 1, "  ...and that before the program starts");
+    assert_eq(fo_lt(gone, fo_find("if (pk < 0)", spawn)), 1, "the end that was given away is closed, started or not");
+    assert_eq(fo_lt(gone, placed), 1, "  ...and only then is the program on its row");
+    # ⛔ THE WAYS OUT WHERE IT FAILED. A row or a channel end kept by one of them is gone for the session, and after
+    # eight of those no program starts any more. Three ways: no channel, no promise, no program.
+    var refused = fo_find("if (row < 0) { return 0; }", row);
+    assert_eq(fo_lt(row, refused), 1, "with no row to give there is nothing to give back");
+    assert_eq(fo_lt(refused, mint), 1, "  ...and that is asked before there is a channel");
+    var after = refused + strlen("if (row < 0) { return 0; }");
+    assert_eq(fo_returns_but(after, placed, "return ae_client_unplace(row);"), 0,
+      "every later failure gives the row back");
+    assert_eq(fo_times("return ", after, placed), 3, "  ...and there are three");
+    var failed = fo_find("if (pk < 0)", spawn);
+    assert_eq(fo_times("ae_conn_close(mine)", mint, endow), 0, "where there is no channel there is no end to close");
+    assert_eq(fo_times("ae_conn_close(mine)", endow, spawn), 1, "where the promise fails the desktop's end is closed");
+    assert_eq(fo_times("ae_conn_close(give)", endow, spawn), 1, "  ...and the one that was to be given");
+    assert_eq(fo_lt(spawn, failed), 1, "whether it started is asked");
+    assert_eq(fo_times("ae_conn_close(mine)", spawn, failed), 0, "  ...before the desktop's end is touched");
+    assert_eq(fo_times("ae_conn_close(mine)", failed, placed), 1,
+      "where the program did not start that end is closed too");
     test_group("frame order — the fill counters and their switch are wired");
     assert_eq(fo_lt(fo_find("rend_fill_by_row_set(", 0), loop), 1, "--rowfill is applied before the loop");
     assert_gt(fo_find("ft_gpu_commit(", present), 0, "each frame's counts are closed after its present");
     assert_eq(fo_lt(serve, fo_find("ft_reset(", loop)), 1, "the means start over where a client is served");
     assert_eq(fo_lt(fo_find("ft_reset(", loop), plan), 1, "  ...and before the plan, so its first frame counts whole");
+    assert_gt(fo_find("println_int(ae_gpu_refused_n)", present), 0, "the refused copies are in the exit report");
+
+    # ⛔ THE COPY OF A CLIENT'S SURFACE IS AS LARGE AS THE SURFACE, never as the window, which is larger after every
+    # resize. `ae_gpu_present_frame` is compiled for agnos and runs only with an AMD GPU, so its shape is read here. It
+    # is the last function of its file.
+    test_group("frame order — the GPU copies a client's surface at the surface's size");
+    fo_src = file_read_whole("src/gpu.cyr", &fo_len);
+    assert_neq(fo_src, 0, "src/gpu.cyr could be read");
+    if (fo_src == 0) { return assert_summary(); }
+    fo_blank(fo_src, fo_len);
+    var pf = fo_find("fn ae_gpu_present_frame(", 0);
+    assert_gt(pf, 0, "the present is found");
+    assert_eq(fo_find("\nfn ", pf), 0 - 1, "  ...and no function follows it");
+    assert_gt(fo_find("win_surf_w(", pf), 0, "it takes the surface's width");
+    assert_gt(fo_find("win_surf_h(", pf), 0, "  ...and its height");
+    assert_eq(fo_find("win_w(", pf), 0 - 1, "  ...and never the window's");
+    assert_eq(fo_find("win_h(", pf), 0 - 1, "  ...neither of them");
     return assert_summary();
 }
 

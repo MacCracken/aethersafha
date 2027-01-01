@@ -37,6 +37,18 @@ fn t_press_at(comp, x, y): i64 {
 fn t_release(comp): i64 { return route_pointer(comp, bhumi_button_event(0, 0), T_SW, T_SH); }
 fn t_move(comp, dx, dy): i64 { return route_pointer(comp, bhumi_motion_event(dx, dy), T_SW, T_SH); }
 
+# What a chord does, without the key.
+fn t_act(comp, a): i64 { return input_apply(comp, a, T_SW, T_SH - TITLEBAR_H); }
+
+# The rect and the state of `w`, in five assertions.
+fn t_is(w, x, y, wid, h, state, what): i64 {
+    assert_eq(win_x(w), x, what);
+    assert_eq(win_y(w), y, "    y");
+    assert_eq(win_w(w), wid, "    w");
+    assert_eq(win_h(w), h, "    h");
+    return assert_eq(win_state(w), state, "    state");
+}
+
 fn main(): i64 {
     alloc_init();
 
@@ -174,6 +186,46 @@ fn main(): i64 {
     route_key(ck, bhumi_key_event(1, 0xE0));
     assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_CHORD, "in front of it one that did not ask");
     route_key(ck, bhumi_key_event(0, 0xE0));
+
+    # -----------------------------------------------------------------------
+    # ⛔ A client repeats a key until it hears that it is up. Typing fast and going on to a chord left the last letter
+    # running.
+    test_group("route — a release is a window's when its press was, also while Ctrl is held");
+    var kl = 0xE0;
+    while (kl <= 0xE4) {
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_KEY_TO_FOCUSED, "d goes down");
+        route_key(ck, bhumi_key_event(1, kl));
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "  it repeats under Ctrl: swallowed");
+        assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and its release is not");
+        assert_eq(route_out_x(0), 0x07, "  ...that key's");
+        assert_eq(route_out_val(0), 0, "  ...going up");
+        assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "  ...once");
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "pressed under Ctrl it is a chord");
+        assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "  ...and so is that release");
+        route_key(ck, bhumi_key_event(0, kl));
+        kl = kl + 4;
+    }
+    # Every usage has a bit of its own: 0x3F and 0x40 are the last of one word and the first of the next.
+    route_key(ck, bhumi_key_event(1, 0x3F));
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x40)), RouteAct.RA_CHORD, "F7 never went down as the window's");
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x00)), RouteAct.RA_CHORD, "  ...nor usage 0");
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x3F)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and F6 did");
+    route_key(ck, bhumi_key_event(0, 0xE0));
+    # A press that no window got owes nobody a release.
+    var cn = comp_new();
+    route_key(cn, bhumi_key_event(1, 0x07));
+    route_key(cn, bhumi_key_event(1, 0xE0));
+    comp_create_window(cn, 10, 10, 200, 100, "N");
+    assert_eq(route_key(cn, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD,
+      "pressed with no window, let go with one: a chord's");
+    route_key(cn, bhumi_key_event(0, 0xE0));
+    lnch_openp();
+    route_key(cn, bhumi_key_event(1, 0x07));
+    lnch_close();
+    route_key(cn, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(cn, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "a letter typed into the launcher: the same");
+    route_key(cn, bhumi_key_event(0, 0xE0));
 
     # -----------------------------------------------------------------------
     test_group("route — Rust's drag_workflow: the window follows the pointer, then stops");
@@ -432,8 +484,13 @@ fn main(): i64 {
     assert_eq(route_out_kind(0), RouteAct.RA_BEGIN_DRAG, "B's titlebar press begins a drag");
     assert_eq(route_out_win(0), win_id(wa2), "  ...of B");
     comp_close_window(cx, win_id(wa2));
-    assert_eq(t_move(cx, 10, 10), 2, "the next motion routes as any motion does");
-    assert_eq(route_drag_id(), 0, "  ...and finds B gone, so the drag is over");
+    assert_eq(t_move(cx, 10, 10), 3, "the next motion finds B gone, and routes as any motion does");
+    assert_eq(route_out_kind(0), RouteAct.RA_END_INTERACTIVE, "  ...it says that the drag is over");
+    assert_eq(route_out_win(0), win_id(wa2), "  ...B's");
+    assert_eq(route_out_x(0), Deco.DECO_TITLEBAR, "  ...by the titlebar");
+    assert_eq(route_out_y(0), 1, "  ...and not by a release");
+    assert_eq(route_out_btn(0), 0, "  ...so it names no button");
+    assert_eq(route_drag_id(), 0, "  ...and it is");
     assert_eq(win_x(wa), 100, "A, now under the pointer, is not dragged in B's place");
     assert_eq(win_y(wa), 100, "  ...in either axis");
     assert_eq(t_release(cx), 1, "the release yields one outcome");
@@ -444,7 +501,8 @@ fn main(): i64 {
     comp_close_window(cx, ida);
     t_move(cx, 0 - 30, 0);
     assert_eq(route_resize_id(), 0, "A is gone: the resize is over");
-    assert_eq(route_out_n(), 1, "  ...and the motion is a pointer move alone");
+    assert_eq(route_out_n(), 2, "  ...and the motion yields that and a pointer move, nothing for a client");
+    assert_eq(route_out_x(0), Deco.DECO_RESIZE_L, "  ...naming the grip");
     assert_eq(t_release(cx), 1, "the release yields one outcome");
     assert_eq(route_out_kind(0), RouteAct.RA_NONE, "  ...nobody's");
     var wc = comp_create_window(cx, 100, 100, 300, 200, "C");
@@ -452,7 +510,106 @@ fn main(): i64 {
     comp_close_window(cx, win_id(wc));
     assert_eq(t_release(cx), 1, "released with no motion after its window closed");
     assert_eq(route_out_kind(0), RouteAct.RA_END_INTERACTIVE, "  ...the release still ends the gesture");
+    assert_eq(route_out_y(0), 0, "  ...as a release does");
     assert_eq(route_drag_id(), 0, "  ...and clears it");
+
+    # -----------------------------------------------------------------------
+    # ⛔ Each motion works the rect out from the press, so what somebody else did to the window meanwhile was undone.
+    test_group("route — a window that something else changed ends the gesture, and stays as it was changed");
+    var MAX = WinState.WS_MAXIMIZED;
+    var NOR = WinState.WS_NORMAL;
+    var cv = comp_new();
+    var wv = comp_create_window(cv, 50, 50, 400, 300, "D");
+    t_press_at(cv, 70, 60);
+    t_move(cv, 10, 10);
+    t_is(wv, 60, 60, 400, 300, NOR, "a drag");
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_is(wv, 0, 26, 800, 544, MAX, "maximized by Ctrl+F5 in it");
+    t_move(cv, 10, 10);
+    assert_eq(route_out_kind(0), RouteAct.RA_END_INTERACTIVE, "the next motion ends the drag");
+    assert_eq(route_out_win(0), win_id(wv), "  ...of that window");
+    assert_eq(route_out_y(0), 1, "  ...because it changed");
+    t_is(wv, 0, 26, 800, 544, MAX, "  ...and leaves it maximized");
+    assert_eq(route_drag_id(), 0, "the gesture is over");
+    t_move(cv, 10, 10);
+    assert_eq(route_out_kind(0), RouteAct.RA_POINTER_MOVE, "the one after is a motion like any other");
+    t_is(wv, 0, 26, 800, 544, MAX, "  ...and leaves it as well");
+    assert_eq(t_release(cv), 1, "the release yields one outcome");
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "  ...nobody's: the press was the compositor's");
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_is(wv, 60, 60, 400, 300, NOR, "Ctrl+F5 puts it back where the drag had it");
+
+    # The defect that was reported: WS_MAXIMIZED, on the rect of the press.
+    t_press_at(cv, 60 + 400 - 2, 200);
+    assert_eq(route_out_kind(0), RouteAct.RA_BEGIN_RESIZE, "a resize");
+    t_move(cv, 20, 0);
+    t_is(wv, 60, 60, 420, 300, NOR, "  ...wider");
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    comp_retire_clear();
+    t_move(cv, 0 - 30, 0);
+    t_is(wv, 0, 26, 800, 544, MAX, "maximized in it, it stays maximized");
+    assert_eq(comp_retire_valid(), 0, "  ...and the motion that finds out does no part of a step");
+    assert_eq(route_resize_id(), 0, "  ...the resize is over");
+    t_release(cv);
+
+    t_press_at(cv, 300, 40);
+    assert_eq(route_out_kind(0), RouteAct.RA_BEGIN_DRAG, "a drag of the maximized window");
+    t_move(cv, 5, 5);
+    assert_eq(route_drag_id(), win_id(wv), "  ...which does not move, and that is no change");
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_move(cv, 5, 5);
+    t_is(wv, 60, 60, 420, 300, NOR, "restored in it, it is not dragged from there");
+    t_release(cv);
+
+    t_press_at(cv, 80, 70);
+    t_act(cv, InputAction.IA_MOVE_RIGHT);
+    t_move(cv, 1, 0);
+    t_is(wv, 100, 60, 420, 300, NOR, "moved by Ctrl+F8 in a drag, it is where that put it");
+    t_release(cv);
+    t_press_at(cv, 120, 70);
+    t_act(cv, InputAction.IA_MINIMIZE_FOCUSED);
+    t_move(cv, 50, 50);
+    t_is(wv, 100, 60, 420, 300, WinState.WS_MINIMIZED, "put away in a drag, it is not dragged where nobody sees it");
+    t_release(cv);
+    comp_focus(cv, 0);
+
+    test_group("route — what does not end a gesture");
+    t_press_at(cv, 120, 70);
+    comp_create_window(cv, 10, 400, 100, 60, "new");
+    t_move(cv, 7, 0);
+    t_is(wv, 107, 60, 420, 300, NOR, "another window that comes and takes the focus");
+    t_move(cv, 0 - 5000, 0);
+    t_move(cv, 5, 0);
+    assert_eq(route_drag_id(), win_id(wv), "the edge of the screen that holds it");
+    t_move(cv, 300, 0);
+    var twice = win_x(wv);
+    comp_focus(cv, comp_find_by_id(cv, win_id(wv)));
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_act(cv, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_move(cv, 3, 0);
+    t_is(wv, twice + 3, 60, 420, 300, NOR, "Ctrl+F5 twice between two motions, which changes nothing");
+    assert_eq(t_release(cv), 1, "and the release ends it");
+    assert_eq(route_out_kind(0), RouteAct.RA_END_INTERACTIVE, "  ...as ever");
+
+    # -----------------------------------------------------------------------
+    # ⛔ The grip sized it and left WS_MAXIMIZED, so the next Ctrl+F5 "restored" it and threw the new size away.
+    test_group("route — the grip of a maximized window: it is maximized no more");
+    var cw = comp_new();
+    var ww = comp_create_window(cw, 50, 50, 400, 300, "M");
+    t_act(cw, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_press_at(cw, 798, 300);
+    assert_eq(route_out_x(0), Deco.DECO_RESIZE_R, "its right grip");
+    t_move(cw, 50, 0);
+    t_is(ww, 0, 26, 800, 544, MAX, "pulled past the edge of the screen nothing changes");
+    t_move(cw, 0 - 101, 0);
+    t_is(ww, 0, 26, 700, 544, NOR, "pulled in, it has a size of its own");
+    t_move(cw, 0 - 50, 0);
+    t_is(ww, 0, 26, 650, 544, NOR, "  ...and the resize goes on: the state is what the step itself left");
+    t_release(cw);
+    t_act(cw, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_is(ww, 0, 26, 800, 544, MAX, "Ctrl+F5 maximizes it again");
+    t_act(cw, InputAction.IA_MAXIMIZE_FOCUSED);
+    t_is(ww, 0, 26, 650, 544, NOR, "  ...and once more: back to the size that the grip gave it");
 
     # -----------------------------------------------------------------------
     # U lies under T, and T's close button sits over U's content.

@@ -130,7 +130,7 @@ fix.
     font had no `…` glyph and drew a blank cell there; the port draws the glyph. The 64-cell cap cuts the
     same way. (0.17.1 measured captions in bytes and cut with ASCII `...` until kashi had the glyph.)
   - A window whose client has gone ends its caption in ` (gone)` (0.18.3, `rend_gone_caption`). Rust drew the title alone.
-    The window is kept and its client can say nothing more, so the desktop says it. The title is cut to make room, never
+    Where the window is kept, its client can say nothing more, so the desktop says it. The title is cut to make room, never
     the mark; too narrow a window shows `(gone)`, or `gone`, and below 108 px the buttons cover some of that, as they do a
     title. The box also ends at the screen's right edge. A live window's caption is unchanged.
 - **Text is UTF-8, one cell per scalar** (0.17.2, `src/utf8.cyr`, kashi 1.1.0's Unicode→CP437 map). As in
@@ -221,6 +221,8 @@ fix.
     drop the frame. This predates 0.17.4 but was never recorded.
   - The grips are 6 px strips over the content's outer pixels; the left and right strips run the full
     height. Rust's border was 1 px and started below the title bar. T / TL / TR stay retired (ADR 0004).
+  - **A window that something else moves, sizes, maximizes or puts away ends the gesture** (0.19.9), and what that did
+    stands. Rust had no key that could. A maximized window that a grip sizes is maximized no more; Rust kept the state.
   - Buttons are routed as press AND release. The release of a press the compositor took (title bar,
     buttons, a grip) goes to no client, and a grip press is never forwarded. Rust's border press only
     began a resize.
@@ -228,7 +230,7 @@ fix.
     move focus. Rust's right click carried the screen point anywhere on the surface; its middle button
     did nothing.
   - Keys under the chrome modifier are claimed by the compositor (the Super-key plan). Rust sent every
-    key to the focused window.
+    key to the focused window. The release of a key that went down before the modifier is a window's still (0.19.9).
 - **Workspaces and window state** (0.17.4): four default workspaces, as in Rust. Differences:
   - The compositor holds no output rect. Callers pass the screen bounds, so `with_resolution` and
     `custom_resolution` are re-expressed as maximize-to-bounds.
@@ -283,14 +285,22 @@ fix.
     it was given a surface id; a half-made window is removed and focus handed on.
   - **The table is 8 rows.** A ninth connection is accepted and closed at once until a row frees up.
   - **A closed window ends its row.** A client that ignores SETU_CLOSE is disconnected 2 s after its window
-    leaves the desktop (`AE_CLOSE_BUDGET_MS`, 0.18.2), so it cannot hold a row for ever.
+    leaves the desktop (`AE_CLOSE_BUDGET_MS`, 0.18.2; on agnos too since 0.19.9), so it cannot hold a row for ever.
+- **When a window goes by itself** (0.19.9). Rust had no handling of a client that goes (ADR 0002 lists it as owed). A
+  window goes when its client sends SETU_CLOSE for it, on both targets, or when its connection ended and the program behind it
+  exited with 0, on agnos, where the desktop started that program and can ask. Any other end keeps the window, marked, and on
+  agnos raises a notice with the exit code or the signal. ⚠ Closing at any end of file would have been simpler and would hide
+  every crash; what a window showed last is worth keeping only where the program did not mean to stop. Not told on Linux,
+  where which program a connection belongs to is not known. The desktop ends no program: one that will not go runs on without a
+  window.
 - **At most 16 client windows** (0.18.2, `AE_CLIENT_WIN_MAX`, both targets). Rust had no cap. A client that hangs
-  up keeps its window, with its last pixels and no connection, so without a cap a loop of connect, present and
+  up can keep its window, with its last pixels and no connection, so without a cap a loop of connect, present and
   hang up slowed every frame without limit. The 17th evicts the window whose client went first, silently; a
   surface is refused with -9 only when all 16 are live. A window with no client stops re-reading its buffer.
-- **A placed client that has presented is retired at its first end of file** (0.18.3, agnos). Until then every error of a
-  placed client was retried 200 times, since it may still be starting. One that has presented has started, and its
-  channel answers the same on every later read. Other errors, and a client that has not presented, keep the 200.
+- **A placed client is retired at its first end of file** (0.18.3, agnos; since 0.19.9 also one that has not presented). Until
+  then every error of a placed client was retried 200 times, since it may still be starting. The other end of a channel does not
+  open again, so that answer is the same on every later read. Other errors keep the 200, and then the desktop closes its end
+  (0.19.9). A placed row is free again like an accepted one, so eight programs run at once and not eight in a session.
 - **A window appears at its first COMMIT** (0.17.6, both targets). The window minted at CREATE_SURFACE has
   an id but is not drawn, hit-tested or focused until its first committed ATTACH, and then appears at its
   final place with its buffer. That removes the empty frame at (0, 0) and a focus theft, and focus goes

@@ -107,8 +107,9 @@ fn main() {
     assert_eq(setu_hs_action(0, SETU_COMMIT), SetuHsAct.HS_BAD, "state 0 + commit is a protocol error");
     assert_eq(setu_hs_action(1, SETU_CREATE_SURFACE), SetuHsAct.HS_BAD, "state 1 + create_surface is a protocol error");
     assert_eq(setu_hs_action(2, SETU_CREATE_SURFACE), SetuHsAct.HS_BAD, "state 2 + create_surface is a protocol error");
-    assert_eq(setu_hs_action(1, SETU_CLOSE), SetuHsAct.HS_BAD, "state 1 + close is not a handshake record");
-    assert_eq(setu_hs_action(2, SETU_CLOSE), SetuHsAct.HS_BAD, "state 2 + close is not a handshake record");
+    assert_eq(setu_hs_action(0, SETU_CLOSE), SetuHsAct.HS_BAD, "state 0 + close: there is no surface to close");
+    assert_eq(setu_hs_action(1, SETU_CLOSE), SetuHsAct.HS_CLOSE, "state 1 + close: the client gives its surface up");
+    assert_eq(setu_hs_action(2, SETU_CLOSE), SetuHsAct.HS_CLOSE, "state 2 + close: the same");
     # ⛔⛔ STATE 3 IS NOT TERMINAL — THIS ASSERTION USED TO SAY IT WAS.
     # It read `assert_eq(setu_hs_action(3, SETU_COMMIT), HS_BAD, "already done -> no action")`, and
     # the whole state fell through to HS_BAD. That looked right because a committed client keeps its
@@ -126,8 +127,7 @@ fn main() {
       "state 3 + commit -> skip, nothing new is being asked for");
     assert_eq(setu_hs_action(3, SETU_CREATE_SURFACE), SetuHsAct.HS_BAD,
       "state 3 + create_surface is still a protocol error");
-    assert_eq(setu_hs_action(3, SETU_CLOSE), SetuHsAct.HS_BAD,
-      "state 3 + close is still not a handshake record");
+    assert_eq(setu_hs_action(3, SETU_CLOSE), SetuHsAct.HS_CLOSE, "state 3 + close: a client closes its own window");
 
     # -----------------------------------------------------------------------
     test_group("setu handshake — a lossless stream completes");

@@ -649,8 +649,8 @@ fn comp_client_make_room(c): i64 {
 # Everything the compositor itself holds is reclaimed when its process dies; everything its SPAWNED
 # CHILDREN hold is not, because they do not die. A `--clients` probe run or an Esc quit therefore left
 # puka, puka's own agnsh and crab **alive forever**, each holding a `#97` channel end, an `#86`
-# GPU-visible shm slot and a row in a process table that has exactly **16** of them
-# (`agnos/kernel/core/proc.cyr:275`). Relaunching the desktop a few times marches that count to the cap,
+# GPU-visible shm slot and a row in a process table that had exactly **16** of them (48 since agnos
+# 1.58.0, `PROC_MAX`). Relaunching the desktop a few times marches that count to the cap,
 # after which `proc_alloc_slot` refuses every spawn and the desktop comes up hosting NOTHING.
 #
 # ⭐ THE RELEASE MECHANISM ALREADY EXISTS AND IS PROVEN — this is the same `SETU_CLOSE` (kind 7) that

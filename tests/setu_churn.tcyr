@@ -530,8 +530,7 @@ fn main(): i64 {
     comp_retire_clear();
     sys_close(scli);
     ch_frame(sc, 1001);
-    assert_eq(load64(&chan_fail + srow * 8), 1, "the first end of file is one failure");
-    assert_eq(load64(&chan_dead + srow * 8), 1, "and it is final: a client that has presented is not starting up");
+    assert_eq(load64(&chan_dead + srow * 8), 1, "the first end of file is final");
     assert_gt(win_gone(swin), 0, "its window counts as one whose client went, now, not 199 frames from now");
     assert_eq(win_bufid(swin), 0, "the window stops naming the buffer");
     assert_eq(comp_retire_valid(), 1, "and its rect is owed the two frames that clear it from both buffers");
@@ -568,7 +567,6 @@ fn main(): i64 {
     # -----------------------------------------------------------------------
     # ⛔ A drain that applied a commit returned before the reset, so a client that presents between errors
     # never had its count cleared: "200 in a row" was 200 in the whole run.
-    # ⚠ Before the groups that fill the table: placed rows append, and are never reused.
     test_group("setu churn — a placed row's failures are consecutive: a present ends the run of them");
     var fc = comp_new();
     var fbuf = ch_buf(64, 64, 0x00607080);

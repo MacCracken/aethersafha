@@ -55,6 +55,22 @@ fn st_stamp(cap, ox, oy, w, h): i64 {
     return 0;
 }
 
+# `ae_st_rest_is_body` for the 64x64 surface in its 80x80 body at the usual place.
+fn st_rest(cap, body): i64 {
+    return ae_st_rest_is_body(cap, ST_CAPW, AE_ST_MARGIN, AE_ST_MARGIN, AE_ST_SURF_W, AE_ST_SURF_H,
+      AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW, body);
+}
+
+# The same with the one pixel (x, y) of the body wrong, and right again after.
+fn st_rest_with(cap, body, x, y): i64 {
+    var at = cap + ((AE_ST_MARGIN + y) * ST_CAPW + AE_ST_MARGIN + x) * 4;
+    var was = load32(at) & 0xFFFFFFFF;
+    store32(at, ST_POISON);
+    var r = st_rest(cap, body);
+    store32(at, was);
+    return r;
+}
+
 fn main() {
     alloc_init();
 
@@ -211,6 +227,59 @@ fn main() {
     assert_eq(ae_st_far_verdict(1, 0, 0 - 1, 0), 77, "the capture could not be read: not a pass");
     assert_eq(ae_st_far_verdict(0, 0 - 99, 0 - 1, 1), 77,
       "a stale sentinel on a refused frame proves nothing either way");
+
+    # ── A window that has grown past its surface ────────────────────────────
+    # The picture: the 64x64 bands in the corner of an 80x80 body, and nothing but the body's colour beside them.
+    test_group("selftest oracle — the rest of a window that is larger than its surface is all body");
+    var BODY = 0x001A2B3C;
+    var gw = AE_ST_SURF_W + AE_ST_GROW;
+    var gh = AE_ST_SURF_H + AE_ST_GROW;
+    var grown = st_new_capture();
+    var gy = 0;
+    while (gy < gh) {
+        var gx = 0;
+        while (gx < gw) {
+            store32(grown + ((AE_ST_MARGIN + gy) * ST_CAPW + AE_ST_MARGIN + gx) * 4, 0xFF000000 | BODY);
+            gx = gx + 1;
+        }
+        gy = gy + 1;
+    }
+    st_stamp(grown, AE_ST_MARGIN, AE_ST_MARGIN, AE_ST_SURF_W, AE_ST_SURF_H);
+    assert_eq(ae_st_check_bands(grown, ST_CAPW, AE_ST_MARGIN, AE_ST_MARGIN), 0, "the bands are where they were");
+    assert_eq(st_rest(grown, BODY), 1, "and the rest is the body's colour, whatever its byte 3");
+    assert_eq(st_rest(grown, 0xFF000000 | BODY), 1, "  ...also when the colour that is asked for has one");
+    assert_eq(st_rest(grown, BODY + 1), 0, "another colour is not");
+    # One pixel is enough, in every part of the rest and in both of its far corners.
+    assert_eq(st_rest_with(grown, BODY, 64, 0), 0, "one wrong pixel at the top of the right strip");
+    assert_eq(st_rest_with(grown, BODY, 79, 63), 0, "  ...at the bottom of it, in the last column");
+    assert_eq(st_rest_with(grown, BODY, 0, 64), 0, "  ...at the left of the strip below");
+    assert_eq(st_rest_with(grown, BODY, 63, 79), 0, "  ...in its last row");
+    assert_eq(st_rest_with(grown, BODY, 64, 64), 0, "  ...at the inner end of the corner they share");
+    assert_eq(st_rest_with(grown, BODY, 79, 79), 0, "  ...and at the outer end");
+    # What is not the rest is not looked at: the surface's own pixels, and the desktop around the window.
+    assert_eq(st_rest_with(grown, BODY, 63, 63), 1, "a pixel of the surface is the band check's");
+    assert_eq(st_rest_with(grown, BODY, 80, 40), 1, "one beside the window is the desktop's");
+    assert_eq(st_rest_with(grown, BODY, 40, 80), 1, "  ...as is one below it");
+
+    test_group("selftest oracle — what overwrites the capture is no answer to any check");
+    ae_st_poison(AE_ST_POISON);
+    assert_eq(ae_st_px(&ae_st_cap, 0, 0, ST_CAPW), AE_ST_POISON, "the first pixel is overwritten");
+    assert_eq(ae_st_px(&ae_st_cap, ST_CAPW - 1, ST_CAPH - 1, ST_CAPW), AE_ST_POISON, "  ...and the last");
+    assert_eq(ae_st_is_sentinel(AE_ST_POISON), 0, "it is no sentinel");
+    assert_neq(ae_st_check_bands(&ae_st_cap, ST_CAPW, AE_ST_MARGIN, AE_ST_MARGIN), 0,
+      "a readback that wrote nothing fails the bands");
+    assert_eq(st_rest(&ae_st_cap, BODY), 0, "  ...and the rest");
+
+    test_group("selftest — a frame with a larger window passes only if every step of it ran");
+    assert_eq(ae_st_grow_ok(0, 1, 1, 0, 0, 0, 1), 1, "overwritten, planned, presented, captured, read, right: passes");
+    assert_eq(ae_st_grow_ok(0 - 1, 1, 1, 0, 0, 0, 1), 0,
+      "not overwritten: the slot still holds the frame before, which is right");
+    assert_eq(ae_st_grow_ok(0, 0, 1, 0, 0, 0, 1), 0, "the plan sent it to the CPU: not a pass");
+    assert_eq(ae_st_grow_ok(0, 1, 0, 0, 0, 0, 1), 0, "the hardware refused it: not a pass");
+    assert_eq(ae_st_grow_ok(0, 1, 1, 0 - 99, 0, 0, 1), 0, "the capture hook never ran: not a pass");
+    assert_eq(ae_st_grow_ok(0, 1, 1, 0, 0 - 1, 0, 1), 0, "the capture could not be read: not a pass");
+    assert_eq(ae_st_grow_ok(0, 1, 1, 0, 0, 3, 1), 0, "a band is wrong");
+    assert_eq(ae_st_grow_ok(0, 1, 1, 0, 0, 0, 0), 0, "the rest is not the body's colour");
 
     return assert_summary();
 }

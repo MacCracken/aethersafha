@@ -12,6 +12,9 @@
 # ⭐ A RESTART WAITS FOR THE PROGRAMS, and quitting does not: after a quit they still run, and close in their own time. When
 # the machine goes they are cut off, so they get up to LV_WAIT_MS to end by themselves. Enter goes on without the rest, and
 # Esc stays: what has closed by then is closed, the others were asked and may still go.
+# ⚠ Until something is chosen it names the WINDOWS that will close, and counts the programs that run without one. While
+# it waits it names the PROGRAMS that it waits for (children.cyr): one that has closed its window and is still saving has
+# no window, and is what the wait is for. Both are the same number of programs.
 #
 # ⚠ Restart and power off are there on agnos only. On Linux this is a program among others: turning the machine off is for
 # its init, which knows what else is running. `reboot(2)` from here would go past it.
@@ -22,6 +25,7 @@
 include "src/input.cyr"
 include "src/launcher.cyr"
 include "src/winlist.cyr"
+include "src/children.cyr"
 
 enum LvState { LV_SHUT = 0; LV_OPEN = 1; LV_WAIT = 2; LV_GO = 3; }
 enum LvAct { LV_QUIT = 0; LV_RESTART = 1; LV_OFF = 2; }
@@ -171,6 +175,31 @@ fn lv_running(comp): i64 {
     return n;
 }
 
+# How many programs it speaks of. ⛔ While it waits that is the number the wait goes by, or it would say that every
+# program has closed and go on waiting. ⛔ And before that it is the number the wait WOULD go by: of the windows alone it
+# would say that no program is running, and a restart would then wait for one.
+# ⭐ On agnos a window with a client always has a program in the table, so the larger of the two is the programs, and
+# what it is more than the windows is how many run with no open window. ⚠ On Linux a client that connected by itself has
+# a window and is not in the table, so that can be too few there, and never too many.
+fn lv_count(comp): i64 {
+    var n = ae_spawn_live();
+    if (lv_state != LvState.LV_OPEN) { return n; }
+    var w = lv_running(comp);
+    if (w > n) { return w; }
+    return n;
+}
+
+# The rows that it has for the programs: one for each that is named, and one for the rest. ⚠ With no window to name, the
+# line over them says all there is.
+fn lv_lines(comp): i64 {
+    var n = lv_count(comp);
+    var named = n;
+    if (lv_state == LvState.LV_OPEN) { named = lv_running(comp); }
+    if (named == 0) { return 0; }
+    if (named > LV_NAMES) { named = LV_NAMES; }
+    return named + (n > named);
+}
+
 # ---- drawing ------------------------------------------------------------------------------------------------------------
 
 # The number `n` and then `s` into `dst`. -> the bytes.
@@ -180,10 +209,14 @@ fn lv__count(dst, n, s): i64 {
     return k + strlen(s);
 }
 
-# What is said of the programs, into `dst` (48 bytes).
-fn lv_says(dst, n): i64 {
+# What is said of the `n` programs, `w` of them with a window, into `dst` (48 bytes).
+fn lv_says(dst, n, w): i64 {
     if (lv_state == LvState.LV_OPEN) {
         if (n == 0) { return memcpy(dst, "No program is running.", 23); }
+        if (w == 0) {
+            if (n == 1) { return memcpy(dst, "1 program runs with no open window.", 36); }
+            return lv__count(dst, n, " programs run with no open window.");
+        }
         if (n == 1) { return memcpy(dst, "This program will close:", 25); }
         memcpy(dst, "These ", 6);
         return lv__count(dst + 6, n, " programs will close:");
@@ -194,12 +227,12 @@ fn lv_says(dst, n): i64 {
     return lv__count(dst + 6, n, " have not closed yet:");
 }
 
-# Its height with `n` programs running: the choices (or what was chosen), the programs, and what the keys do.
-fn lv_height(n): i64 {
+# Its height with `lines` rows for the programs: the choices (or what was chosen), the line over the programs, those,
+# and what the keys do.
+fn lv_height(lines): i64 {
     var top = lv_rows();
     if (lv_state != LvState.LV_OPEN) { top = 1; }
-    if (n > LV_NAMES) { n = LV_NAMES + 1; }
-    return 2 * LV_PAD + (top + 1 + n + 1) * LV_ROW_H + 2 * (2 * LV_GAP + 1);
+    return 2 * LV_PAD + (top + 1 + lines + 1) * LV_ROW_H + 2 * (2 * LV_GAP + 1);
 }
 
 # ⭐ THE CHOICES ARE AT THE TOP, over what they close: a program that ends meanwhile makes the list shorter, and no choice
@@ -210,7 +243,8 @@ fn lv_top(sh): i64 { return PANEL_H + (sh - PANEL_H) / 8; }
 # rows that were owed on a frame are painted on the two after it as well, one for each buffer (rend_band_compute).
 fn lv_owed(fb, comp): i64 {
     if (lv_is_open() == 0) { return 0; }
-    return comp_retire_add((bhumi_fb_width(fb) - LV_W) / 2, lv_top(bhumi_fb_height(fb)), LV_W, lv_height(lv_running(comp)));
+    var x = (bhumi_fb_width(fb) - LV_W) / 2;
+    return comp_retire_add(x, lv_top(bhumi_fb_height(fb)), LV_W, lv_height(lv_lines(comp)));
 }
 
 fn lv__rule(fb, x, y, c): i64 { return fill_rect(fb, x + LV_PAD, y + LV_GAP, LV_W - 2 * LV_PAD, 1, c); }
@@ -223,11 +257,13 @@ fn render_leave(fb, comp): i64 {
     var mute = ae_bhumi(rupa_theme_mute(th));
     var line = ae_bhumi(rupa_theme_line(th));
     var paper = ae_bhumi(rupa_theme_panel(th));
-    var n = lv_running(comp);
+    var n = lv_count(comp);
+    var w = lv_running(comp);
+    var lines = lv_lines(comp);
     var x = (bhumi_fb_width(fb) - LV_W) / 2;
     var y = lv_top(bhumi_fb_height(fb));
     var tx = x + LV_PAD;
-    var h = lv_height(n);
+    var h = lv_height(lines);
     ae_lv_x = x;
     ae_lv_y = y;
     ae_lv_h = h;
@@ -261,13 +297,13 @@ fn render_leave(fb, comp): i64 {
     lv__rule(fb, x, y, line);
     y = y + 2 * LV_GAP + 1;
     var s[AE_NAME_CAP_B];
-    lv_says(&s, n);
+    lv_says(&s, n, w);
     draw_text(fb, &s, tx, y + dy, mute);
     y = y + LV_ROW_H;
     var v = comp_order(comp);
     var shown = 0;
     i = 0;
-    while ((i < vec_len(v)) && (shown < LV_NAMES)) {
+    while ((lv_state == LvState.LV_OPEN) && (i < vec_len(v)) && (shown < LV_NAMES)) {
         var win = vec_get(v, i);
         if (lv_runs(win) == 1) {
             wl_label(&s, win, (LV_W - 2 * LV_PAD) / FONT_ADV - 2);
@@ -277,9 +313,17 @@ fn render_leave(fb, comp): i64 {
         }
         i = i + 1;
     }
-    if (n > shown) {
+    while ((lv_state != LvState.LV_OPEN) && (shown < n) && (shown < LV_NAMES)) {
+        rend_title_caption(&s, ae_spawn_name(shown), LV_W - 2 * LV_PAD - 2 * FONT_ADV);
+        draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, ink);
+        y = y + LV_ROW_H;
+        shown = shown + 1;
+    }
+    if (lines > shown) {
+        var rest = " more";
+        if ((lv_state == LvState.LV_OPEN) && (w == shown)) { rest = " with no open window"; }
         memcpy(&s, "and ", 4);
-        lv__count(&s + 4, n - shown, " more");
+        lv__count(&s + 4, n - shown, rest);
         draw_text(fb, &s, tx + 2 * FONT_ADV, y + dy, mute);
         y = y + LV_ROW_H;
     }

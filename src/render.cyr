@@ -125,7 +125,7 @@ fn fill_rect_a(fb, x, y, w, h, color, a): i64 {
     # by `ae_gpu_emit_chrome_range`, ordered per-window by `ae_gpu_present_frame`.
     # ⛔ GATED ON `ae_chrome_on_gpu()` LIKE EVERY OTHER FILL, so a frame is never half-migrated — and that
     # predicate is itself false whenever the coverage path is unavailable, which is what keeps the CPU arm
-    # below reachable AND visible (`#39` carries it). The two must agree; see `ae_chrome_on_gpu`'s banner.
+    # below reachable AND visible (`#39` carries it). The two must agree; see `ae_chrome_gpu_ready`.
     if (ae_chrome_on_gpu() == 1) {
         if (ae_rect_enqueue_a(fb, x, y, w, h, color, a) == 1) { return 0; }
     }
@@ -1475,9 +1475,9 @@ var ae_win_guest_draw = 0;
 fn rend_body_color(): i64 { return ae_bhumi(rupa_theme_widget(rupa_theme_active())); }
 
 # Will this frame's `#87` lay an opaque copy over every pixel of `win`'s body? Then filling the body first is `win_h`
-# packets for nothing. Only a GPU frame, only a window with a client slot (the plan has checked that the slot covers the
-# window), and only a plain copy: a premultiplied surface blends with the body under it, and a translucent window's body
-# is itself a blend, which the refusal below does not draw.
+# packets for nothing. Only a GPU frame, only a window with a client slot, only a slot that covers the window (else the
+# body is seen beside the copy), and only a plain copy: a premultiplied surface blends with the body under it, and a
+# translucent window's body is itself a blend, which the refusal below does not draw.
 # ⚠ READ TWICE A FRAME: here, and by `ae_gpu_present_frame` when the kernel refuses that copy, which then owes the body.
 # No window, buffer or switch changes between the two (tests/frame_order.tcyr). The glyph latch can: a refused caption
 # clears it in mid-present, and the rest of that frame's chrome is then left out too, body included, so none is owed.
@@ -1485,6 +1485,7 @@ fn rend_body_hidden(win): i64 {
     if (ae_fill_by_row == 1) { return 0; }
     if (ae_chrome_on_gpu() == 0) { return 0; }
     if (win_bufid(win) == 0) { return 0; }
+    if (win_buf_covers(win) == 0) { return 0; }
     if (win_premul(win) == 1) { return 0; }
     if (win_translucent(win) == 1) { return 0; }
     return 1;
@@ -1539,22 +1540,21 @@ fn render_window(fb, win, focused): i64 {
     # the window's size, clamped below to what the client attached. `rend_composite_surface` clips to fb.
     var spix = win_pix(win);
     var bid = win_bufid(win);
-    # ⛔ SAME GUARD AS THE GPU GATE, and it must be here too: refusing on the GPU side only routes an
-    # over-sized window to THIS path, which would then read past the client's slot itself. Clamp the
-    # extent to what the client actually attached until it re-attaches at the CONFIGURE size.
-    # ⚠ NOT GATED ON `bid`. The extent outlives the id: a window whose client went keeps showing a cache laid
-    # out at that extent (`win_buf_forget`), and it can still be maximized.
     var bw = win_buf_w(win);
-    var bh = win_buf_h(win);
     # ⛔ THE CACHE'S ROWS ARE THE ATTACH'S, NOT THE WINDOW'S. A window dragged narrower than its buffer keeps the
     # buffer's stride until the client re-attaches; walked at `w * 4` it shears.
     var stride = w * 4;
     if (bw > 0) {
         stride = bw * 4;
         if (win_buf_stride(win) > 0) { stride = win_buf_stride(win); }
-        if (w > bw) { w = bw; }
     }
-    if (bh > 0) { if (h > bh) { h = bh; } }
+    # ⛔ THE EXTENT IS THE ONE THE GPU COPIES, from the same two functions: what the client attached, until it
+    # re-attaches at the CONFIGURE size. The window's own would read past the client's slot, and the body shows beside
+    # a smaller one.
+    # ⚠ NOT GATED ON `bid`. The extent outlives the id: a window whose client went keeps showing a cache laid
+    # out at that extent (`win_buf_forget`), and it can still be maximized.
+    w = win_surf_w(win);
+    h = win_surf_h(win);
     # ⛔ AND NEVER PAST THE CACHE ITSELF (0.17.6). A setu client's cache is now a `fl_alloc` block the window
     # owns (`win_pix_adopt`), sized `h * stride` at its last applied attach, and a block over 4 KB is its own
     # mapping, so reading past it can fault where the bump heap read a neighbour. The clamp above trusts
@@ -1576,7 +1576,7 @@ fn render_window(fb, win, focused): i64 {
     #
     # ⛔ THE GATE IS ae_gpu_frame_ok, NOT "is there a GPU". `ae_gpu_active()` means only "a GPU exists and is
     # armed", and a GPU refuses individual FRAMES for reasons this function cannot see (a window past an
-    # edge, a buffer that does not cover its window, a slot it has refused); gating on that shows chrome
+    # edge, a buffer wider than its window, a slot it has refused); gating on that shows chrome
     # and no window content. ae_gpu_frame_plan settles the question for the whole frame BEFORE any of it is
     # drawn, so "the GPU will do it" and "so I will not" are the same fact read from the same place.
     if (ae_gpu_frame_ok == 0) {
@@ -1929,9 +1929,11 @@ fn ae_rect_dropped_get(): i64 { return ae_rect_dropped; }
 fn ae_chrome_gpu_ok_get(): i64 { return ae_chrome_gpu_ok; }
 fn ae_chrome_gpu_disable(): i64 { ae_chrome_gpu_ok = 0; return 0; }
 
-# 1 when this frame's chrome goes to the GPU. Read by every fill so one frame cannot be half-migrated.
-fn ae_chrome_on_gpu(): i64 {
-    if (ae_gpu_frame_ok != 1) { return 0; }
+# May chrome go on the GPU, on a frame that the GPU takes? Everything `ae_chrome_on_gpu` asks but the frame itself,
+# because the plan needs this answer for a window whose buffer is smaller than it (`ae_gpu_window_admissible`), and
+# `ae_gpu_frame_ok` is still 0 then. ⚠ `ae_gpu_alpha_chrome` is this frame's: ask only once the plan has been over the
+# windows for it.
+fn ae_chrome_gpu_ready(): i64 {
     # ⛔⛔ TEXT AND CHROME RETIRE TOGETHER, AND THEY DID NOT. `AE-8`'s fallback comment promised "every
     # LATER frame goes back to the per-pixel path and the desktop keeps its titles" — true when it was
     # written, FALSE once `AE-9` deleted the `#39` blit. With chrome still on the GPU, `chrome_rc > 0`
@@ -1949,7 +1951,7 @@ fn ae_chrome_on_gpu(): i64 {
     # falls back to per-pixel drawing must drag chrome back with it, because the blit is the only thing
     # that carries per-pixel output to the panel.
     if (ae_cursor_gpu_ok != 1) { return 0; }
-    # ⛔⛔ AND A TRANSLUCENT WINDOW RETIRES CHROME FOR THE FRAME — the same trap as the three above, and
+    # ⛔⛔ AND A TRANSLUCENT WINDOW RETIRES CHROME FOR THE FRAME — the same trap as the two above, and
     # the ONLY one of them that reached iron. `fill_rect_a` (:64) is a per-pixel read-modify-write with no
     # `#88` route, so a window at opacity < 255 draws its body, titlebar and accent strip into the
     # USERLAND framebuffer no matter what this returns. Answering 1 then skips the `#39` blit (gpu.cyr
@@ -1962,6 +1964,12 @@ fn ae_chrome_on_gpu(): i64 {
     # flat chrome comes back to the CPU, and the band blit carries it.
     if (ae_gpu_alpha_chrome == 1) { return 0; }
     return ae_chrome_gpu_ok;
+}
+
+# 1 when this frame's chrome goes to the GPU. Read by every fill so one frame cannot be half-migrated.
+fn ae_chrome_on_gpu(): i64 {
+    if (ae_gpu_frame_ok != 1) { return 0; }
+    return ae_chrome_gpu_ready();
 }
 
 # Queue one chrome rect, CLIPPED to the framebuffer exactly as fill_rect clips. Returns 1 if queued.

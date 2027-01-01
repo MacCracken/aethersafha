@@ -35,6 +35,7 @@ include "src/cursor.cyr"   # gpu.cyr's cursor emit packs this bitmap
 include "src/render.cyr"
 include "src/gpu.cyr"
 include "src/wallpaper.cyr"   # rend_band_compute reads wp_serial(); gpu frame plan reads wp_gpu_expressible()
+include "src/selftest.cyr"    # its frames 4 and 5, drawn here as this file draws every GPU frame
 
 # Sentinels. ⚠ Deliberately not black, not white, not any rupa token, and not a value any
 # fill_rect in the chrome path emits — so "the sentinel is present" cannot be satisfied by
@@ -250,6 +251,108 @@ fn seed_surface(w, h, word): i64 {
     return px;
 }
 
+# `#87` as the kernel does it (agnos `gpu_blit_shm_sys`): rows of the rectangle's own width packed one behind the other,
+# refused when that is more than the slot holds, and refused, not clipped, when it leaves the screen. -> 0 or -1.
+fn gf_blit_shm(fb, slot, slot_bytes, w, h, dx, dy): i64 {
+    if ((w < 1) || (h < 1) || (w * 4 * h > slot_bytes)) { return 0 - 1; }
+    if ((dx < 0) || (dy < 0) || (dx + w > bhumi_fb_width(fb)) || (dy + h > bhumi_fb_height(fb))) { return 0 - 1; }
+    var y = 0;
+    while (y < h) {
+        var x = 0;
+        while (x < w) {
+            bhumi_fb_set(fb, dx + x, dy + y, load32(slot + (y * w + x) * 4));
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return 0;
+}
+
+# Every switch as it stands on a frame that the GPU takes whole.
+fn gf_gpu_frame(): i64 {
+    ae_gpu_frame_ok = 1;
+    ae_text_gpu_ok = 1;
+    ae_cursor_gpu_ok = 1;
+    ae_chrome_gpu_ok = 1;
+    ae_gpu_alpha_chrome = 0;
+    return 0;
+}
+
+# `win` on a GPU frame over `fb`: its chrome queued and replayed, then its surface at the extent that
+# `ae_gpu_present_frame` copies. -> gf_blit_shm's.
+fn gf_gpu_window(fb, win, px, bytes): i64 {
+    gf_gpu_frame();
+    ae_rect_reset();
+    ae_text_reset();
+    render_window(fb, win, 1);
+    gf_emit_frame(fb);
+    ae_gpu_frame_ok = 0;
+    return gf_blit_shm(fb, px, bytes, win_surf_w(win), win_surf_h(win), win_x(win), win_body_y(win));
+}
+
+enum GfSurf {
+    GF_LEFT_CPU = 0x00DEAD01;    # what lay on the screen before a CPU frame
+    GF_LEFT_GPU = 0x00DEAD02;    # ...and what the other flip buffer held before a GPU frame
+}
+
+# One window of ww x wh whose client attached bw x bh, on a CPU frame and on a GPU frame. -> the pixels of the window
+# that differ, and a million more for each one that the GPU frame left as it was. -1: the plan refuses the window. -2:
+# the kernel refuses the copy.
+fn gf_surface_diff(fbc, fbg, ww, wh, bw, bh): i64 {
+    var win = win_new(70, 6, 5, ww, wh, "S");
+    var px = alloc(bw * bh * 4);
+    var i = 0;
+    while (i < bw * bh) { store32(px + i * 4, 0x00A00000 + i); i = i + 1; }    # no two pixels are the same
+    win_set_pix(win, px);
+    win_set_buf_size(win, bw, bh);
+    bhumi_fb_clear(fbc, GF_LEFT_CPU);
+    ae_gpu_frame_ok = 0;
+    render_window(fbc, win, 1);
+    win_set_client_buf(win, 9, bw, bh);              # ⚠ only now: a CPU frame would read the slot through setu
+    win_set_buf_stride(win, bw * 4);
+    if (ae_gpu_window_admissible(win, bhumi_fb_width(fbg), bhumi_fb_height(fbg)) == 0) { return 0 - 1; }
+    bhumi_fb_clear(fbg, GF_LEFT_GPU);
+    if (gf_gpu_window(fbg, win, px, bw * bh * 4) != 0) { return 0 - 2; }
+    var diff = 0;
+    var y = win_y(win);
+    while (y < win_bottom_y(win)) {
+        var x = win_x(win);
+        while (x < win_x(win) + ww) {
+            if (bhumi_fb_get(fbc, x, y) != bhumi_fb_get(fbg, x, y)) { diff = diff + 1; }
+            if (bhumi_fb_get(fbg, x, y) == GF_LEFT_GPU) { diff = diff + 1000000; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return diff;
+}
+
+# Frame 4 of the selftest, drawn here: its window, its surface, its capture. -> 1 when both of its checks pass.
+fn gf_selftest_grown(): i64 {
+    var fb = bhumi_fb_new(320, 320);
+    bhumi_fb_clear(fb, GF_LEFT_GPU);
+    var win = win_new(72, AE_ST_WIN_X, AE_ST_WIN_Y, AE_ST_SURF_W, AE_ST_SURF_H, "selftest");
+    win_set_client_buf(win, 9, AE_ST_SURF_W, AE_ST_SURF_H);
+    ae_st_fill_source(&ae_st_src, AE_ST_SURF_W, AE_ST_SURF_H, 255);
+    win_resize(win, AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW);
+    if (ae_gpu_window_admissible(win, 320, 320) != 1) { return 0; }
+    if (gf_gpu_window(fb, win, &ae_st_src, AE_ST_SURF_W * AE_ST_SURF_H * 4) != 0) { return 0; }
+    ae_st_poison(AE_ST_POISON);
+    var y = 0;
+    while (y < AE_ST_CAP_H) {
+        var x = 0;
+        while (x < AE_ST_CAP_W) {
+            store32(&ae_st_cap + (y * AE_ST_CAP_W + x) * 4,
+              bhumi_fb_get(fb, AE_ST_WIN_X - AE_ST_MARGIN + x, AE_ST_WIN_Y + TITLEBAR_H - AE_ST_MARGIN + y));
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    if (ae_st_check_bands(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN) != 0) { return 0; }
+    return ae_st_rest_is_body(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN, AE_ST_SURF_W, AE_ST_SURF_H,
+      AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW, rend_body_color());
+}
+
 fn main() {
     alloc_init();
     kashi_font_init();
@@ -325,16 +428,43 @@ fn main() {
     # read `win_w x win_h` out of a buffer holding `buf_w x buf_h` and took a page fault
     # (`cr2=0x12600000`, exit 142). Reproduced in QEMU by `scripts/harness/ae-resize-fault-test.py`
     # with SEQ=f5 — maximize ALONE is enough; no resize and no minimize are needed.
-    test_group("gpu fallback — ⛔ a window larger than its client buffer is REFUSED");
+    # ⭐ The copy takes the buffer's own extent now, so such a window stays on the GPU. Until the client answers a
+    # maximize, and for as long as one keeps a smaller buffer, the whole desktop used to go to the CPU with it.
+    test_group("gpu fallback — ⛔ a window larger than its client buffer is copied at the BUFFER's size");
     var wbig = win_new(60, 0, 0, 640, 384, "BIG");
     win_set_client_buf(wbig, 9, 640, 384);
     assert_eq(win_buf_covers(wbig), 1, "window == buffer: backed");
     assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 1, "  ...and admitted");
+    assert_eq(win_surf_w(wbig) * 10000 + win_surf_h(wbig), 6400384, "  ...copied whole");
     # Maximize it the way F5 does: the WINDOW grows, the client's buffer does not.
     win_maximize(wbig, 2560, 1440 - TITLEBAR_H);
     assert_eq(win_buf_covers(wbig), 0, "maximized past the buffer: NOT backed");
-    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 0, "  ...and REFUSED, so the blit never runs");
-    # ⚠ The refusal must lift once the client re-attaches at the size CONFIGURE asked for.
+    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 1, "  ...and still admitted");
+    assert_eq(win_w(wbig) * 10000 + win_h(wbig), 25601384, "  ...the window at 2560x1384");
+    assert_eq(win_surf_w(wbig) * 10000 + win_surf_h(wbig), 6400384, "  ...and the copy at 640x384, as the slot is");
+    # ⚠ An id with no extent behind it: `win_surf_*` answers with the window's size, and that read is the fault again.
+    win_set_client_buf(wbig, 9, 0, 0);
+    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 0, "a slot nobody gave a size: refused");
+    win_set_client_buf(wbig, 9, 640, 0);
+    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 0, "  ...nor a height: refused");
+    win_set_client_buf(wbig, 9, 0, 384);
+    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 0, "  ...nor a width: refused");
+    # puka through 0.7.4 cut its buffer to whole 8x16 cells: 1,376 rows of the 1,384 it was asked for.
+    win_set_client_buf(wbig, 9, 2560, 1376);
+    assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 1, "eight rows short: admitted");
+    var wbfb = bhumi_fb_new(2560, 1440);
+    var wbarea = alloc(8);
+    gf_gpu_frame();
+    ae_rect_reset();
+    ae_text_reset();
+    render_window(wbfb, wbig, 0);
+    assert_eq(gf_rects_of(rend_body_color(), wbarea), 1, "  ...its body is one rect");
+    assert_eq(load64(wbarea), 2560 * 1384, "  ...of the whole content, the eight rows with it");
+    assert_eq(ae_fill_is_band(ae_rect_get_x(0), ae_rect_get_w(0)), 1, "  ...and one packet");
+    assert_eq(ae_gpu_copy_packets(win_surf_w(wbig), win_surf_h(wbig), 0, 10240), 1, "  ...as its copy is");
+    ae_gpu_frame_ok = 0;
+    ae_rect_reset();
+    ae_text_reset();
     win_set_client_buf(wbig, 9, win_w(wbig), win_h(wbig));
     assert_eq(win_buf_covers(wbig), 1, "client re-attached at the new size: backed again");
     assert_eq(ae_gpu_window_admissible(wbig, 2560, 1440), 1, "  ...and admitted again");
@@ -630,6 +760,16 @@ fn main() {
     render_window(bfg, hb, 0);
     assert_eq(gf_rects_of(BODY, barea), 0, "an opaque client: it is not");
     assert_eq(ae_rect_count(), nocli - 1, "  ...and nothing else went with it");
+    win_set_client_buf(hb, 1, 150, 120);
+    assert_eq(rend_body_hidden(hb), 1, "one that is higher than the window covers it as well");
+    win_set_client_buf(hb, 1, 150, 89);
+    ae_rect_reset();
+    render_window(bfg, hb, 0);
+    assert_eq(gf_rects_of(BODY, barea), 1, "one row short of it: the body is filled");
+    assert_eq(load64(barea), 150 * 90, "  ...all of it");
+    win_set_client_buf(hb, 1, 149, 90);
+    assert_eq(rend_body_hidden(hb), 0, "one column short: filled");
+    win_set_client_buf(hb, 1, 150, 90);
     win_set_premul(hb, 1);
     ae_rect_reset();
     render_window(bfg, hb, 0);
@@ -716,6 +856,18 @@ fn main() {
     # refusal that outlived the move would keep the whole desktop on the CPU for the life of that window.
     win_set_client_buf(wref, 5, 64, 64);
     assert_eq(ae_gpu_window_admissible(wref, 400, 400), 1, "an id that left and came back is a new slot: admitted");
+    # ⛔ AND IT CAN COME BACK UNSEEN. A client that resizes twice between two frames frees slot 5, attaches 6, frees
+    # that and gets 5 again; the drain applies only the last COMMIT, so here the id never changed. The size did.
+    ae_gpu_refusal_apply(SLOT, wref);
+    assert_eq(ae_gpu_window_admissible(wref, 400, 400), 0, "refused again");
+    win_set_client_buf(wref, 5, 60, 64);
+    assert_eq(ae_gpu_window_admissible(wref, 400, 400), 1, "the same id at another width is a new slot: admitted");
+    ae_gpu_refusal_apply(SLOT, wref);
+    win_set_client_buf(wref, 5, 60, 50);
+    assert_eq(ae_gpu_window_admissible(wref, 400, 400), 1, "  ...and at another height");
+    ae_gpu_refusal_apply(SLOT, wref);
+    win_set_client_buf(wref, 5, 60, 50);
+    assert_eq(ae_gpu_window_admissible(wref, 400, 400), 0, "  ...and at the same size it is the one that was refused");
     assert_eq(ae_gpu_refusal_apply(DEV, wref2), 1, "a device refusal loses the frame");
     assert_eq(ae_gpu_mode, 0, "  and clears ae_gpu_mode for the run");
     assert_eq(ae_gpu_blend, 0, "  and the shader route with it");
@@ -788,6 +940,11 @@ fn main() {
     assert_eq(ae_gpu_window_admissible(wgpad, 400, 400), 0, "a padded buffer is the CPU's");
     win_set_buf_stride(wgpad, 400);
     assert_eq(ae_gpu_window_admissible(wgpad, 400, 400), 1, "  and a tight one is the GPU's");
+    # ⛔ The rows are the buffer's, so that is what the stride is held against, and not the window's width.
+    win_resize(wgpad, 200, 100);
+    assert_eq(ae_gpu_window_admissible(wgpad, 400, 400), 1, "a tight buffer in a wider window is the GPU's");
+    win_set_buf_stride(wgpad, 800);
+    assert_eq(ae_gpu_window_admissible(wgpad, 400, 400), 0, "  and a padded one is not, whose rows are the window's");
     # the GPU has no stride to give: `#87` and `#92` read rows `w * 4` bytes apart
     var wnarrow = win_new(95, 0, 0, 100, 100, "NARROW");
     win_set_client_buf(wnarrow, 11, 200, 100);
@@ -795,6 +952,72 @@ fn main() {
     win_set_client_buf(wnarrow, 11, 100, 200);
     assert_eq(ae_gpu_window_admissible(wnarrow, 400, 400), 1,
       "a window shorter than its buffer is not: the rows line up");
+    win_set_client_buf(wnarrow, 11, 101, 40);
+    assert_eq(ae_gpu_window_admissible(wnarrow, 400, 400), 0, "one column narrower is enough, whatever the height");
+
+    # ⭐⭐ WHAT ONE SEES IS THE SAME ON BOTH KINDS OF FRAME, for every relation of a buffer to its window. The GPU side is
+    # the queue replayed, and the copy with the kernel's own two refusals, over what the other flip buffer held.
+    test_group("gpu — a window and its surface look the same on a CPU and on a GPU frame, whatever the two sizes");
+    var sfc = bhumi_fb_new(200, 140);
+    var sfg = bhumi_fb_new(200, 140);
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 130, 70), 0, "the buffer is as large as the window");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 128, 64), 0, "smaller both ways: the body at the right and below");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 130, 64), 0, "as wide, and shorter");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 100, 70), 0, "narrower, and as high");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 100, 90), 0, "narrower, and higher");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 130, 90), 0, "as wide, and higher");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 1, 1), 0, "one pixel");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 131, 70), 0 - 1, "one column wider: the CPU's, a copy would shear");
+    assert_eq(gf_surface_diff(sfc, sfg, 130, 70, 131, 10), 0 - 1, "  ...and shorter: the CPU's too");
+    ae_rect_reset();
+    ae_text_reset();
+
+    # ⛔ WITH THE CHROME ON THE CPU a body goes to the screen in the `#39` band, ahead of every surface. Beside a smaller
+    # buffer one would see the surface of the window below, so such a window puts the frame on the CPU.
+    test_group("gpu fallback — a smaller buffer needs the chrome on the GPU as well");
+    var wless = win_new(98, 0, 0, 100, 100, "LESS");
+    win_set_client_buf(wless, 13, 80, 100);
+    var wfull = win_new(99, 0, 0, 100, 100, "FULL");
+    win_set_client_buf(wfull, 14, 100, 100);
+    gf_gpu_frame();
+    ae_gpu_frame_ok = 0;                             # ⚠ as the plan finds it: its own answer is not there yet
+    assert_eq(ae_chrome_gpu_ready(), 1, "chrome may go on the GPU, asked before the frame is the GPU's");
+    assert_eq(ae_chrome_on_gpu(), 0, "  and it does not go there without the frame");
+    assert_eq(ae_gpu_window_admissible(wless, 400, 400), 1, "a smaller buffer: admitted");
+    var wci = 0;
+    while (wci < 4) {
+        gf_gpu_frame();
+        if (wci == 0) { ae_text_gpu_ok = 0; }        # a glyph run was refused
+        if (wci == 1) { ae_cursor_gpu_ok = 0; }      # the pointer was
+        if (wci == 2) { ae_chrome_gpu_ok = 0; }      # a rect was
+        if (wci == 3) { ae_gpu_alpha_chrome = 1; }   # a translucent window, and a kernel without op 0x02
+        assert_eq(ae_chrome_on_gpu(), 0, "one of the four is enough: the chrome is the CPU's on a GPU frame");
+        ae_gpu_frame_ok = 0;
+        assert_eq(ae_chrome_gpu_ready(), 0, "  ...and the plan can know that before");
+        assert_eq(ae_gpu_window_admissible(wless, 400, 400), 0, "  ...a smaller buffer: refused");
+        assert_eq(ae_gpu_window_admissible(wfull, 400, 400), 1, "  ...one that covers its window: admitted");
+        wci = wci + 1;
+    }
+    gf_gpu_frame();
+    ae_gpu_frame_ok = 0;
+
+    # ⭐ The picture that `--selftest` checks on hardware, from the same functions: if its two checks could not both pass
+    # here, an exit 79 would say nothing about the GPU.
+    test_group("gpu — the selftest's window that has grown past its surface passes its own checks");
+    assert_eq(gf_selftest_grown(), 1, "the bands are the client's and the rest is the body's colour");
+    var stth = rupa_theme_active();
+    var sti = 0;
+    while (sti < 4) {
+        var stn = "mudra-dark";
+        if (sti == 1) { stn = "mudra-light"; }
+        if (sti == 2) { stn = "shanta-dark"; }
+        if (sti == 3) { stn = "shanta-light"; }
+        assert_eq(rupa_theme_set_active_name(stn), 1, "a theme of rupa's");
+        assert_neq(rend_body_color() & 0xFFFFFF, AE_ST_POISON, "  ...no body has the colour that overwrites a capture");
+        assert_eq(ae_st_is_sentinel(rend_body_color() & 0xFFFFFF), 0, "  ...nor one of the surface's");
+        sti = sti + 1;
+    }
+    rupa_theme_set_active(stth);
 
     # ⛔⛔ THIS FILE HAD NO `assert_summary()` AND WAS THEREFORE NOT A GATE AT ALL.
     # It was the only suite in tests/ missing it. Every assertion above ran, a failure printed its

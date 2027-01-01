@@ -50,7 +50,8 @@ enum RouteAct {
     RA_CLIENT_MOVE     = 9;
     # A wheel step over win's content: x, y content-relative; val = the signed delta.
     RA_CLIENT_SCROLL   = 10;
-    # The left release that ended a drag / resize: win; x = the grip.
+    # A drag / resize has ended: win; x = the grip. y = 0: by the left release, which is what `btn` names. y = 1: its
+    # window changed or has gone. That one comes with a motion, and `btn` is 0.
     RA_END_INTERACTIVE = 11;
     # A key while the chrome modifier is held — the compositor's, never a client's (0.16.25):
     # x = usage; y = held modifiers; val = pressed.
@@ -123,6 +124,13 @@ var ae_mods = 0;
 fn route_chrome_mod(): i64 { return input_mod_ctrl(ae_mods); }
 fn route_mods(): i64 { return ae_mods; }
 
+# ⭐ THE KEYS WHOSE PRESS A WINDOW GOT, one bit for each usage. ⛔ THEIR RELEASE IS A WINDOW'S TOO, also when Ctrl is
+# held by then: a client repeats a key until it hears that it is up, so somebody who typed fast and went on to a chord
+# left the last letter running.
+# ⚠ A press that is a chord leaves the bit as it is. With the bit set it is that same key repeating, or its release was
+# lost below here, and either way a window believes that it is down.
+var ae_key_sent[4];        # module scope: 4 x u64 = 256 bits
+
 # route_key(comp, ev): route one KEY event (Rust: route_input's KeyPress arm, compositor.rs:568-578).
 # -> its kind, and one outcome. The latch is folded FIRST, on every key event, before anything decides
 # what the key means: a Ctrl press is what makes the next key a chord.
@@ -133,7 +141,8 @@ fn route_mods(): i64 { return ae_mods; }
 # ⛔⛔ A CHORD IS SWALLOWED WHOLE: not the press of a claimed key, not its release, not an unclaimed Ctrl+X.
 # The wire carries no modifier state, so a forwarded `r` under Ctrl would be a bare `r` to the client:
 # RENAME, in crab. The modifier keys' OWN edges are not chords (`input_is_modifier`), which is how a client
-# learns Shift.
+# learns Shift. ⚠ Nor is the release of a key that went down BEFORE Ctrl (`ae_key_sent`). It goes to the window that has
+# the focus now: one that lost it meanwhile was told so, and let go of every key then.
 # ⭐ ONE EXCEPTION, AND THE CLIENT HAS TO ASK FOR IT: Ctrl with C, X, V and A reaches a window that was created with
 # SETU_SURF_CLIPBOARD, as RA_KEY_TO_FOCUSED. There the key does carry that Ctrl is held (SETU_KEY_CTRL), so it is
 # not a bare letter to anybody. Every other window, and every other chord, is as it was.
@@ -150,12 +159,18 @@ fn route_key(comp, ev): i64 {
     var win = comp_focused_window(comp);
     var is_clients = 0;
     if (win != 0) { is_clients = win_takes_chord(win, usage); }
+    var sent = &ae_key_sent + (usage >> 6) * 8;
+    var bit = 1 << (usage & 63);
+    var owed = (pressed == 0) & ((load64(sent) & bit) != 0);
     if (route_chrome_mod() == 1) {
-        if (input_is_modifier(ev) == 0 && is_clients == 0) {
+        if (input_is_modifier(ev) == 0 && is_clients == 0 && owed == 0) {
             route_out_push(RouteAct.RA_CHORD, 0, usage, ae_mods, 0, pressed);
             return RouteAct.RA_CHORD;
         }
     }
+    if (owed == 1) { store64(sent, load64(sent) ^ bit); }
+    # ⚠ Only what goes on to a window: the launcher and the Leave panel take every key while they are up.
+    if ((pressed == 1) && (win != 0) && (desk_has_keys() == 0)) { store64(sent, load64(sent) | bit); }
     if (win == 0) {
         route_out_push(RouteAct.RA_NONE, 0, usage, ae_mods, 0, pressed);
         return RouteAct.RA_NONE;
@@ -191,6 +206,10 @@ var ae_ptr_orig_x = 0;
 var ae_ptr_orig_y = 0;
 var ae_ptr_orig_w = 0;
 var ae_ptr_orig_h = 0;
+# What this gesture left its window as, when it began and after each of its steps: x, y, w, h and state. ⭐ A WINDOW
+# THAT IS ANYTHING ELSE AT THE NEXT MOTION WAS CHANGED BY SOMEBODY ELSE, and that ends the gesture
+# (`route_gesture_step`). The one comparison sees every writer: a chord, a row of the launcher, a walk of Ctrl+Tab.
+var ae_ptr_kept[5];        # module scope: 5 x u64
 # ⛔ 1 = THE LEFT BUTTON'S CURRENT PRESS WAS THE COMPOSITOR'S (a titlebar, a grip or a button), SO ITS
 # RELEASE IS TOO. A release goes to whoever got the press. Without this, the release of a close-button click
 # a frame after the press found the window UNDERNEATH and handed its client a release it never got a press
@@ -219,11 +238,39 @@ fn route_resize_id(): i64 {
 fn route_grip(): i64 { return ae_ptr_grip; }
 
 # @public — end any drag or resize (Rust: end_interactive, compositor.rs:649-652). The left release calls
-# it, and so does a motion that finds the gesture's window gone.
+# it, and so does a motion that finds the gesture's window gone or changed (`route__gesture_lost`).
 fn route_end_interactive(): i64 {
     ae_ptr_drag_id = 0;
     ae_ptr_grip = 0;
     return 0;
+}
+
+# The gesture ends before the button comes up, and says so: a "drag started" in the log never goes without its end.
+# ⚠ The press stays the compositor's (`ae_ptr_chrome`), so its release is nobody's.
+fn route__gesture_lost(): i64 {
+    route_out_push(RouteAct.RA_END_INTERACTIVE, ae_ptr_drag_id, ae_ptr_grip, 1, 0, 0);
+    return route_end_interactive();
+}
+
+# ⚠ What the window IS, never what a step asked for: the clamps often give something else, and a drag held against an
+# edge of the screen would end there.
+fn route__keep(win): i64 {
+    store64(&ae_ptr_kept, win_x(win));
+    store64(&ae_ptr_kept + 8, win_y(win));
+    store64(&ae_ptr_kept + 16, win_w(win));
+    store64(&ae_ptr_kept + 24, win_h(win));
+    store64(&ae_ptr_kept + 32, win_state(win));
+    return 0;
+}
+
+# 1 when `win` is still as the gesture left it.
+fn route__is_kept(win): i64 {
+    if (win_x(win) != load64(&ae_ptr_kept)) { return 0; }
+    if (win_y(win) != load64(&ae_ptr_kept + 8)) { return 0; }
+    if (win_w(win) != load64(&ae_ptr_kept + 16)) { return 0; }
+    if (win_h(win) != load64(&ae_ptr_kept + 24)) { return 0; }
+    if (win_state(win) != load64(&ae_ptr_kept + 32)) { return 0; }
+    return 1;
 }
 
 fn route_begin(win, grip, px, py): i64 {
@@ -236,6 +283,7 @@ fn route_begin(win, grip, px, py): i64 {
     ae_ptr_orig_y = win_y(win);
     ae_ptr_orig_w = win_w(win);
     ae_ptr_orig_h = win_h(win);
+    route__keep(win);
     return 0;
 }
 
@@ -356,9 +404,13 @@ fn route_motion(comp, dx, dy, sw, sh): i64 {
 fn route_gesture_step(comp, sw, sh): i64 {
     # Re-resolve by id: if it is gone, the gesture is over.
     var idx = comp_find_by_id(comp, ae_ptr_drag_id);
-    if (idx < 0) { route_end_interactive(); return 0; }
+    if (idx < 0) { return route__gesture_lost(); }
     var win = comp_get(comp, idx);
-    if (win == 0) { route_end_interactive(); return 0; }
+    if (win == 0) { return route__gesture_lost(); }
+    # ⛔ AND IF SOMEBODY ELSE MOVED, SIZED, MAXIMIZED OR PUT AWAY THE WINDOW since the last step, what they did stands.
+    # The rect below is worked out from the press, so Ctrl+F5 in a resize was undone by the next motion, with
+    # WS_MAXIMIZED left on the old rect.
+    if (route__is_kept(win) == 0) { return route__gesture_lost(); }
     var tdx = input_ptr_x() - ae_ptr_press_x;
     var tdy = input_ptr_y() - ae_ptr_press_y;
     # ⚠ The usable height: a window's chrome sits ABOVE its content rect, so the bottom clamp reserves it.
@@ -371,8 +423,12 @@ fn route_gesture_step(comp, sw, sh): i64 {
         # ⚠ Same fix as F4-close, F6-minimize and un-maximize. Four sites now; that is the signal it belongs
         # to "the window's extent changed", not to any one gesture.
         comp_retire_add(win_x(win), win_y(win), win_w(win), win_total_h(win));
-        win_apply_resize(win, ae_ptr_grip, ae_ptr_orig_x, ae_ptr_orig_y, ae_ptr_orig_w, ae_ptr_orig_h,
+        var sized = win_apply_resize(win, ae_ptr_grip, ae_ptr_orig_x, ae_ptr_orig_y, ae_ptr_orig_w, ae_ptr_orig_h,
           tdx, tdy, sw, bh);
+        # ⛔ A MAXIMIZED WINDOW THAT A GRIP SIZED IS MAXIMIZED NO MORE. It kept the state, so the next Ctrl+F5 "restored"
+        # it and threw the new size away. ⚠ Before the CONFIGURE, which carries the state.
+        if ((sized == 1) && (win_state(win) == WinState.WS_MAXIMIZED)) { win_set_state(win, WinState.WS_NORMAL); }
+        route__keep(win);
         # ⛔ SAME ASK AS MAXIMIZE. A drag-resize changes `win_w`/`win_h` exactly as F5 does, so it had exactly
         # the same divergence — the defect behind the 2026-08-18 report that dragging crab "destroyed its
         # visible FB".
@@ -385,7 +441,9 @@ fn route_gesture_step(comp, sw, sh): i64 {
     # ⚠ Rust had no clamp, so its window could leave the screen. The port's stays on it, and because the
     # target comes from the anchor, the grab point is back under the pointer as soon as the pointer is back
     # inside the range the clamp allows.
-    return input_move(win, ae_ptr_orig_x + tdx - win_x(win), ae_ptr_orig_y + tdy - win_y(win), sw, bh);
+    var moved = input_move(win, ae_ptr_orig_x + tdx - win_x(win), ae_ptr_orig_y + tdy - win_y(win), sw, bh);
+    route__keep(win);
+    return moved;
 }
 
 # ⭐ THE WHEEL (0.16.21). The compositor has no scrollable chrome, so a scroll only ever goes to the client

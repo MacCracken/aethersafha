@@ -26,7 +26,12 @@ The launcher reads these files each time it opens, so nothing has to be started 
 Everything else is passed over, translations too. A value that is longer than it may be counts as missing.
 
 **The program has to speak setu.** It is started as any other
-([`../architecture/001-setu-client-contract.md`](../architecture/001-setu-client-contract.md)), and one that opens no window looks like an Enter that did nothing.
+([`../architecture/001-setu-client-contract.md`](../architecture/001-setu-client-contract.md)), and one that ends before it has opened a window gets a notice that says so.
+
+**End with 0 when you mean to end.** The window then goes with the program. With any other exit code it stays, marked `(gone)`, and a
+notice says how the program ended, for the desktop takes it that something broke.
+
+Eight programs run at once. The ninth is not started, and a notice says so.
 
 ## When it is not in the list
 

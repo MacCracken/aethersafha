@@ -1,0 +1,157 @@
+# aethersafha — the programs that this desktop started, until each has been waited for. Both targets.
+#
+# ⛔ A PROGRAM THAT HAS ENDED HOLDS ITS SLOT IN THE KERNEL, AND ALL ITS MEMORY, UNTIL ITS PARENT ASKS HOW IT ENDED: on
+# agnos that is 1 of 48 slots. Through 0.19.8 nobody asked there, for the pid was thrown away.
+#
+# ⭐ A ROW OF setu_clients.cyr IS A CONNECTION, AN ENTRY HERE IS A PROCESS, and neither ends with the other. A program
+# can close its connection and run on for seconds, as one that still has something to save does, or for ever.
+#
+# No window and no wire here. What a program had to do with a window it is told by the row that served its connection
+# (`ae_spawn_left_by`), and what is done about one that has ended is ended.cyr's.
+
+# 1 = at least one client could not be started, so a "no client connected" verdict has a known cause.
+var ae_spawn_failed = 0;
+
+var AE_SPAWN_MAX = 32;
+var ae_spawn_n = 0;
+var ae_spawn_pid[32];     # module scope: AE_SPAWN_MAX x u64. Packed: a reaped entry takes the last one's place
+var ae_spawn_names[32];   # what it is called. Neither this nor the next is ever freed
+var ae_spawn_path[32];    # what the child was told to run, which only `ae_spawn_client` (Linux) says. Else 0
+var ae_spawn_left[32];    # AeLeft
+var ae_spawn_win[32];     # with AE_LEFT_WIN, that window's id. ⚠ An id and never a pointer: the window can go first
+
+# What a program left on the desktop when its connection ended.
+enum AeLeft {
+    # It is connected still, and is not asked about. ⭐ On agnos the channel says WHEN: the kernel closes it before it
+    # says that the program has ended. waitpid then says HOW, and a program that is running costs no call.
+    AE_LEFT_NOT     = 0;
+    AE_LEFT_NONE    = 1;    # nothing: it never showed a window
+    # Nothing to speak of: its window had left the desktop before, or the desktop itself disconnected it, or it is a
+    # Linux `--client` child, whose connection is not known. How it ends is no news.
+    AE_LEFT_SHUT    = 2;
+    AE_LEFT_WIN     = 3;    # its window, which stands there marked (gone)
+    AE_LEFT_UNKNOWN = 4;    # nothing, for it closed its window itself; whether all was well only its end can say
+}
+
+# One program that has ended, as `ae_spawn_next` hands it out.
+enum AeEndedOff {
+    AE_E_PID    = 0;
+    AE_E_NAME   = 8;
+    AE_E_PATH   = 16;
+    AE_E_LEFT   = 24;
+    AE_E_WIN    = 32;
+    AE_E_STATUS = 40;       # `ae_end_status`'s
+    AE_E_SZ     = 48;
+}
+
+fn ae_spawn_room(): i64 { return ae_spawn_n < AE_SPAWN_MAX; }
+# How many programs this desktop started that have not been waited for: the ones that run, but for an instant.
+fn ae_spawn_live(): i64 { return ae_spawn_n; }
+
+# What a program is called. ⛔ HANDED OUT AS IT WAS GIVEN, and never cut at a '/': a name can have one, as "TCP/IP
+# monitor" has. Who starts a program from a path cuts that (`ae_spawn_client`).
+# ⚠ NO `: i64`, or println takes a name for a number (see lnch_name_at).
+fn ae_spawn_name(i) { return load64(&ae_spawn_names + i * 8); }
+
+# The program `pid`, called `name`, runs. `path` as above. -> 1, or 0 when the table is full. ⚠ Ask `ae_spawn_room`
+# before the program exists.
+fn ae_spawn_add(pid, name, path, left): i64 {
+    if (ae_spawn_room() == 0) { return 0; }
+    store64(&ae_spawn_pid + ae_spawn_n * 8, pid);
+    store64(&ae_spawn_names + ae_spawn_n * 8, name);
+    store64(&ae_spawn_path + ae_spawn_n * 8, path);
+    store64(&ae_spawn_left + ae_spawn_n * 8, left);
+    store64(&ae_spawn_win + ae_spawn_n * 8, 0);
+    ae_spawn_n = ae_spawn_n + 1;
+    return 1;
+}
+
+# The connection of `pid` has ended, and `left` is what it left. From now on the program is waited for.
+# -> 1, or 0 for no program of ours.
+fn ae_spawn_left_by(pid, left, win_id): i64 {
+    var i = 0;
+    while (i < ae_spawn_n) {
+        if (load64(&ae_spawn_pid + i * 8) == pid) {
+            store64(&ae_spawn_left + i * 8, left);
+            store64(&ae_spawn_win + i * 8, win_id);
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A Linux wait status as agnos would give it: the exit code, or 0x100 | the signal.
+fn ae_end_code(st): i64 {
+    if ((st & 0x7F) == 0) { return (st >> 8) & 0xFF; }
+    return 0x100 | (st & 0x7F);
+}
+
+# How `pid` ended, without waiting. -> -2 it runs, -1 it is no child of ours, else its status as agnos gives it: an exit
+# is its code, a fault 128 + the vector, a signal 0x100 | the signal.
+# ⛔⛔ BY PID, NEVER ANY CHILD. foreign_run forks too: kavach waits on its guest's pid, and a reap of any child would
+# leave kavach an ECHILD and the guest no exit status. ⚠ On agnos EVERY negative pid is "any child", a spawn's error
+# code too.
+fn ae_end_status(pid): i64 {
+    if (pid < 1) { return 0 - 1; }
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_waitpid(pid);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    var st[8];
+    store64(&st, 0);
+    var r = sys_waitpid(pid, &st, WNOHANG);
+    if (r == 0) { return 0 - 2; }
+    if (r < 0) { return 0 - 1; }
+    return ae_end_code(load32(&st));
+    #endif
+}
+
+# One program that has ended, into `out` (AE_E_SZ bytes) and out of the table. -> 1, or 0 when there is no other.
+# With none to ask about it makes no system call.
+fn ae_spawn_next(out): i64 {
+    var i = 0;
+    while (i < ae_spawn_n) {
+        if (load64(&ae_spawn_left + i * 8) != AeLeft.AE_LEFT_NOT) {
+            var r = ae_end_status(load64(&ae_spawn_pid + i * 8));
+            if (r != 0 - 2) {
+                store64(out + AE_E_PID, load64(&ae_spawn_pid + i * 8));
+                store64(out + AE_E_NAME, load64(&ae_spawn_names + i * 8));
+                store64(out + AE_E_PATH, load64(&ae_spawn_path + i * 8));
+                store64(out + AE_E_LEFT, load64(&ae_spawn_left + i * 8));
+                store64(out + AE_E_WIN, load64(&ae_spawn_win + i * 8));
+                store64(out + AE_E_STATUS, r);
+                ae_spawn_n = ae_spawn_n - 1;
+                store64(&ae_spawn_pid + i * 8, load64(&ae_spawn_pid + ae_spawn_n * 8));
+                store64(&ae_spawn_names + i * 8, load64(&ae_spawn_names + ae_spawn_n * 8));
+                store64(&ae_spawn_path + i * 8, load64(&ae_spawn_path + ae_spawn_n * 8));
+                store64(&ae_spawn_left + i * 8, load64(&ae_spawn_left + ae_spawn_n * 8));
+                store64(&ae_spawn_win + i * 8, load64(&ae_spawn_win + ae_spawn_n * 8));
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# What a program that has ended calls for.
+#
+#   it left                     exit 0            anything else           not known (-1)
+#   its window, marked (gone)   the window goes   the notice; it stays    nothing: it stays, marked
+#   no window, ever             the notice        the notice              the notice
+#   nothing: closed it itself   nothing           the notice              nothing
+#   nothing to speak of         nothing           nothing                 nothing
+#
+# ⭐ EXIT 0 SAYS THAT IT ENDED AS IT MEANT TO, and then nothing is left to look at. Whatever else it was, somebody may
+# want to see what it showed last, so the window stays, and the notice says how it ended.
+enum AeEnded { AE_ENDED_QUIET = 0; AE_ENDED_SHUT = 1; AE_ENDED_TELL = 2; }
+fn ae_ended_rule(status, left): i64 {
+    if (left == AeLeft.AE_LEFT_NONE) { return AeEnded.AE_ENDED_TELL; }
+    if (left == AeLeft.AE_LEFT_WIN) {
+        if (status == 0) { return AeEnded.AE_ENDED_SHUT; }
+        if (status > 0) { return AeEnded.AE_ENDED_TELL; }
+    }
+    if ((left == AeLeft.AE_LEFT_UNKNOWN) && (status > 0)) { return AeEnded.AE_ENDED_TELL; }
+    return AeEnded.AE_ENDED_QUIET;
+}

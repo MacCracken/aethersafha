@@ -4,6 +4,59 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.19.9] - 2026-12-31 — a program that ends takes its window along
+
+### Added
+
+- **A program's window goes with the program, on agnos.** `exit` in a terminal closes the terminal. It stayed, marked `(gone)`, until somebody closed it. A program that ends with 0 takes its
+  window along, and the keys go to the window under it.
+- **A program that breaks says so.** With any other exit code, a fault or a signal the window stays, marked `(gone)`, and a notice names the program and how it ended: "Exit 142: it crashed.". It goes
+  with the window, or sooner: there is one such notice, and the next program that has something to say takes its place. A program that ends before it had a window gets one of 30 seconds, whatever its
+  code; until now an Enter in the launcher led to nothing one could see.
+- **A client can close its own window**, on both targets: `SETU_CLOSE` for its own surface was an error. The program may run on after it, to save.
+- **A launch that is refused says why**: eight programs run at once, and the ninth gets "It was not started. Eight programs run. Close one first.".
+- Every program that ends has a line in the log: `aethersafha: a program has ended: puka -- Exit 0: it reported no error.`
+- The exit report says how many copies of a client's surface the GPU refused. Until now the log named the first one and no other.
+- **`--selftest` looks at a window that is larger than its surface**, in both flip buffers. Exit **79** is a wrong picture there, or one that never came back. 95 still means that all of it is right.
+
+### Changed
+
+- ⛔ **What a client can count on has changed** ([contract](docs/architecture/001-setu-client-contract.md) §§ 3 to 6). On agnos a client's channel is closed 2 s after its window was, if it is still
+  connected, and after 200 frames of errors; it was only read no more. An end of file is final also before the first present.
+- **A window that grows keeps the desktop on the GPU.** Until its client had drawn at the new size, and for good where a client keeps its own, one such window sent every window to the CPU. The
+  picture is the one the CPU drew: the old surface in the top left corner, and the window's body beside it. A window that is made narrower still takes the desktop to the CPU until its client answers,
+  because the kernel's copy knows no row stride.
+- ⚠ **A client built on setu 0.12.0 or older can show its window's plain body colour for a frame while it is enlarged**, on several CPUs. That setu frees the old buffer before the desktop has
+  read of the new one, and the GPU's copy is then refused; a CPU frame kept the last picture. It ends with the clients' next releases, built on a later setu.
+- **Restart and power off wait for programs, not for their connections.** One that had closed its window and was still writing was cut off. The Leave panel names the programs it waits for, for 10 s
+  at most, as before. Until something is chosen it names the windows that will close, as it did, and now counts the programs without one as well: "and 2 with no open window".
+- ⚠ **thoth 0.63.4 shows "thoth has ended - Ctrl+F4 closes this window" as its last frame**, and that window now closes by itself about a second later. Ctrl+F4 pressed after that closes the next window.
+  It ends with thoth's next release.
+
+### Fixed
+
+- **The ninth program of a session starts, on agnos.** Each launch kept one of eight places, two of the desktop's 32 descriptors and, once the program had ended, one of the kernel's 48 process slots
+  with all its memory, until the desktop quit. All of it is given back now, and in the test forty launches in a row leave the desktop's memory as it was.
+- **A letter no longer repeats without end after a fast chord.** A key that was down before Ctrl, and let go while Ctrl was held, was let go for the desktop alone. Its window hears it now.
+- **A chord in the middle of a drag stands.** Ctrl+F5 with a window's edge held was undone by the next motion of the mouse, and the window kept the state of a maximized one. Whatever changes a window
+  that is dragged or resized now ends the drag, and the log has a line for it, so that one never seems to be held for ever.
+- **A maximized window that a grip has sized is maximized no more.** The next Ctrl+F5 "restored" it and threw the new size away.
+- **A refused buffer can no longer keep the desktop on the CPU after a second resize.** A client that resizes twice between two frames gets its first slot back from the kernel, and the refusal of the old
+  buffer stood against the new one of the same number. Another size counts as another buffer now.
+
+### Tests
+
+The suites are 48 with 7,493 assertions. `tests/ended.tcyr` is new: programs that end in each way there is, as real processes behind a client's row, on Linux. `scripts/qemu-linux-input.sh` has one
+more step in `drag`, Ctrl+F5 with a window's edge held, and `gone` reads how the client's program ended; both fail on 0.19.7.
+
+On agnos in QEMU programs were started and ended by hand: with 0 and with an error, with and without a window, by a fault, by closing their window or their connection and working on, twelve launches that the
+kernel refused, and eight programs at once with a ninth refused. Each left the window, the notice and the log line that it should, and no place, channel or descriptor ran out. The launcher, puka's
+terminal, the Leave panel's restart and power-off and what the desktop remembers were tested there as well, on agnos 1.59.2. ⚠ Nothing of it has run on iron.
+
+`tests/gpu_fallback.tcyr` draws a window with smaller, equal and higher buffers on a CPU frame and on a GPU frame, and no pixel may differ. The GPU path itself was compiled for Linux with stand-ins for the
+kernel's calls: 120 random desktops, 103 of them with a window larger than its surface, are the CPU's picture in both flip buffers, `--selftest` ends with 95, and with 79 for each of four faults put into
+those stand-ins. ⚠ It has not run on a GPU.
+
 
 ## [0.19.8] - 2026-12-30 — the desktop as a package
 

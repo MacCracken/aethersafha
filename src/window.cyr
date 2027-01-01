@@ -99,7 +99,7 @@ enum WinOff {
     # ⭐ THE ROW STRIDE THE CLIENT ATTACHED, in bytes: its buffer's rows and the cache's are this far apart. 0 means no
     # attach said so, and the rows are `W_BUF_W * 4` apart, or `W_W * 4` for a surface with no attach at all.
     W_BUF_STRIDE = 224;
-    W_BUF_GEN = 232;    # counts changes of W_BUFID: a slot id that comes back is a new slot
+    W_BUF_GEN = 232;    # counts the changes of what the client attached, its id, width or height (`win_set_client_buf`)
     W_CLIPBOARD = 240;  # 1 = the client asked for the clipboard (SETU_SURF_CLIPBOARD, setu 0.10.0): it is told what
     # there is when it gets the keyboard, and it gets Ctrl with C, X, V and A (win_takes_chord).
     W_THEME = 248;      # 0 = the client does not follow the desktop's theme (SETU_SURF_THEME, setu 0.11.0). Else the theme
@@ -344,15 +344,12 @@ fn ae_send(fd, kind, a0, a1, a2, a3): i64 {
     return setu_send(fd, m);
 }
 
-# 1 when the window's CURRENT extent is fully backed by the client's attached buffer.
-# ⛔ EVERY READER OF A CLIENT BUFFER MUST ASK THIS FIRST. A window whose size the compositor changed
-# is not backed until the client re-attaches; blitting it reads past the slot.
 # ⭐⭐ TELL THE CLIENT ITS NEW SIZE. `SETU_CONFIGURE` (S->C: id, w, h, state) has been in the protocol
 # since it was written and had **zero senders and zero handlers** — the compositor resized windows and
 # never said so, which is why the blit and the buffer could diverge at all.
 # ⛔ THE COMPOSITOR DOES NOT RESIZE THE CLIENT'S BUFFER. It cannot: the buffer is the client's, and on
 # agnos it is a `#86` slot the client owns. All it can do is ASK. Until the client re-attaches at the
-# new size, `win_buf_covers` is false and every blit path clamps or refuses — the ask and the guard
+# new size, every reader takes `win_surf_w` x `win_surf_h` of the buffer and no more — the ask and the guard
 # are two halves of one fix, and shipping either alone leaves either a fault or a frozen surface.
 fn win_notify_resize(p): i64 {
     var fd = load64(p + W_CFD);
@@ -360,6 +357,9 @@ fn win_notify_resize(p): i64 {
     return ae_send(fd, SETU_CONFIGURE, load64(p + W_ID), load64(p + W_W), load64(p + W_H), load64(p + W_STATE));
 }
 
+# 1 when the client's buffer fills the window's content whole, so that nothing of the body can be seen. 0 when some of
+# it can: the window was enlarged and the client has not attached the new size yet, or it never will.
+# ⚠ This says what is SEEN. How much of a buffer may be READ is `win_surf_w` x `win_surf_h`, below.
 fn win_buf_covers(p): i64 {
     if (load64(p + W_BUFID) == 0) { return 1; }        # no client buffer: nothing to overrun
     var bw = load64(p + W_BUF_W);
@@ -370,13 +370,35 @@ fn win_buf_covers(p): i64 {
     if (load64(p + W_H) > bh) { return 0; }
     return 1;
 }
+# The part of the window's content that its client's surface fills, from the top left corner: the buffer's own size, and
+# never more than the window's. Both kinds of frame draw exactly this. With no attach (0) it is the window's size.
+# ⛔ EVERY READER OF A CLIENT'S BUFFER TAKES ITS EXTENT FROM HERE, never from `win_w` / `win_h`: a window that was
+# enlarged has more rows and columns than its buffer, and a copy of that size reads past the slot.
+fn win_surf_w(p): i64 {
+    var bw = load64(p + W_BUF_W);
+    if ((bw > 0) && (bw < load64(p + W_W))) { return bw; }
+    return load64(p + W_W);
+}
+fn win_surf_h(p): i64 {
+    var bh = load64(p + W_BUF_H);
+    if ((bh > 0) && (bh < load64(p + W_H))) { return bh; }
+    return load64(p + W_H);
+}
 # ⛔⛔ THE SIZE TRAVELS WITH THE ID, AND THAT IS THE WHOLE POINT OF THE SIGNATURE. A plain
 # `win_set_bufid(p, id)` existed and three call sites used it; only ONE of them was anywhere near the
 # ATTACH that knew the dimensions. Recording the size separately would have been forgotten at exactly
 # the sites that forgot it — so the id cannot be set without saying how big the buffer behind it is.
 # ⚠ w/h are the CLIENT's declared surface size, never the window's.
+# ⭐ THE GENERATION GOES UP WITH ANY OF THE THREE, NOT WITH THE ID ALONE. A client that resizes twice between two frames
+# can attach the slot it had before: the kernel hands out the lowest free one, and only the last of the two is ever
+# seen here. Same id, another size, another slot — and a refusal of the old one (`ae_gpu_refuse_has`) must not stand
+# against it.
 fn win_set_client_buf(p, id, w, h) {
-    if (id != load64(p + W_BUFID)) { store64(p + W_BUF_GEN, load64(p + W_BUF_GEN) + 1); }
+    var same = 1;
+    if (id != load64(p + W_BUFID)) { same = 0; }
+    if (w != load64(p + W_BUF_W)) { same = 0; }
+    if (h != load64(p + W_BUF_H)) { same = 0; }
+    if (same == 0) { store64(p + W_BUF_GEN, load64(p + W_BUF_GEN) + 1); }
     store64(p + W_BUFID, id);
     store64(p + W_BUF_W, w);
     store64(p + W_BUF_H, h);

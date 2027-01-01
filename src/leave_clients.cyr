@@ -4,7 +4,11 @@
 
 # Once a frame: what was chosen in the Leave panel. -> 1 when the frame loop is to end.
 # ⭐ TOLD ONCE, AND THEN SERVED AS BEFORE while the wait goes on, so a program that has something left to show or to ask can.
-# A window goes when its program has.
+# A window goes when its program has, however that ended.
+# ⛔ THE WAIT IS FOR PROGRAMS, NOT FOR CONNECTIONS (`ae_spawn_live`). One that has closed its connection can still be
+# writing what it has to save, and through 0.19.8 the machine stopped under it. It would now stop as well under one
+# whose window the operator had closed, for that one's connection goes 2 s later (`AE_CLOSE_BUDGET_MS`). ⚠ So this comes
+# after `ae_programs_ended` in the frame, which takes the ones that have ended out of the count.
 fn ae_clients_leave(comp, now_ms): i64 {
     if (lv_state == LvState.LV_WAIT) {
         if (lv_told == 0) {
@@ -18,7 +22,7 @@ fn ae_clients_leave(comp, now_ms): i64 {
             if (win_gone(win) > 0) { comp_close_window(comp, win_id(win)); }
             i = i - 1;
         }
-        lv_step(ae_clients_live(), now_ms);
+        lv_step(ae_spawn_live(), now_ms);
     }
     return lv_is_going();
 }

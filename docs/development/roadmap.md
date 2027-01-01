@@ -50,17 +50,13 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
 | D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
-| B1 | **0.18.2's GPU branches have never run.** Quit puka from its own shell and read the `frame path` log line: the GPU path must survive a client's exit, and puka's title bar must say `(gone)`. Resize a client on SMP, because setu frees the old slot right after ATTACH. | needs iron |
+| B1 | **What the GPU path does when a client goes or changes size has never run** (0.18.2, and two repairs in 0.19.9). `--selftest` first: 79 is a surface smaller than its window, wrong in one of the two flip buffers. Then two checks, each in a run of its own, because both can have a copy refused and the exit report has one count for the run. **(1) A program ends** (burn card §1b). Quit puka from its own shell: its window goes by itself and leaves nothing behind in either flip buffer, and the GPU path survives, which is one `frame path` line for the whole run. Then a program that is killed: its title bar says `(gone)`, and a notice says how it ended. **(2) A client is enlarged** (§1c), on several CPUs. Drag a grip slowly outwards, then maximize, with puka (`#87`) and with crab (`#92` op 0x01). The window's body shows beside the old buffer until the client answers, and no `frame path` line may say CPU for longer than one motion inwards takes. A client built on setu 0.12.0 or older can show its body colour for a frame, because that setu frees the old slot right after the COMMIT. | needs iron |
 
 ### Here
 
 | # | Item | State |
 |---|---|---|
-| D3 | **A client cannot close its own window.** When it exits, the window stays, marked `(gone)`, until the operator closes it or a new client needs the room; and a client's own `SETU_CLOSE` is rejected (`setu_hs_action`, state 3). | open |
 | D7 | **A wedged compositor writes no log.** The `/klug.txt` spill covers a crash and a quit, but not a hang. | open |
-| D13 | **A window changed during a gesture snaps back.** A drag or resize rebuilds the rect from the press-time anchor (`src/route.cyr`), so a keyboard chord that maximizes or moves the window while the button is held is undone by the next motion, and a maximized window keeps WS_MAXIMIZED with the anchored rect. End the gesture when the window changes under it. | open |
-| B3 | **agnos client rows are append-only and spawned children are never reaped** (CL-9, STATE-5). The ninth launch of a session is refused, and each exited child pins 1 of 48 process slots (16 before agnos 1.58.0). Nothing blocks it: `waitpid`#4 is a non-blocking poll. Keep the pid `ae_client_spawn` throws away, reap by that pid and never by wait-any, close the compositor's own end of the channel, then reuse the row. | open |
-| D17 | **A buffer smaller than its window sends the whole desktop to the CPU.** `ae_gpu_window_admissible` refuses the window and the plan is all-or-nothing. puka rounds down to whole 8×16 cells, so a maximized puka is asked for 1,384 rows, attaches 1,376, and does this every time (the real check, run 2026-12-26). Blit the buffer at its own size and let the body show around it; a buffer larger than its window keeps the CPU path. Any snapping needs this first. | open |
 
 ### Cleanup
 
@@ -114,7 +110,11 @@ yet been seen on iron.
 - **I1 (CL-4): any client's first present takes keyboard focus,** with no operator action and no rate limit, so a local
   process can reconnect while the operator types and read keystrokes meant for another client. This matches Rust's
   `create_window` focus and is not an ADR 0003 divergence, so changing it is a decision: focus only a window the operator
-  launched, and map the rest unfocused. It needs an ADR.
+  launched, and map the rest unfocused. It needs an ADR. Since a client can close its own window it is one step worse: such a
+  process can present, take the focus and be gone a frame later, with no window left to show that it was there.
+- **A window that closes by itself hands the focus on,** and the next window gets what is being typed. A key that is held
+  repeats there as a fresh press: Enter after `exit` in a terminal opens what crab has selected. The launcher and the Leave
+  panel pass over a key that was down when they came up, and a window that gets the focus this way has no such guard.
 
 ## 0.21.x — present and pacing
 
@@ -124,7 +124,7 @@ yet been seen on iron.
 | P1 | **Band or skip the Linux present.** Every CPU frame falls to a full-frame `bhumi_backend_present`. Measured by proxy at 2,140 µs against 13 µs for 19 rows, so after 0.18.2 present costs more than render. Needs a bhumi band export, and the panel, notifications, focus and titles must join the band. | bhumi, then here | D2's damage model |
 | P2 | **A Linux frame clock.** The only pacing is the agnos yield, so the Linux loop spins one core whatever a frame costs, and a faster frame only spins faster. | here | none |
 | P3 | **Skip an unchanged window.** Measured 561 → 24 µs on an idle frame, but focus, title and z-order changes are not in the damage model, so it would draw stale. Do it after P2, or it only spins faster. | here | P2 and D2 |
-| P4 | **Mixed GPU and CPU frames (LC-4).** The plan is all-or-nothing, so one client on a slot the GPU cannot read keeps every window on the CPU while it is on screen. That beats the permanent demotion it replaced, but the cost falls on the other clients. | here | after D1 |
+| P4 | **Mixed GPU and CPU frames (LC-4).** The plan is all-or-nothing, so one client on a slot the GPU cannot read keeps every window on the CPU while it is on screen. That beats the permanent demotion it replaced, but the cost falls on the other clients. A window dragged narrower than its buffer does the same until its client answers, because `#87` and `#92` take no stride; one that is enlarged no longer does. | here | after D1 |
 
 ## 0.22.x — protocol depth and client identity
 
@@ -157,7 +157,8 @@ yet been seen on iron.
 - Keystrokes lost at holds of about 100 ms (1.56.41). The recorded cause is contradicted by the code, and agnos's open
   list no longer carries it, so nobody owns it.
 - `#72` and `#73` have no owner gate, so a client can read or write the compositor's glyph and wallpaper slots directly.
-- `scripts/burn/stage-tools.sh`'s exit list should gain 77, the selftest's "far check never completed" (0.18.2).
+- `scripts/burn/stage-tools.sh`'s exit list should gain three of the selftest's: 77, the far check never completed (0.18.2); 78, an
+  opaque client's surface came back wrong (0.18.4); 79, a surface smaller than its window did (0.19.9).
 - agnos's aarch64 build compiles and links since 1.57.13 and has never booted.
 
 **On hold by operator ruling (2026-08-17): M6-B, Linux as a display target.** Two items are left for when it resumes:

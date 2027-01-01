@@ -45,6 +45,7 @@ include "src/sigint.cyr"         # SIGINT -> the Ctrl+Q teardown (Linux: blocked
 include "src/settings.cyr"       # ~/.aethersafha/config.cyml: theme, wallpaper, clock offset (keepfile.cyr reads and replaces it)
 include "src/programs.cyr"       # the installed programs, by the files their packages put into /usr/share/applications
 include "src/places.cyr"         # ~/.aethersafha/places.cyml: where each program's window was
+include "src/ended.cyr"          # programs that have ended: their windows, the log line and the notice
 include "src/spawn.cyr"          # the Linux client launch, its children and the --clients ladder's spawn verdict
 
 # ⭐ `--clients`: a BOUNDED, SELF-REPORTING run of the real desktop, for the one question a photo
@@ -81,50 +82,53 @@ var ae_noclock_said = 0;
 # ⛔ ENDOW IMMEDIATELY BEFORE THE SPAWN IT IS FOR. The arm is per-CPU and one-shot, so minting both
 # channels first and then spawning both places the SECOND endowment into the FIRST child. That comment
 # survives from the original loop because the hazard survives the refactor.
+# ⭐ EVERYTHING THAT IS TAKEN HERE IS GIVEN BACK on every way out: the row, both numbers of the channel, and on the stack
+# what was a leak from the bump heap for each launch.
 fn ae_client_spawn(path, plen, cname): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    if (chan_n >= AE_CLIENT_MAX) {
-        println("aethersafha: client table full -- not spawning");
-        return 0;
-    }
-    # ⭐ THE ROW'S SCRATCH BEFORE THE CHILD EXISTS, so `ae_client_place` below cannot refuse one that does.
-    if (ae_client_scratch(chan_n) == 0) {
-        println("aethersafha: no memory for a client's handshake -- not spawning");
-        ae_spawn_failed = 1;
-        return 0;
-    }
-    var mint = alloc(32);
-    if (sys_chan_mint(mint) != 0) {
+    var title = lnch_title(cname);
+    var row = ae_launch_row(title);
+    if (row < 0) { return 0; }
+    var mint[16];
+    if (sys_chan_mint(&mint) != 0) {
         println("aethersafha: chan_mint FAILED -- this client cannot be hosted");
         ae_spawn_failed = 1;
-        return 0;
+        return ae_client_unplace(row);
     }
-    var mine = load64(mint + 8);                  # the compositor keeps the PEER end
-    var give = load64(mint);                      # the child is endowed this one
+    var mine = load64(&mint + 8);                 # the compositor keeps the PEER end
+    var give = load64(&mint);                     # the child is endowed this one
     var afd = sys_chan_endow(give);
     if (afd < 3) {
         println("aethersafha: chan_endow FAILED -- spawning without a channel would be pointless");
         ae_spawn_failed = 1;
-        return 0;
+        ae_conn_close(give);
+        ae_conn_close(mine);
+        return ae_client_unplace(row);
     }
     # "AGNOS_CHAN=<fd>\0HOME=…\0PWD=…\0" — the announcement (Wayland's WAYLAND_SOCKET shape), plus the
     # HOME and PWD the blob would otherwise ERASE: a caller's blob replaces the kernel's default env,
     # so a client given only AGNOS_CHAN had neither (0.16.26). Packed by `lnch_env_pack`, which cannot
     # fail at this size — nothing may fail between the endowment above and the spawn it is armed for.
-    var envbuf = alloc(LNCH_ENV_CAP);
-    var w = lnch_env_pack(envbuf, afd, getenv("HOME"), getenv("PWD"));
-    var pk = sys_spawn_path_env(path, plen, envbuf, w);
+    var envbuf[1024];                             # LNCH_ENV_CAP bytes
+    var w = lnch_env_pack(&envbuf, afd, getenv("HOME"), getenv("PWD"));
+    var pk = sys_spawn_path_env(path, plen, &envbuf, w);
+    # ⭐ THE END THAT WAS GIVEN AWAY. It is the child's now and this number is dead here, but it holds 1 of 32; and where
+    # the spawn failed it is still ours, and the channel with it.
+    ae_conn_close(give);
     if (pk < 0) {
-        println("aethersafha: spawn_path_env FAILED");
+        println("aethersafha: spawn_path_env FAILED, the kernel answered:");
+        println_int(pk);
         ae_spawn_failed = 1;
-        return 0;
+        ae_conn_close(mine);
+        return ae_client_unplace(row);
     }
-    ae_client_place(mine, lnch_title(cname));   # cannot refuse: the row and its scratch were checked before the mint
+    ae_client_placed(row, mine, pk, title);
     println("aethersafha: client spawned on a placed channel");
     println_int(afd);
     return 1;
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
+    if (ae_launch_room(lnch_title(cname)) == 0) { return 0; }
     # Linux: the child connects back to the listener, as the ones that `--client` starts do.
     var up = ae_spawn_client(path, setu_un_path(0));
     if (up < 0) { println("aethersafha: could NOT launch it"); return 0; }
@@ -206,8 +210,11 @@ var ae_inp_move = 0;
 # the transition that could not previously happen. ⚠ The FRAME COUNT is the payload: a release at frame
 # N+1 is a click, a release hundreds of frames later is a real drag, and a `drag started` with NO release
 # line is precisely the glued-window failure — an absence that now MEANS something.
+# ⭐ And the third way out has its own line, so that the absence goes on meaning that: a window that something else
+# moved, sized, put away or closed ends the gesture before the button comes up.
 var ae_drag_started = 0;
 var ae_drag_released = 0;
+var ae_drag_lost = 0;
 var ae_drag_frame = 0;
 # ⭐ How many key usages have been named in the log so far. NOT a latch like the rungs above — a
 # bounded COUNTER, because the question it answers ("which usages actually arrived?") needs the
@@ -419,6 +426,15 @@ fn ae_pointer_outcome(comp, i, frame): i64 {
     var val = route_out_val(i);
     if (act == RouteAct.RA_CLIENT_MOVE) { ae_ptr_forward(comp, i); return 0; }
     if (act == RouteAct.RA_POINTER_MOVE) { return 0; }
+    # ⚠ BEFORE THE WHEEL: this one comes with a motion, and has no button either.
+    if ((act == RouteAct.RA_END_INTERACTIVE) && (route_out_y(i) == 1)) {
+        if (ae_drag_lost == 0) {
+            ae_drag_lost = 1;
+            println("aethersafha: a drag or resize ended early -- its window was changed or has gone, frames held:");
+            println_int(frame - ae_drag_frame);
+        }
+        return 0;
+    }
     # ⭐ THE WHEEL — the only outcomes left without a button are a scroll's.
     if (btn == 0) {
         # ⛔⛔ LOG THE OUTCOME, NOT THE INTENT — AND THE FIRST CUT OF THIS LIED. The one-shot sat BEFORE the
@@ -997,7 +1013,10 @@ fn main(): i64 {
     }
     # ⚠ Only a FAILURE now, not a fact about an idle desktop: with no `--clients` a zero count is the
     # normal, intended state — the launcher has not been used yet.
-    if (ae_probe == 1) { if (chan_n == 0) { println("aethersafha: NO client could be given a channel this run"); } }
+    # ⚠ The live rows, not `chan_n`: a launch that failed gave its row back.
+    if ((ae_probe == 1) && (ae_clients_live() == 0)) {
+        println("aethersafha: NO client could be given a channel this run");
+    }
     if (ae_probe == 0) { println("aethersafha: launcher ready -- Ctrl+F2 lists the apps"); }
     #endif
     # ⛔ THE RETIRED TCP LAUNCH BLOCK IS DELETED (was `#ifdef CYRIUS_TARGET_AGNOS` + `if (0 == 1)`).
@@ -1295,8 +1314,6 @@ fn main(): i64 {
                 i = i + 1;
             }
         }
-        # A client whose execve failed says so only by exiting, and a child nobody waits on stays a zombie.
-        ae_spawn_reap();
         # ⭐ SIGINT IS ONE MORE QUIT INPUT — the same `running = 0` as Ctrl+Q above, so it takes the same
         # teardown below. ⚠ NOT ignored while probing, unlike the key: an operator's Ctrl+C must always
         # end the run, and the verdict then says the run was interrupted (exit 130) instead of 93/94.
@@ -1400,6 +1417,9 @@ fn main(): i64 {
             }
             pi = pi + 1;
         }
+        # ⭐ PROGRAMS THAT HAVE ENDED: each is waited for, and its window goes or stays by how it ended (ended.cyr).
+        # After the serve, which reads that the connection has gone, and before the plan, because a window can go here.
+        ae_programs_ended(comp, desk_shell(desk), hc_now);
         plc_watch(comp, hc_now);
         # ⭐ WHAT WAS CHOSEN IN THE LEAVE PANEL. After the serve, which is what learns that a client has gone, and before the
         # plan, because a window whose program has closed goes here.
@@ -1548,7 +1568,7 @@ fn main(): i64 {
     # them: `--clients` returns its verdict, Esc ends the frame loop, this function returns, the
     # process dies, and puka + puka's agnsh + crab keep running with their `#97` ends, their `#86`
     # slots and their process-table rows held for the rest of the boot.
-    # ⛔ THE CEILING IS 16 (`agnos/kernel/core/proc.cyr:275`) and the refusal is silent on both
+    # ⛔ THERE IS A CEILING (16 processes then, 48 since agnos 1.58.0) and the refusal is silent on both
     # sides of the syscall — so the symptom is not an error, it is a desktop that starts, draws
     # its chrome and hosts nothing. That is the shape reported from iron on 2026-08-09.
     # ⚠ The comment on the line above says the lesson "predates the transport and outlives it".
@@ -1582,6 +1602,10 @@ fn main(): i64 {
     println_int(ft_mean_yield_us());
     println_int(ft_mean_period_us());
     ae_say_gpu_packets();
+    # ⭐ The line at the first refusal comes once in a run. This says how many there were, so that a resize and a
+    # program that ended are not taken for one another.
+    println("aethersafha: at exit — copies of a client's surface that the GPU refused:");
+    println_int(ae_gpu_refused_n);
     println("aethersafha: at exit — frames, then apps that connected:");
     println_int(frame);
     println_int(accepted);

@@ -37,6 +37,8 @@ aethersafha
 ├── programs.cyr         — the installed programs, from their .desktop files (agnos)
 ├── leave.cyr            — the Leave panel: quit, restart, power off, and what each of them closes
 ├── leave_clients.cyr    — its other half: the programs are told and waited for, then the machine is stopped
+├── children.cyr         — the programs that the desktop started, and what one that has ended calls for
+├── ended.cyr            — what is done about it: the window, the log line and the notice; also why one was not started
 ├── clock.cyr            — what time the panel says it is, and the offset from UTC
 ├── settings.cyr         — what the desktop does with ~/.aethersafha/config.cyml (vinyasa reads and writes it)
 ├── places.cyr           — ~/.aethersafha/places.cyml: where each program's window was

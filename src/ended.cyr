@@ -1,0 +1,160 @@
+# aethersafha — programs that have ended: what becomes of the window, the log line, and the one notice there is. Also
+# the row for a program that is about to start, because a launch that is refused is said by the same notice.
+#
+# After shell.cyr, compositor.cyr and setu_clients.cyr. The table of programs and the rule are children.cyr's.
+
+include "src/children.cyr"
+
+enum AeEndK { AE_END_NOTE_MS = 30000; }
+
+# ⭐ ONE NOTICE, WRITTEN ANEW EACH TIME, so that a program costs the heap nothing. What an earlier one said is in the
+# log, and its window says (gone).
+var ae_end_note = 0;
+var ae_end_up = 0;            # 1 = it is on the screen
+var ae_end_win = 0;           # the window it is about, by id: it goes when that does; 0 = it goes at ae_end_until
+var ae_end_until = 0 - 1;     # ms; -1 = no clock, and then it stays until another takes its place
+var ae_end_body[8];           # module scope: 64 bytes, its second line
+
+# Why a program was not started, until the frame that says so: a launch has no shell at hand.
+enum AeRefused { AE_REFUSED_NOT = 0; AE_REFUSED_ROWS = 1; AE_REFUSED_CHILDREN = 2; }
+var ae_end_refused = 0;       # AeRefused
+var ae_end_refused_name = 0;  # the program that was asked for
+
+# How it ended, into `dst` (64 bytes): at most 36 cells, a card's line.
+fn ae_ended_how(dst, status): i64 {
+    if (status < 0) { memcpy(dst, "How it ended is not known.", 27); return 0; }
+    var word = "Exit ";
+    var what = ": it reported an error.";
+    var n = status;
+    if (status == 0) { what = ": it reported no error."; }
+    if (status >= 128) { what = ": it crashed."; }
+    if (status >= 0x100) { word = "Signal "; what = " ended it."; n = status & 0xFF; }
+    var k = strlen(word);
+    memcpy(dst, word, k);
+    k = k + panel_u2s(dst + k, n);
+    memcpy(dst + k, what, strlen(what) + 1);
+    return 0;
+}
+
+# One line of the log, in one write: programs share the console, and a line in pieces gets theirs into its middle.
+fn ae_ended_say(name, status): i64 {
+    var s[160];
+    var how[64];
+    var n = strlen(name);
+    if (n > 64) { n = 64; }
+    memcpy(&s, "aethersafha: a program has ended: ", 34);
+    memcpy(&s + 34, name, n);
+    memcpy(&s + 34 + n, " -- ", 4);
+    ae_ended_how(&how, status);
+    var m = strlen(&how);
+    memcpy(&s + 38 + n, &how, m);
+    store8(&s + 38 + n + m, 10);
+    return sys_write(1, &s, 39 + n + m);
+}
+
+fn ae_ended_unnote(sh): i64 {
+    if (ae_end_up == 0) { return 0; }
+    ae_end_up = 0;
+    shell_dismiss_notification(sh, shell_notif_id(ae_end_note));
+    return 1;
+}
+
+# Put the notice up for the program `name`, with what is in `ae_end_body`. It goes with the window `win`, or (0) after
+# its time.
+# ⚠ ONE PRIORITY for all it says, the settings' own: what is wrong stands in it. -> 1, or 0 with no memory for it.
+fn ae_ended_put(sh, name, title, win, now_ms): i64 {
+    if (ae_end_note == 0) {
+        var id = shell_next_notif_id(sh);
+        ae_end_note = shell_notif_new(id, "", "", &ae_end_body, SH_NotifPriority.SH_PRIO_HIGH, 0, 0, 0);
+        if (ae_end_note == 0) { return 0; }
+    }
+    ae_ended_unnote(sh);
+    store64(ae_end_note + N_APP_NAME, name);
+    store64(ae_end_note + N_TITLE, title);
+    store64(ae_end_note + N_TIMESTAMP, clock_epoch_secs());
+    shell_show_notification(sh, ae_end_note);
+    ae_end_up = 1;
+    ae_end_win = win;
+    ae_end_until = 0 - 1;
+    if (now_ms >= 0) { ae_end_until = now_ms + AE_END_NOTE_MS; }
+    return 1;
+}
+
+# The program `name` ended with `status` and `left` (AeLeft) that; with AE_LEFT_WIN its window is `win`.
+fn ae_ended_tell(sh, name, status, win, left, now_ms): i64 {
+    var title = "It has stopped.";
+    if (left == AeLeft.AE_LEFT_WIN) { title = "It has stopped. Its window stays."; } else { win = 0; }
+    if (left == AeLeft.AE_LEFT_NONE) { title = "It ended before it had a window."; }
+    ae_ended_how(&ae_end_body, status);
+    return ae_ended_put(sh, name, title, win, now_ms);
+}
+
+# Say that a program was not started, if one was not. -> 1 when it did.
+fn ae_refused_tell(sh, now_ms): i64 {
+    if (ae_end_refused == AeRefused.AE_REFUSED_NOT) { return 0; }
+    var why = "Eight programs run. Close one first.";
+    if (ae_end_refused == AeRefused.AE_REFUSED_CHILDREN) { why = "Too many programs have not ended."; }
+    ae_end_refused = AeRefused.AE_REFUSED_NOT;
+    memcpy(&ae_end_body, why, strlen(why) + 1);
+    return ae_ended_put(sh, ae_end_refused_name, "It was not started.", 0, now_ms);
+}
+
+# Is there room for one more program, called `name`? -> 1, or 0, and then it is said.
+fn ae_launch_room(name): i64 {
+    if (ae_spawn_room() == 1) { return 1; }
+    println("aethersafha: too many programs have not ended -- not spawning");
+    ae_end_refused = AeRefused.AE_REFUSED_CHILDREN;
+    ae_end_refused_name = name;
+    return 0;
+}
+
+# agnos: the row for the program `name`, which is about to start. ⭐ THE ROW BEFORE THE CHILD, so that nothing can refuse
+# one that exists. -> the row, which `ae_client_unplace` gives back if it does not start; or -1, and then it is said.
+fn ae_launch_row(name): i64 {
+    if (ae_launch_room(name) == 0) { return 0 - 1; }
+    var row = ae_client_place(0 - 1, name);
+    if (row >= 0) { return row; }
+    if (row == 0 - 1) {
+        println("aethersafha: client table full -- not spawning");
+        ae_end_refused = AeRefused.AE_REFUSED_ROWS;
+        ae_end_refused_name = name;
+        return 0 - 1;
+    }
+    println("aethersafha: no memory for a client's handshake -- not spawning");
+    ae_spawn_failed = 1;
+    return 0 - 1;
+}
+
+# Is the notice due to go?
+fn ae_ended_note_over(comp, now_ms): i64 {
+    if (ae_end_up == 0) { return 0; }
+    if (ae_end_win != 0) { return comp_find_by_id(comp, ae_end_win) < 0; }
+    if ((ae_end_until < 0) || (now_ms < 0)) { return 0; }
+    return now_ms >= ae_end_until;
+}
+
+# Once a frame, after the clients were served and before the plan, because a window can go here. -> how many had ended.
+# ⛔ AFTER THE SERVE. The kernel closes a program's channel before it says that it has ended, so in the frame that reads
+# the end of file the status is as a rule there too, and the window goes without having been shown as (gone).
+fn ae_programs_ended(comp, sh, now_ms): i64 {
+    var e[AE_E_SZ];
+    var n = 0;
+    while (ae_spawn_next(&e) == 1) {
+        n = n + 1;
+        if (ae_spawn_judge(&e) == 1) { continue; }       # it never ran, and that is said
+        var name = load64(&e + AE_E_NAME);
+        var left = load64(&e + AE_E_LEFT);
+        var win = load64(&e + AE_E_WIN);
+        var status = load64(&e + AE_E_STATUS);
+        ae_ended_say(name, status);
+        # The operator closed its window, or it made room for another, while the program went on.
+        if ((left == AeLeft.AE_LEFT_WIN) && (comp_find_by_id(comp, win) < 0)) { left = AeLeft.AE_LEFT_SHUT; }
+        var does = ae_ended_rule(status, left);
+        # ⚠ Not `comp_close_window`: nobody is on the other end, and its log lines name a close that somebody asked for.
+        if (does == AeEnded.AE_ENDED_SHUT) { comp_remove_window(comp, win); }
+        if (does == AeEnded.AE_ENDED_TELL) { ae_ended_tell(sh, name, status, win, left, now_ms); }
+    }
+    ae_refused_tell(sh, now_ms);
+    if (ae_ended_note_over(comp, now_ms) == 1) { ae_ended_unnote(sh); }
+    return n;
+}

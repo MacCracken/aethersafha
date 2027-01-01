@@ -330,9 +330,9 @@ fn main(): i64 {
 
     #ifndef CYRIUS_TARGET_AGNOS
     # -----------------------------------------------------------------------
-    # ⭐ FIRST, because placed rows append and are never reused: this keeps the agnos rules provable on
-    # Linux. The loop these rules were lifted out of ran only on agnos and no suite could reach it.
-    test_group("setu clients — a PLACED row keeps the agnos rules: no budget, 200 errors in a row, nothing closed");
+    # ⭐ The agnos rules, proved on Linux. The loop these rules were lifted out of ran only on agnos and no suite could
+    # reach it.
+    test_group("setu clients — a PLACED row: no handshake budget, errors are counted, an end of file is final");
     assert_eq(sc_pair(), 0, "socketpair(AF_UNIX, SOCK_SEQPACKET)");
     var pc = comp_new();
     var prow = ae_client_place(sc_srv, "placed-probe");
@@ -356,20 +356,13 @@ fn main(): i64 {
     assert_neq(row_win(prow), 0, "a window is minted for it");
     assert_eq(comp_count(pc), 0, "but a CREATE_SURFACE puts nothing on the desktop: it is mapped at the first present");
     # ⚠ It reads its reply first. Closing with SURFACE_CREATED unread would leave ECONNRESET on the
-    # compositor's socket, which the first poll reports as "nothing", and the count below would be one off.
+    # compositor's socket, which the first poll reports as "nothing", and the row would end a frame later.
     assert_eq(sc_read_kind(sc_cli, 1000), SETU_SURFACE_CREATED, "the placed client reads its reply");
     sys_close(sc_cli);                                            # the placed client dies
-    pk = 0;
-    while (pk < 199) {
-        sc_serve(pc, prow, 0 - 1);
-        pk = pk + 1;
-    }
-    assert_eq(row_dead(prow), 0, "199 frames of a dead peer do not retire it");
     sc_serve(pc, prow, 0 - 1);
-    assert_eq(row_dead(prow), 1, "the 200th does");
-    assert_eq(sc_open(sc_srv), 1, "a retired placed row's channel end is NOT closed (agnos keeps it)");
+    assert_eq(row_dead(prow), 1, "an end of file is final at once: nothing opens that end again");
+    assert_eq(sc_open(sc_srv), 0, "the row's own end is closed with it");
     assert_eq(comp_count(pc), 0, "and no window it never presented was ever on the desktop");
-    sys_close(sc_srv);
 
     # -----------------------------------------------------------------------
     test_group("setu clients — an honest client completes over several frames, and no frame waits for it");
@@ -379,7 +372,7 @@ fn main(): i64 {
     var hsrv = sc_srv;
     var t = sc_now_ms();
     var hrow = ae_client_accept(hsrv, t, AeClientK.AE_HS_BUDGET_MS);
-    assert_eq(hrow, 1, "the next row");
+    assert_eq(hrow, 0, "the placed client's row, which is free again");
     assert_eq(load64(&chan_kind + hrow * 8), AeRow.AE_ROW_ACCEPTED, "kind ACCEPTED");
     assert_eq(load64(&chan_due + hrow * 8), t + 10000, "a 10 s budget from accept");
     assert_eq(sys_fcntl(hsrv, 3, 0) & O_NONBLOCK, O_NONBLOCK, "its fd is O_NONBLOCK, so a send cannot wait either");
@@ -717,7 +710,7 @@ fn main(): i64 {
     assert_eq(row_dead(hrow), 1, "retired at once");
     assert_eq(sc_has(hsaid, "hung up -- its window stays, without a connection"), 1, "and says its window stays");
     assert_eq(sc_open(hsrv), 0, "its connection closed");
-    assert_eq(comp_count(hc), hn, "its window stays (roadmap D3)");
+    assert_eq(comp_count(hc), hn, "its window stays: on Linux nobody knows how its program ended");
     assert_eq(win_cfd(hwin), 0, "DETACHED first: the fd number can come back from the next accept");
     assert_neq(win_pix(hwin), 0, "and keeps what it showed");
     setu_buf_close(hbid);
@@ -762,6 +755,111 @@ fn main(): i64 {
     assert_eq(sc_has(csaid, "hung up after its window was closed"), 1, "and the line says its window was closed");
     assert_eq(sc_has(csaid, "its window stays"), 0, "not that it stays");
     setu_buf_close(cbuf);
+
+    # -----------------------------------------------------------------------
+    test_group("setu clients — SETU_CLOSE from a client: its own surface, and no other");
+    var clc = comp_new();
+    var clkeep = comp_create_window(clc, 0, 0, 50, 50, "keep");
+    assert_eq(sc_pair(), 0, "socketpair");
+    var clcli = sc_cli;
+    var clsrv = sc_srv;
+    var clrow = ae_client_accept(clsrv, 1000, 10000);
+    var clid = sc_created(clc, clcli, clrow, 100, 50, 1001);
+    var clbuf = sc_attach(clcli, clid, 100, 50, 1);
+    assert_eq(sc_serve(clc, clrow, 1002), clid, "a client presents");
+    ae_client_focus_new(clc, clid);
+    var clw = sc_watch_new();
+    sc_watch_buf(clw, clbuf);
+    var clbuf2 = sc_buf(50, 400);
+    sc_watch_buf(clw, clbuf2);
+    # ⛔ A new buffer, its commit and the close in one drain. The client may have freed that buffer by now.
+    setu_send(clcli, setu_attach_buf(clid, 100, 50, 400, 1, clbuf2));
+    setu_send(clcli, setu_commit(clid));
+    setu_send(clcli, setu_close(clid));
+    ae_say_reset();
+    sc_capture_begin();
+    sc_serve(clc, clrow, 1003);
+    var clsaid = sc_capture_end();
+    assert_eq(comp_find_by_id(clc, clid), 0 - 1, "it closes its window, and the window goes at once");
+    assert_eq(sc_opens(clw), 0, "  the commit that came with it opens no buffer");
+    assert_eq(comp_focused_id(clc), win_id(clkeep), "  the keys are the other window's");
+    assert_eq(row_dead(clrow), 1, "  its row is retired");
+    assert_eq(sc_open(clsrv), 0, "  and its connection closed");
+    assert_eq(sc_has(clsaid, "closed its window itself"), 1, "  and the log says so");
+    assert_eq(load64(&ae_said + AeSay.AE_SAY_HUNGUP * 8), 1, "  as a hang-up");
+    # ⛔ The lines for refusals are a hostile client's.
+    assert_eq(load64(&ae_said + AeSay.AE_SAY_REFUSED * 8), 0, "  and not as a refusal");
+    sys_close(clw);
+    sys_close(clcli);
+    setu_buf_close(clbuf);
+    setu_buf_close(clbuf2);
+    # Another window's id is a record that is wrong, whatever that window is.
+    var clk = 0;
+    while (clk < 2) {
+        assert_eq(sc_pair(), 0, "socketpair");
+        clcli = sc_cli;
+        clrow = ae_client_accept(sc_srv, 1000, 10000);
+        clid = sc_created(clc, clcli, clrow, 100, 50, 1001);
+        if (clk == 1) {
+            clbuf = sc_attach(clcli, clid, 100, 50, 1);
+            assert_eq(sc_serve(clc, clrow, 1002), clid, "one that has presented");
+        }
+        setu_send(clcli, setu_close(win_id(clkeep)));
+        sc_capture_begin();
+        sc_serve(clc, clrow, 1003);
+        clsaid = sc_capture_end();
+        assert_gte(comp_find_by_id(clc, win_id(clkeep)), 0, "a close that names another window closes nothing");
+        assert_eq(row_dead(clrow), 1, "  and disconnects who sent it");
+        if (clk == 0) {
+            assert_eq(sc_has(clsaid, "expected attach, got neither attach nor commit"), 1, "  as any wrong record");
+        }
+        if (clk == 1) {
+            assert_eq(sc_has(clsaid, "then got neither commit nor a re-attach"), 1, "  as any wrong record");
+            assert_gte(comp_find_by_id(clc, clid), 0, "  whose own window stays, marked");
+            setu_buf_close(clbuf);
+        }
+        sys_close(clcli);
+        clk = clk + 1;
+    }
+    # Before it presented there is no window to take away, and nobody has to tell it that its surface is withdrawn.
+    assert_eq(sc_pair(), 0, "socketpair");
+    clcli = sc_cli;
+    clrow = ae_client_accept(sc_srv, 1000, 10000);
+    clid = sc_created(clc, clcli, clrow, 100, 50, 1001);
+    setu_send(clcli, setu_close(clid));
+    sc_serve(clc, clrow, 1002);
+    assert_eq(row_dead(clrow), 1, "one that gives its surface up before presenting is retired");
+    assert_eq(sc_read_kind(clcli, 1000), 0 - 1, "  and reads the end of file, no SETU_CLOSE");
+    sys_close(clcli);
+
+    # ⛔ The kernel hands a closed number to the next connection. A window that still named it would write to a stranger.
+    test_group("setu clients — a window that outlives its client sends nothing to the next one on that number");
+    var odc = comp_new();
+    assert_eq(sc_pair(), 0, "socketpair");
+    var odcli = sc_cli;
+    var odsrv = sc_srv;
+    var odrow = ae_client_place(odsrv, "first");
+    var odid = sc_created(odc, odcli, odrow, 100, 50, 1001);
+    var odbuf = sc_attach(odcli, odid, 100, 50, 1);
+    assert_eq(sc_serve(odc, odrow, 1002), odid, "a placed client presents");
+    sys_close(odcli);
+    sc_serve(odc, odrow, 1003);
+    assert_eq(row_dead(odrow), 1, "  and hangs up");
+    assert_eq(sc_pair(), 0, "socketpair");
+    assert_eq((sc_srv == odsrv) | (sc_cli == odsrv), 1, "the next pair has its number");
+    if (sc_cli == odsrv) { sys_dup2(sc_srv, 200); sc_srv = sc_cli; sc_cli = 200; }
+    assert_eq(ae_client_accept(sc_srv, 1004, 10000), odrow, "  and its row");
+    comp_focus(odc, comp_find_by_id(odc, odid));
+    setu_srv_forward_key(odc, bhumi_key_event(1, 4));
+    setu_srv_focus_sync(odc, 0 - 1);
+    win_notify_resize(comp_get(odc, comp_find_by_id(odc, odid)));
+    comp_close_window(odc, odid);
+    assert_eq(sc_read_kind(sc_cli, 50), 0 - 1,
+      "a key, the focus, a size and a close of the old window: the new client hears none");
+    assert_eq(setu_read_timed_out(), 1, "  and is connected");
+    sys_close(sc_cli);
+    assert_lte(sc_serve_until_dead(odc, odrow, 1005, 3), 3, "  until it hangs up");
+    setu_buf_close(odbuf);
 
     # -----------------------------------------------------------------------
     test_group(
@@ -1150,12 +1248,10 @@ fn main(): i64 {
     var nfree = AE_CLIENT_MAX - chan_n;
     tk = 0;
     while (tk < chan_n) {
-        if (load64(&chan_kind + tk * 8) == AeRow.AE_ROW_ACCEPTED) {
-            if (load64(&chan_fd + tk * 8) < 0) { nfree = nfree + 1; }
-        }
+        if (load64(&chan_fd + tk * 8) < 0) { nfree = nfree + 1; }
         tk = tk + 1;
     }
-    assert_eq(nfree, AE_CLIENT_MAX - 1, "every row but the placed one is free (the placed row is never reused)");
+    assert_eq(nfree, AE_CLIENT_MAX, "every row is free, the placed one too");
     var tcli = alloc(AE_CLIENT_MAX * 8);
     var trow = alloc(AE_CLIENT_MAX * 8);
     tk = 0;

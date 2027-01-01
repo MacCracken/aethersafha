@@ -1,0 +1,574 @@
+# aethersafha — programs that end: their rows, their windows, the notice, and a launch that is refused
+# (src/children.cyr, src/ended.cyr, the rows of src/setu_clients.cyr).
+#
+# ⭐ A PLACED ROW WITH A REAL CHILD BEHIND IT, on Linux: a socket pair for the channel and a fork for the spawn, in the
+# order in which `ae_client_spawn` (main.cyr) does it on agnos. ⚠ What only agnos has is not here: the mint, the
+# endowment, its waitpid and its own close of a channel end.
+#
+# Stdlib + [deps.*] auto-included via cyrius.cyml.
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/launcher.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/shell.cyr"
+include "src/shell_render.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "src/setu_server.cyr"
+include "src/setu_dispatch.cyr"
+include "src/setu_clients.cyr"
+include "src/leave_clients.cyr"
+include "src/ended.cyr"
+include "src/sigint.cyr"
+include "src/spawn.cyr"
+
+var T_W = 1280;
+var T_H = 800;
+
+# How the child ends, once its window is up. 0 to 255: it exits with that.
+enum EHow {
+    E_HANG_UP = 1000;      # + a code: it closes its connection, runs on for 300 ms and exits with the code
+    E_CLOSE   = 2000;      # + a code: it sends SETU_CLOSE for its window, and then the same
+    E_NONE    = 3000;      # + a code: it exits with the code before it asks for a surface
+    E_KILL    = 4000;      # SIGKILL
+    E_OBEY    = 4001;      # it waits for SETU_CLOSE and exits with 0
+    E_DEAF    = 4002;      # it listens to nobody for 5 s
+    E_WRONG   = 4003;      # it sends records that are wrong until it is disconnected, and exits with 0
+    E_DONE    = 4004;      # it sends SETU_CLOSE for its window and exits with 0 at once
+}
+
+var e_pid = 0;             # the child that was started last
+var e_buf = 0;             # the buffer that every child shows
+var e_first = 0;           # the window that was presented last
+
+fn e_child(fd, how): i64 {
+    var m = setu_msg_new();
+    if ((how >= E_NONE) && (how < E_KILL)) { sys_exit(how - E_NONE); }
+    setu_send(fd, setu_create_surface(64, 32, 0));
+    if (setu_read_msg_ms(fd, m, 2000) < 0) { sys_exit(99); }
+    var id = setu_msg_arg(m, 0);
+    setu_send(fd, setu_attach_buf(id, 64, 32, 256, 1, e_buf));
+    setu_send(fd, setu_commit(id));
+    if (how == E_OBEY) {
+        while (setu_read_msg_ms(fd, m, 3000) > 0) { if (setu_msg_kind(m) == SETU_CLOSE) { sys_exit(0); } }
+        sys_exit(98);
+    }
+    if (how == E_WRONG) {
+        var k = 0;
+        while (k < AeClientK.AE_PLACED_FAIL_MAX + 20) { setu_send(fd, setu_create_surface(64, 32, 0)); k = k + 1; }
+        while (setu_read_msg_ms(fd, m, 3000) > 0) { }
+        sys_exit(0);
+    }
+    if (how == E_DONE) { setu_send(fd, setu_close(id)); sys_exit(0); }
+    sleep_ms(30);
+    if (how == E_KILL) { sys_kill(sys_getpid(), 9); }
+    if (how == E_DEAF) { sleep_ms(5000); sys_exit(0); }
+    if ((how >= E_HANG_UP) && (how < E_CLOSE)) { sys_close(fd); sleep_ms(300); sys_exit(how - E_HANG_UP); }
+    if ((how >= E_CLOSE) && (how < E_NONE)) { setu_send(fd, setu_close(id)); sleep_ms(300); sys_exit(how - E_CLOSE); }
+    sys_exit(how);
+    return 0;
+}
+
+# Start one that ends like `how`. -> its row, or -1.
+fn e_start(how, name): i64 {
+    e_first = 0;
+    var row = ae_launch_row(name);
+    if (row < 0) { return 0 - 1; }
+    var sv[8];
+    sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &sv);
+    var mine = load32(&sv);
+    var give = load32(&sv + 4);
+    var pid = sys_fork();
+    if (pid == 0) { sys_close(mine); e_child(give, how); }
+    ae_conn_close(give);
+    ae_client_placed(row, mine, pid, name);
+    e_pid = pid;
+    return row;
+}
+
+# One frame of what the frame loop does with its clients. -> how many programs had ended.
+fn e_frame(comp, sh, now): i64 {
+    ae_clients_poll();
+    var i = 0;
+    while (i < chan_n) {
+        if (load64(&chan_dead + i * 8) == 0) {
+            var r = ae_client_serve(comp, i, 40, 60, now);
+            if (r > 0) { e_first = r; ae_client_focus_new(comp, r); }
+        }
+        i = i + 1;
+    }
+    return ae_programs_ended(comp, sh, now);
+}
+
+# Frames until `n` programs have ended, 5 s at most. -> 1.
+fn e_until(comp, sh, n, now): i64 {
+    var k = 0;
+    while ((n > 0) && (k < 1000)) { n = n - e_frame(comp, sh, now); sleep_ms(5); k = k + 1; }
+    return n == 0;
+}
+
+# Frames until the window of the last one is up, 2 s at most. -> its id.
+fn e_until_up(comp, sh, now): i64 {
+    var k = 0;
+    while ((e_first == 0) && (k < 1000)) { e_frame(comp, sh, now); sleep_ms(2); k = k + 1; }
+    return e_first;
+}
+
+# Frames until row `row` holds nobody, 2 s at most. -> 1.
+fn e_until_free(comp, sh, row, now): i64 {
+    var k = 0;
+    while ((load64(&chan_dead + row * 8) == 0) && (k < 1000)) { e_frame(comp, sh, now); sleep_ms(2); k = k + 1; }
+    return load64(&chan_dead + row * 8);
+}
+
+# The one notice that is up says this: who, what, and the line under it.
+fn e_says(sh, app, title, body): i64 {
+    assert_eq(shell_notification_count(sh), 1, "a notice is up, one");
+    if (shell_notification_count(sh) != 1) { return 0; }
+    var note = vec_get(shell_notifs(sh), 0);
+    assert_eq(streq(shell_notif_app_name(note), app), 1, app);
+    assert_eq(streq(shell_notif_title(note), title), 1, title);
+    return assert_eq(streq(shell_notif_body(note), body), 1, body);
+}
+
+fn t_rule(): i64 {
+    test_group("ended — the rule");
+    var WIN = AeLeft.AE_LEFT_WIN;
+    var SELF = AeLeft.AE_LEFT_UNKNOWN;
+    assert_eq(ae_ended_rule(0, WIN), AeEnded.AE_ENDED_SHUT, "exit 0: its window goes");
+    assert_eq(ae_ended_rule(1, WIN), AeEnded.AE_ENDED_TELL, "exit 1: it stays, and somebody is told");
+    assert_eq(ae_ended_rule(142, WIN), AeEnded.AE_ENDED_TELL, "  a fault");
+    assert_eq(ae_ended_rule(0x109, WIN), AeEnded.AE_ENDED_TELL, "  a signal");
+    assert_eq(ae_ended_rule(0 - 1, WIN), AeEnded.AE_ENDED_QUIET, "not known: it stays, marked");
+    assert_eq(ae_ended_rule(0, SELF), AeEnded.AE_ENDED_QUIET, "it closed its window itself, exit 0: nothing");
+    assert_eq(ae_ended_rule(1, SELF), AeEnded.AE_ENDED_TELL, "  and an error all the same");
+    assert_eq(ae_ended_rule(0 - 1, SELF), AeEnded.AE_ENDED_QUIET, "  not known: nothing");
+    var st = 0 - 1;
+    while (st < 0x110) {
+        if (ae_ended_rule(st, AeLeft.AE_LEFT_NONE) != AeEnded.AE_ENDED_TELL) { break; }
+        if (ae_ended_rule(st, AeLeft.AE_LEFT_SHUT) != AeEnded.AE_ENDED_QUIET) { break; }
+        st = st + 1;
+    }
+    assert_eq(st, 0x110, "no window at all is told whatever the status, one that had gone never");
+    assert_eq(ae_end_code(0), 0, "a Linux status: exit 0");
+    assert_eq(ae_end_code(7 << 8), 7, "  exit 7");
+    assert_eq(ae_end_code(9), 0x109, "  signal 9");
+    return assert_eq(ae_end_code(11 | 0x80), 0x10B, "  signal 11 with a core");
+}
+
+# ⚠ Pids that no process has: one that is asked about "has ended, and how is not known".
+fn t_table(): i64 {
+    test_group("ended — the table of programs");
+    var a = 0x7FFF0000;
+    var e[AE_E_SZ];
+    assert_eq(ae_spawn_room(), 1, "there is room");
+    assert_eq(ae_spawn_next(&e), 0, "with no program there is none that has ended");
+    assert_eq(ae_spawn_add(a, "puka", "/bin/puka", AeLeft.AE_LEFT_NOT), 1, "one");
+    ae_spawn_add(a + 1, "crab", 0, AeLeft.AE_LEFT_NOT);
+    ae_spawn_add(a + 2, "doom", "/bin/doom", AeLeft.AE_LEFT_NOT);
+    assert_eq(ae_spawn_live(), 3, "three");
+    assert_eq(streq(ae_spawn_name(0), "puka"), 1, "  by name");
+    assert_eq(ae_spawn_next(&e), 0, "connected, none of them is asked about");
+    assert_eq(ae_spawn_left_by(a + 9, AeLeft.AE_LEFT_WIN, 5), 0, "a pid that is none of ours");
+    assert_eq(ae_spawn_next(&e), 0, "  changes nothing");
+    assert_eq(ae_spawn_left_by(a, AeLeft.AE_LEFT_WIN, 5), 1, "the first one's connection ends");
+    assert_eq(ae_spawn_next(&e), 1, "  and it is found");
+    assert_eq(load64(&e + AE_E_PID), a, "  that one");
+    assert_eq(streq(load64(&e + AE_E_NAME), "puka"), 1, "  by name");
+    assert_eq(streq(load64(&e + AE_E_PATH), "/bin/puka"), 1, "  and what it was told to run");
+    assert_eq(load64(&e + AE_E_WIN), 5, "  with its window");
+    assert_eq(load64(&e + AE_E_LEFT), AeLeft.AE_LEFT_WIN, "  standing there");
+    assert_eq(load64(&e + AE_E_STATUS), 0 - 1, "  and its end not known");
+    assert_eq(ae_spawn_next(&e), 0, "once");
+    assert_eq(ae_spawn_live(), 2, "two are left");
+    assert_eq(streq(ae_spawn_name(0), "doom"), 1, "  the last one in the first one's place");
+    assert_eq(streq(ae_spawn_name(1), "crab"), 1, "  and the other where it was");
+    assert_eq(streq(load64(&ae_spawn_path), "/bin/doom"), 1, "  with what belongs to it");
+    ae_spawn_left_by(a + 1, AeLeft.AE_LEFT_NONE, 0);
+    ae_spawn_left_by(a + 2, AeLeft.AE_LEFT_NONE, 0);
+    assert_eq(ae_spawn_reap(), 0, "a reap counts those whose status it got: none");
+    return assert_eq(ae_spawn_live(), 0, "  and leaves nobody");
+}
+
+fn t_rows(): i64 {
+    test_group("ended — a row that was taken and is not needed");
+    var row = ae_client_take(0 - 1, "a", AeRow.AE_ROW_PLACED);
+    assert_eq(row, 0, "a row");
+    assert_eq(ae_client_take(0 - 1, "b", AeRow.AE_ROW_PLACED), 1, "another one: what has no connection yet is taken");
+    assert_eq(ae_client_unplace(row), 0, "the first is given back");
+    assert_eq(ae_client_free_row(), row, "  and is the next one's");
+    ae_client_unplace(1);
+    chan_n = 0;
+    return 0;
+}
+
+fn t_note(sh, comp): i64 {
+    test_group("ended — the one notice");
+    assert_eq(ae_ended_unnote(sh), 0, "none is up, and none is taken down");
+    assert_eq(ae_ended_note_over(comp, 5), 0, "  or due to go");
+    var w = comp_create_window(comp, 0, 40, 50, 50, "w");
+    ae_ended_tell(sh, "puka", 1, win_id(w), AeLeft.AE_LEFT_WIN, 1000);
+    e_says(sh, "puka", "It has stopped. Its window stays.", "Exit 1: it reported an error.");
+    assert_eq(ae_ended_note_over(comp, 9999999), 0, "that one stays as long as its window");
+    ae_ended_tell(sh, "crab", 0x10B, 0, AeLeft.AE_LEFT_UNKNOWN, 2000);
+    e_says(sh, "crab", "It has stopped.", "Signal 11 ended it.");
+    assert_eq(ae_ended_note_over(comp, 2000 + AE_END_NOTE_MS - 1), 0, "another in its place, for its time");
+    assert_eq(ae_ended_note_over(comp, 2000 + AE_END_NOTE_MS), 1, "  and then it is due");
+    assert_eq(ae_ended_note_over(comp, 0 - 1), 0, "  but not without a clock");
+    assert_eq(ae_ended_unnote(sh), 1, "it is taken down");
+    assert_eq(shell_notification_count(sh), 0, "  and gone");
+    comp_remove_window(comp, win_id(w));
+    assert_eq(ae_launch_room("puka"), 1, "there is room for a program");
+    assert_eq(ae_refused_tell(sh, 3000), 0, "  and nothing to say about it");
+    # ⛔ The line is put together on the stack: a name is cut to what there is.
+    var long[128];
+    memset(&long, 97, 100);
+    store8(&long + 100, 0);
+    var n = 39 + 64 + strlen("Exit 0: it reported no error.");
+    return assert_eq(ae_ended_say(&long, 0), n, "a long name is cut in the log");
+}
+
+fn t_windows(sh, comp): i64 {
+    test_group("ended — exit 0: the window goes with the program");
+    var keep = comp_create_window(comp, 0, 0, 50, 50, "keep");
+    assert_eq(e_start(0, "puka"), 0, "row 0");
+    # ⛔ On agnos every negative pid is "any child", a spawn's error code too, and here -1 is.
+    assert_eq(ae_end_status(0 - 1), 0 - 1, "a negative pid waits for nobody");
+    assert_eq(ae_end_status(0), 0 - 1, "  nor does 0");
+    assert_eq(e_until(comp, sh, 1, 1000), 1, "it has ended");
+    assert_gt(e_first, 0, "it had a window");
+    assert_eq(comp_count(comp), 1, "  that has gone");
+    assert_eq(comp_focused_id(comp), win_id(keep), "  and the keys are the other's");
+    assert_eq(shell_notification_count(sh), 0, "nothing is said");
+    assert_eq(load64(&chan_fd), 0 - 1, "its connection is closed");
+    assert_eq(ae_client_free_row(), 0, "its row is free");
+    var st = 0;
+    assert_eq(sys_waitpid(e_pid, &st, WNOHANG), 0 - 10, "and it is no zombie (ECHILD)");
+
+    test_group("ended — any other end: the window stays, marked, and the notice says how");
+    e_start(3, "crab");
+    assert_eq(e_until(comp, sh, 1, 1000), 1, "it has ended");
+    var at = comp_find_by_id(comp, e_first);
+    assert_gte(at, 0, "its window is there");
+    var w = comp_get(comp, at);
+    assert_gt(win_gone(w), 0, "  marked");
+    assert_eq(win_cfd(w), 0, "  naming no connection: the number is the next client's");
+    e_says(sh, "crab", "It has stopped. Its window stays.", "Exit 3: it reported an error.");
+    e_frame(comp, sh, 1000000);
+    assert_eq(shell_notification_count(sh), 1, "it stays as long as the window");
+    comp_close_window(comp, e_first);
+    e_frame(comp, sh, 1000001);
+    assert_eq(shell_notification_count(sh), 0, "  and goes with it");
+    e_start(E_KILL, "doom");
+    e_until(comp, sh, 1, 2000000);
+    e_says(sh, "doom", "It has stopped. Its window stays.", "Signal 9 ended it.");
+    comp_close_window(comp, e_first);
+    e_frame(comp, sh, 2000001);
+
+    test_group("ended — before it had a window: the notice, whatever the code");
+    e_start(E_NONE + 142, "settle");
+    assert_eq(e_until(comp, sh, 1, 3000000), 1, "it is found out about");
+    assert_eq(e_first, 0, "it had no window");
+    e_says(sh, "settle", "It ended before it had a window.", "Exit 142: it crashed.");
+    e_frame(comp, sh, 3000000 + AE_END_NOTE_MS - 1);
+    assert_eq(shell_notification_count(sh), 1, "it stays for a while");
+    e_frame(comp, sh, 3000000 + AE_END_NOTE_MS);
+    assert_eq(shell_notification_count(sh), 0, "  and no longer");
+    e_start(E_NONE, "puka");
+    e_until(comp, sh, 1, 3100000);
+    e_says(sh, "puka", "It ended before it had a window.", "Exit 0: it reported no error.");
+    e_frame(comp, sh, 3200000);
+    # Without a clock nothing can say when it is over: another one takes its place.
+    e_start(E_NONE + 1, "puka");
+    e_until(comp, sh, 1, 0 - 1);
+    e_frame(comp, sh, 9000000);
+    assert_eq(shell_notification_count(sh), 1, "no clock when it came: it stays");
+    e_start(E_NONE + 2, "crab");
+    e_until(comp, sh, 1, 9000001);
+    e_says(sh, "crab", "It ended before it had a window.", "Exit 2: it reported an error.");
+    e_frame(comp, sh, 9100000);
+
+    # ⛔ An installed program is called what its .desktop file says, and a name is no path.
+    test_group("ended — a name with a slash in it is the whole name");
+    e_start(3, "TCP/IP monitor");
+    assert_eq(streq(ae_spawn_name(0), "TCP/IP monitor"), 1, "while it runs, as the Leave panel names it");
+    assert_eq(e_until(comp, sh, 1, 9200000), 1, "it ends");
+    e_says(sh, "TCP/IP monitor", "It has stopped. Its window stays.", "Exit 3: it reported an error.");
+    comp_close_window(comp, e_first);
+    e_frame(comp, sh, 9200001);
+    e_start(E_NONE + 1, "Input/Output/");
+    e_until(comp, sh, 1, 9300000);
+    e_says(sh, "Input/Output/", "It ended before it had a window.", "Exit 1: it reported an error.");
+    return e_frame(comp, sh, 9400000);
+}
+
+fn t_later(sh, comp): i64 {
+    test_group("ended — the connection first, the program later");
+    var row = e_start(E_HANG_UP, "thoth");
+    assert_eq(e_until_free(comp, sh, row, 5000), 1, "it hangs up");
+    assert_gte(comp_find_by_id(comp, e_first), 0, "its window waits for how it ends");
+    assert_eq(ae_spawn_live(), 1, "  it runs");
+    assert_eq(ae_client_free_row(), row, "  and holds no row");
+    assert_eq(e_until(comp, sh, 1, 5000), 1, "it ends well");
+    assert_eq(comp_find_by_id(comp, e_first), 0 - 1, "  and the window goes");
+    # Somebody closes the marked window meanwhile: then its end is no news, whatever it was.
+    row = e_start(E_HANG_UP + 5, "thoth");
+    e_until_free(comp, sh, row, 5100);
+    comp_close_window(comp, e_first);
+    assert_eq(e_until(comp, sh, 1, 5100), 1, "one whose marked window was closed");
+    assert_eq(shell_notification_count(sh), 0, "  ends with an error, and nothing is said");
+
+    test_group("ended — a client closes its window itself");
+    row = e_start(E_CLOSE, "thoth");
+    assert_eq(e_until_free(comp, sh, row, 6000), 1, "it does");
+    assert_eq(comp_find_by_id(comp, e_first), 0 - 1, "  and the window goes at once");
+    assert_eq(ae_spawn_live(), 1, "  though its program runs");
+    assert_eq(e_until(comp, sh, 1, 6000), 1, "which is waited for all the same");
+    assert_eq(shell_notification_count(sh), 0, "exit 0: nothing is said");
+    row = e_start(E_CLOSE + 1, "voyager");
+    e_until_free(comp, sh, row, 6100);
+    assert_eq(comp_count(comp), 1, "another one, whose window has gone too");
+    assert_eq(e_until(comp, sh, 1, 6100), 1, "  ends");
+    e_says(sh, "voyager", "It has stopped.", "Exit 1: it reported an error.");
+    e_frame(comp, sh, 6100 + AE_END_NOTE_MS);
+    assert_eq(shell_notification_count(sh), 0, "  for its time");
+
+    # ⛔ puka, crab and others end with 0 when the desktop hangs up on them. That says nothing of what the desktop had to
+    # end it for, and the window would vanish without a word.
+    test_group("ended — one that the desktop disconnected");
+    row = e_start(E_WRONG, "crab");
+    assert_eq(e_until_free(comp, sh, row, 6500), 1, "a client sends what is wrong, 200 frames in a row");
+    assert_eq(e_until(comp, sh, 1, 6500), 1, "it is disconnected, and ends with 0");
+    var at = comp_find_by_id(comp, e_first);
+    assert_gte(at, 0, "its window stays");
+    assert_gt(win_gone(comp_get(comp, at)), 0, "  marked");
+    assert_eq(shell_notification_count(sh), 0, "  and no notice blames the program");
+    comp_close_window(comp, e_first);
+
+    test_group("ended — the operator closes the window first");
+    row = e_start(E_OBEY, "crab");
+    e_until_up(comp, sh, 7000);
+    comp_close_window(comp, e_first);
+    assert_eq(e_until(comp, sh, 1, 7000), 1, "the client goes as it is told");
+    assert_eq(comp_count(comp), 1, "  one window is left");
+    # One that does not: its connection is closed 2 s later, and its row is another's while it still runs.
+    row = e_start(E_DEAF, "hung");
+    e_until_up(comp, sh, 8000);
+    comp_close_window(comp, e_first);
+    e_frame(comp, sh, 8000);
+    e_frame(comp, sh, 8000 + AeClientK.AE_CLOSE_BUDGET_MS - 1);
+    assert_eq(load64(&chan_dead + row * 8), 0, "one that does not has its time");
+    e_frame(comp, sh, 8000 + AeClientK.AE_CLOSE_BUDGET_MS);
+    assert_eq(load64(&chan_dead + row * 8), 1, "  and no more: a placed row has the close budget too");
+    assert_eq(ae_client_free_row(), row, "  its row is free");
+    assert_eq(ae_spawn_live(), 1, "  while it runs");
+    sys_kill(e_pid, 9);
+    e_until(comp, sh, 1, 12000);
+    return assert_eq(shell_notification_count(sh), 0, "nothing is said of one that was told to go");
+}
+
+# ⛔ The machine must not stop under a program that is still writing: it has no window and no connection any more.
+fn t_leave(sh, comp): i64 {
+    test_group("ended — the Leave panel waits for a program, not for its connection");
+    var row = e_start(E_DEAF, "saves");
+    e_until_up(comp, sh, 20000);
+    comp_close_window(comp, e_first);
+    e_frame(comp, sh, 20000);
+    e_frame(comp, sh, 20000 + AeClientK.AE_CLOSE_BUDGET_MS);
+    assert_eq(load64(&chan_dead + row * 8), 1, "its window was closed, and 2 s later its connection");
+    assert_eq(ae_clients_live(), 0, "  no client is there");
+    lv_open(0);
+    assert_eq(lv_running(comp), 0, "no window is open");
+    assert_eq(lv_count(comp), 1, "  and before anything is chosen the panel counts the program all the same");
+    lv_choose(LvAct.LV_RESTART);
+    e_frame(comp, sh, 30000);
+    assert_eq(ae_clients_leave(comp, 30000), 0, "restart: the program is waited for");
+    assert_eq(lv_count(comp), 1, "  and the panel counts it");
+    e_frame(comp, sh, 30000 + LV_WAIT_MS - 1);
+    assert_eq(ae_clients_leave(comp, 30000 + LV_WAIT_MS - 1), 0, "  for the 10 s that the panel promises");
+    assert_eq(ae_clients_leave(comp, 30000 + LV_WAIT_MS), 1, "  and then it goes");
+    lv_open(0);
+    lv_choose(LvAct.LV_OFF);
+    assert_eq(ae_clients_leave(comp, 60000), 0, "asked again: it waits anew");
+    sys_kill(e_pid, 9);
+    assert_eq(e_until(comp, sh, 1, 60001), 1, "the program ends");
+    assert_eq(ae_clients_leave(comp, 60002), 1, "  and so does the wait, at once");
+    return lv_close();
+}
+
+fn t_drag(sh, comp): i64 {
+    test_group("ended — a program ends in the middle of a drag");
+    e_start(E_HANG_UP, "puka");
+    var id = e_until_up(comp, sh, 70000);
+    var w = comp_get(comp, comp_find_by_id(comp, id));
+    var under = comp_create_window(comp, 0, 40, 600, 400, "under");
+    comp_focus(comp, comp_find_by_id(comp, id));
+    win_resize(w, 300, 100);            # wide enough for a title bar beside its three buttons
+    input_ptr_set(win_x(w) + 12, win_y(w) + 10);
+    route_pointer(comp, bhumi_button_event(1, 1), T_W, T_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_BEGIN_DRAG, "its title bar is caught");
+    route_pointer(comp, bhumi_motion_event(5, 5), T_W, T_H);
+    assert_eq(win_x(w), 45, "  and it moves");
+    assert_eq(e_until(comp, sh, 1, 70000), 1, "the program ends, and the window goes");
+    assert_eq(comp_find_by_id(comp, id), 0 - 1, "  by itself");
+    var x = win_x(under);
+    route_pointer(comp, bhumi_motion_event(5, 5), T_W, T_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_END_INTERACTIVE, "the next motion says that the drag is over");
+    assert_eq(route_out_win(0), id, "  that window's");
+    assert_eq(route_out_y(0), 1, "  without a release");
+    assert_eq(win_x(under), x, "the window that lay under it stays where it is");
+    route_pointer(comp, bhumi_button_event(0, 0), T_W, T_H);
+    assert_eq(route_out_kind(0), RouteAct.RA_NONE, "  and its client gets no release");
+    comp_remove_window(comp, win_id(under));
+    return assert_eq(comp_count(comp), 1, "one window is left");
+}
+
+fn t_many(sh, comp): i64 {
+    test_group("ended — forty programs in a row, on the rows of eight");
+    var k = 0;
+    var bad = 0;
+    var heap = 0;
+    while (k < 40) {
+        if (e_start(0, "puka") < 0) { bad = bad + 1; }
+        if (e_until(comp, sh, 1, 100000 + k) == 0) { bad = bad + 1; }
+        if (k == 1) { heap = alloc_used(); }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "every one was started and ended");
+    assert_eq(comp_count(comp), 1, "no window is left of them");
+    assert_eq(ae_spawn_live(), 0, "no program is left to wait for");
+    assert_eq(chan_n, 1, "one row served them all");
+    assert_eq(alloc_used() - heap, 0, "and the heap did not grow");
+    # ⛔ The same for a client that closes its window before it ends. `ae_client_retire` takes the other branch for it,
+    # and what that forgets is a Window record for each program.
+    k = 0;
+    while (k < 40) {
+        if (e_start(E_DONE, "puka") < 0) { bad = bad + 1; }
+        if (e_until(comp, sh, 1, 150000 + k) == 0) { bad = bad + 1; }
+        if (k == 1) { heap = alloc_used(); }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "forty more, and each closes its window before it ends");
+    assert_eq(comp_count(comp), 1, "  no window is left of them");
+    assert_eq(chan_n, 1, "  one row served them all");
+    assert_eq(alloc_used() - heap, 0, "  and the heap did not grow");
+
+    test_group("ended — eight at once, and a ninth is refused, in words");
+    assert_eq(AE_CLIENT_MAX, 8, "the notice says eight");
+    k = 0;
+    while (k < 8) { if (e_start(E_DEAF, "many") < 0) { bad = bad + 1; } k = k + 1; }
+    assert_eq(bad, 0, "eight at once");
+    assert_eq(e_start(0, "settle"), 0 - 1, "a ninth is refused");
+    assert_eq(ae_spawn_live(), 8, "  and no child was started for it");
+    assert_eq(shell_notification_count(sh), 0, "nothing is up yet");
+    e_frame(comp, sh, 200000);
+    e_says(sh, "settle", "It was not started.", "Eight programs run. Close one first.");
+    e_frame(comp, sh, 200000 + AE_END_NOTE_MS - 1);
+    assert_eq(shell_notification_count(sh), 1, "it stays for a while");
+    e_frame(comp, sh, 200000 + AE_END_NOTE_MS);
+    assert_eq(shell_notification_count(sh), 0, "  and no longer: it is said once");
+    k = 0;
+    while (k < 8) { sys_kill(load64(&ae_spawn_pid + k * 8), 9); k = k + 1; }
+    e_until(comp, sh, 8, 240000);
+    assert_gte(e_start(0, "after them"), 0, "when they have gone there is room again");
+    e_until(comp, sh, 1, 240001);
+    assert_eq(ae_spawn_live(), 0, "  and nobody is left");
+    # The windows of the killed ones that had presented stand there, marked.
+    while (comp_oldest_gone(comp) != 0) { comp_close_window(comp, win_id(comp_oldest_gone(comp))); }
+    e_frame(comp, sh, 300000);
+    assert_eq(shell_notification_count(sh), 0, "the desktop is quiet");
+    # ⚠ Pids that no process has, and entries that are not asked about.
+    k = 0;
+    while (ae_spawn_add(0x7FFF0000 + k, "stuck", 0, AeLeft.AE_LEFT_NOT) == 1) { k = k + 1; }
+    assert_eq(k, AE_SPAWN_MAX, "the table of programs is full: none of them has a row, and none has ended");
+    var rows = chan_n;
+    assert_eq(e_start(0, "crab"), 0 - 1, "one more is refused");
+    assert_eq(ae_client_free_row(), 0, "  and took no row");
+    assert_eq(chan_n, rows, "  nor made one");
+    e_frame(comp, sh, 400000);
+    e_says(sh, "crab", "It was not started.", "Too many programs have not ended.");
+    e_frame(comp, sh, 500000);
+    ae_spawn_n = 0;
+    return 0;
+}
+
+# A `--client` child connects like any other, so which window is its is not known.
+fn t_linux(sh, comp): i64 {
+    test_group("ended — a child of --client: reaped and logged, and no notice");
+    ae_spawn_failed = 0;
+    assert_gt(ae_spawn_client("/bin/false", "/nowhere"), 0, "one that exits with 1");
+    assert_eq(streq(ae_spawn_name(0), "false"), 1, "it is called by the last part of its path");
+    assert_eq(e_until(comp, sh, 1, 600000), 1, "it is reaped");
+    assert_eq(shell_notification_count(sh), 0, "  and no notice comes up");
+    assert_eq(ae_spawn_failed, 0, "  nor is it one that could not start");
+    ae_spawn_client("/nonexistent/client", "/nowhere");
+    assert_eq(e_until(comp, sh, 1, 600001), 1, "one whose execve fails is reaped");
+    assert_eq(ae_spawn_failed, 1, "  and that is what it is, as ever");
+    assert_eq(shell_notification_count(sh), 0, "  no notice either");
+    # Behind a row, 127 is a code like any other.
+    ae_spawn_failed = 0;
+    e_start(E_NONE + 127, "puka");
+    e_until(comp, sh, 1, 600002);
+    e_says(sh, "puka", "It ended before it had a window.", "Exit 127: it reported an error.");
+    return assert_eq(ae_spawn_failed, 0, "  and no failure to start");
+}
+
+fn t_cards(): i64 {
+    test_group("ended — what is on the card fits it");
+    var how[64];
+    var widest = 0;
+    var k = 0 - 1;
+    while (k < 0x140) {
+        ae_ended_how(&how, k);
+        if (strlen(&how) > widest) { widest = strlen(&how); }
+        k = k + 1;
+    }
+    var w = panel_note_text_w();
+    assert_lte(widest * FONT_ADV, w, "every way to end, on one line");
+    assert_lte(strlen("It has stopped. Its window stays.") * FONT_ADV, w, "  the longest title");
+    assert_lte(strlen("Eight programs run. Close one first.") * FONT_ADV, w, "  and why nothing was started");
+    return assert_lte(strlen("Too many programs have not ended.") * FONT_ADV, w, "  both ways");
+}
+
+fn main(): i64 {
+    alloc_init();
+    ae_theme_select(0);
+    #ifndef CYRIUS_TARGET_AGNOS
+    t_rule();
+    var sh = shell_new();
+    var comp = comp_new();
+    e_buf = setu_buf_create(64 * 32 * 4);
+    setu_buf_write(e_buf, alloc(64 * 32 * 4), 64 * 32 * 4);
+    t_table();
+    t_rows();
+    t_note(sh, comp);
+    t_windows(sh, comp);
+    t_later(sh, comp);
+    t_leave(sh, comp);
+    t_drag(sh, comp);
+    t_many(sh, comp);
+    t_linux(sh, comp);
+    t_cards();
+    setu_buf_close(e_buf);
+    #endif
+    var f = assert_summary();
+    if (f > 255) { f = 255; }
+    return f;
+}
+
+var ec = main();
+sys_exit_group(ec);

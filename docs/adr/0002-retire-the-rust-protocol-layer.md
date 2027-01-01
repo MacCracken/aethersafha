@@ -51,7 +51,8 @@ the inventory:**
   - modifier state on key events and a keymap — ADR 0001 promised the keymap, and it is not built;
   - damage and frame pacing;
   - a HELLO version handshake (defined in setu, never sent, and rejected by the compositor);
-  - disconnect cleanup (roadmap D3).
+  - disconnect cleanup. Done in 0.19.9: a client can close its own window, and on agnos a program that ends well takes it
+    along (ADR 0003).
 - **mehman owes** (the compat lane that replaced XWayland): multi-window guests; guest-driven title,
   state, size and parent; input and focus; clipboard; real pixels (mehman ADR 0004).
 - **Never present in Rust:** subsurfaces; layer-shell (the wlr dependency was declared and unused);

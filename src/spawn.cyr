@@ -1,18 +1,11 @@
-# spawn.cyr — starting a setu client as a child process on Linux, and whether it started.
+# spawn.cyr — starting a setu client as a child process on Linux, and whether it started. (On agnos `ae_client_spawn`,
+# main.cyr, starts one.) What has been started, and how it ended, is children.cyr's, for both.
 #
 # ⚠ Needs `src/sigint.cyr` included first: a child undoes the SIGINT block before its execve.
 
-# 1 = at least one client could not be started, so a "no client connected" verdict has a known cause.
-var ae_spawn_failed = 0;
+include "src/children.cyr"
 
 #ifndef CYRIUS_TARGET_AGNOS
-# The children this path started and has not reaped: each pid, and the path it was told to run. Rows are
-# packed: a reaped row takes the last one's place. The paths are argv's and outlive the run.
-var AE_SPAWN_MAX = 32;
-var ae_spawn_n = 0;
-var ae_spawn_pid[32];     # module scope: AE_SPAWN_MAX x u64
-var ae_spawn_path[32];
-
 var AE_SYS_CLOSE_RANGE = 436;   # the same number on x86_64 and aarch64; lib/ does not name it
 var AE_RLIMIT_NOFILE = 7;
 var AE_FD_SCAN_MAX = 65536;     # where the scan stops however high the limit is
@@ -88,7 +81,7 @@ fn ae__env_of(name, value): i64 {
 # ⭐ `HOME` AND `PWD` GO WITH IT, as on agnos (`lnch_env_pack`), and by the same rule: "/" for one that is not set, or longer
 # than 255 bytes. Without a HOME a program finds none of its own files. Nothing else of the compositor's environment does.
 fn ae_spawn_client(path, sock): i64 {
-    if (ae_spawn_n >= AE_SPAWN_MAX) { return 0 - 1; }
+    if (ae_spawn_room() == 0) { return 0 - 1; }
     var cargv = alloc(16);
     store64(cargv + 0, path);
     store64(cargv + 8, 0);
@@ -104,60 +97,38 @@ fn ae_spawn_client(path, sock): i64 {
         # that ran and chose to quit.
         sys_exit(127);
     }
-    store64(&ae_spawn_pid + ae_spawn_n * 8, pid);
-    store64(&ae_spawn_path + ae_spawn_n * 8, path);
-    ae_spawn_n = ae_spawn_n + 1;
+    # ⚠ Waited for from the start: which connection off the listener is this program's is not known.
+    ae_spawn_add(pid, path + _io_dir_cut(path), path, AeLeft.AE_LEFT_SHUT);
     return pid;
 }
 #endif
 
-# How many children this path started and has not reaped.
-fn ae_spawn_live(): i64 {
-    #ifndef CYRIUS_TARGET_AGNOS
-    return ae_spawn_n;
-    #endif
+# Did this one never start? -> 1, and it is said, or 0.
+# ⭐ A FAILED execve HAS NO OTHER WITNESS. The fork succeeded, so the parent has a pid and thinks a client is coming.
+# Exit 127 is what the child leaves behind, and it latches `ae_spawn_failed`.
+# ⚠ Linux only: agnos says at the spawn that it could not, and there 127 is a program's own.
+fn ae_spawn_judge(e): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0;
     #endif
+    var path = load64(e + AE_E_PATH);
+    if ((path == 0) || (load64(e + AE_E_STATUS) != 127)) { return 0; }
+    ae_spawn_failed = 1;
+    println("aethersafha: a client could not start, its execve failed:");
+    sys_write(1, path, strlen(path));
+    sys_write(1, "\n", 1);
+    return 1;
 }
 
-# One non-blocking look at each child this path started. -> how many it reaped. The frame loop calls this every
-# frame; with no children it makes no syscall.
-# ⭐ A FAILED execve HAS NO OTHER WITNESS. The fork succeeded, so the parent has a pid and thinks a client is
-# coming. Exit 127 is what the child leaves behind, and it latches `ae_spawn_failed`.
-# ⛔⛔ BY PID, NEVER waitpid(-1). foreign_run forks too: kavach waits on its guest's pid, and a reap of any child
-# would leave kavach an ECHILD and the guest no exit status.
-# ⚠ Linux only: `ae_client_spawn`, the agnos path, keeps no pid (roadmap B3).
+# One look at each child, for a caller with no desktop: the end of the run, and the suites. -> how many it reaped.
 fn ae_spawn_reap(): i64 {
-    #ifndef CYRIUS_TARGET_AGNOS
-    var gone = 0;
-    var st = 0;
-    var i = 0;
-    while (i < ae_spawn_n) {
-        var r = sys_waitpid(load64(&ae_spawn_pid + i * 8), &st, WNOHANG);
-        if (r == 0) {
-            i = i + 1;
-            continue;
-        }
-        if (r > 0) {
-            gone = gone + 1;
-            if ((WIFEXITED(st) == 1) && (WEXITSTATUS(st) == 127)) {
-                ae_spawn_failed = 1;
-                var path = load64(&ae_spawn_path + i * 8);
-                println("aethersafha: a client could not start, its execve failed:");
-                sys_write(1, path, strlen(path));
-                sys_write(1, "\n", 1);
-            }
-        }
-        ae_spawn_n = ae_spawn_n - 1;
-        store64(&ae_spawn_pid + i * 8, load64(&ae_spawn_pid + ae_spawn_n * 8));
-        store64(&ae_spawn_path + i * 8, load64(&ae_spawn_path + ae_spawn_n * 8));
+    var e[AE_E_SZ];
+    var n = 0;
+    while (ae_spawn_next(&e) == 1) {
+        ae_spawn_judge(&e);
+        if (load64(&e + AE_E_STATUS) >= 0) { n = n + 1; }
     }
-    return gone;
-    #endif
-    #ifdef CYRIUS_TARGET_AGNOS
-    return 0;
-    #endif
+    return n;
 }
 
 # The `--clients` verdict once the display socket is known to be up (exit 92 is main's, and Linux-only).

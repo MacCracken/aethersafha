@@ -71,6 +71,11 @@ enum AeStGeom {
     # Where the far negative control samples — a region the client surface never reaches.
     AE_ST_FAR_X   = 400;
     AE_ST_FAR_Y   = 380;
+    # How much wider and higher the window is than its surface in the last two frames. ⚠ With the margin it stays
+    # inside the capture: 32 + 64 + 16 is 112 of its 128 px.
+    AE_ST_GROW    = 16;
+    # What the capture is overwritten with ahead of each of those two: no sentinel, and no theme's colour for a body.
+    AE_ST_POISON  = 0x00DEAD03;
 }
 
 # ⚠ MODULE-GLOBAL `var X[N]` IS N x u64 (8N BYTES), while a FUNCTION-LOCAL one is N BYTES. These are
@@ -209,6 +214,53 @@ fn ae_st_scan_margin(cap, capw, caph, ox, oy, bw, bh): i64 {
     return 0;
 }
 
+# -> 1 when every pixel of the ww x wh body at capture offset (ox,oy) that lies outside its sw x sh corner is `body`,
+# else 0. The corner is the client's surface, which `ae_st_check_bands` judges.
+# ⭐ EVERY PIXEL, and not a probe of each strip: what a copy that is too wide, too high or in the wrong place leaves
+# behind is a few pixels, and so is a body that ends too early.
+fn ae_st_rest_is_body(cap, capw, ox, oy, sw, sh, ww, wh, body): i64 {
+    var want = body & 0xFFFFFF;
+    var y = 0;
+    while (y < wh) {
+        var x = 0;
+        while (x < ww) {
+            var surf = 0;
+            if ((x < sw) && (y < sh)) { surf = 1; }
+            if (surf == 0) {
+                if (ae_st_px(cap, ox + x, oy + y, capw) != want) { return 0; }
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return 1;
+}
+
+# Fill the landing buffer with one word.
+fn ae_st_poison(v): i64 {
+    var i = 0;
+    while (i < AE_ST_CAP_W * AE_ST_CAP_H) {
+        store32(&ae_st_cap + i * 4, v);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# What one of the two frames with a window larger than its surface proved. `poison_rc` is the `#72` that overwrote the
+# capture slot, `planned` and `presented` what the frame answered, `cap_rc` the `#90`, `read_rc` the `#73`; `band` and
+# `rest` are what the two checks above said. -> 1 only when every step ran and the picture is right.
+# ⛔ THE POISON IS PART OF IT. `#90` can write nothing and say 0, and the slot still holds the other flip buffer's
+# picture, which is right: without the overwrite the second frame would pass on the first one's pixels.
+fn ae_st_grow_ok(poison_rc, planned, presented, cap_rc, read_rc, band, rest): i64 {
+    if (poison_rc != 0) { return 0; }
+    if (planned != 1) { return 0; }
+    if (presented != 1) { return 0; }
+    if (cap_rc != 0) { return 0; }
+    if (read_rc != 0) { return 0; }
+    if (band != 0) { return 0; }
+    return rest;
+}
+
 # ---- The driver ---------------------------------------------------------------------------------
 #
 # EXIT CODES — the verdict channel. Read as `run: exit N`.
@@ -234,9 +286,12 @@ fn ae_st_scan_margin(cap, capw, caph, ox, oy, bw, bh): i64 {
 #   76  a sentinel was ALREADY in the capture buffer before the frame ran. The instrument is
 #       contaminated and no later comparison from this run means anything.
 #   78  the same surface as an OPAQUE client came back wrong, or that frame never completed.
+#   79  a surface SMALLER than its window came back wrong in one of the two flip buffers, or one of those two frames
+#       never completed. The log says which frame, and what each of its steps answered.
 # ⭐ IT TESTS BOTH PRODUCTION PATHS. crab's surface is premultiplied, so frames 1 and 2 go through `#92` op 0x01, or
 # through the per-window `#87` fallback on a boot with no shader envelope. puka's is opaque, so frame 3 goes through
-# `#87`, over a window body the compositor did not fill. Either way the verdict is the picture.
+# `#87`, over a window body the compositor did not fill. Frames 4 and 5 are frame 3 with a window that has grown past
+# its surface, as every window does between a resize and its client's answer. Either way the verdict is the picture.
 #
 # ⭐ AND THE BAND EXPECTATIONS ARE UNCHANGED BY THE BLEND, which is what makes this a differential test of
 # the shader against the copy rather than a comparison with a hand-computed number: the source is
@@ -328,11 +383,7 @@ fn ae_selftest(): i64 {
     # before a single frame has run. A capture buffer that arrives pre-loaded with the answer would
     # make every later comparison meaningless — and #90 fails SILENTLY, returning plausible pixels
     # rather than an error, so "the readback did nothing" is a real and undetectable outcome.
-    var pz = 0;
-    while (pz < AE_ST_CAP_W * AE_ST_CAP_H) {
-        store32(&ae_st_cap + pz * 4, 0x00DEAD01);
-        pz = pz + 1;
-    }
+    ae_st_poison(0x00DEAD01);
     if (ae_st_scan_for_sentinel(&ae_st_cap, AE_ST_CAP_W, AE_ST_CAP_H) == 1) {
         sys_shm_free(sid);
         sys_shm_free(cid);
@@ -418,11 +469,7 @@ fn ae_selftest(): i64 {
     # ⭐ The band check proves the pixels ARRIVED; this proves they arrived HERE and nowhere else. A
     # whole-buffer fill, a wrong-origin blit, or a stale capture that happened to hold the pattern
     # all pass the first check and fail this one.
-    var pz2 = 0;
-    while (pz2 < AE_ST_CAP_W * AE_ST_CAP_H) {
-        store32(&ae_st_cap + pz2 * 4, 0x00DEAD02);
-        pz2 = pz2 + 1;
-    }
+    ae_st_poison(0x00DEAD02);
     ae_gpu_capture_arm(cid, AE_ST_FAR_X, AE_ST_FAR_Y, AE_ST_CAP_W, AE_ST_CAP_H);
     ae_gpu_frame_plan(comp, fb);
     render_desktop(desk, fb);
@@ -451,6 +498,41 @@ fn ae_selftest(): i64 {
             band3 = ae_st_check_bands(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN);
         }
     }
+    # ---- Frames 4 and 5: the window has grown, its surface has not ----
+    # ⭐ The surface at its own size, and the rest of the body in the theme's colour, which the compositor fills on such
+    # a frame. Two frames, because `#84` flips: each is drawn into the other of the two screen buffers, and one of them
+    # alone would say nothing about a rest that is left out in the other.
+    win_resize(win, AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW);
+    var gbad = 0;                                # the first of the two that was not good, 4 or 5; 0 = both were
+    var gwr = 0;                                 # what its steps answered, in the order of `ae_st_grow_ok`
+    var gpl = 0;
+    var gpr = 0;
+    var gca = 0;
+    var grd = 0;
+    var gba = 0;
+    var gre = 0;
+    var gf = 4;
+    while ((gf < 6) && (gbad == 0)) {
+        ae_st_poison(AE_ST_POISON);
+        gwr = sys_shm_write(cid, &ae_st_cap, AE_ST_CAP_W * AE_ST_CAP_H * 4);
+        ae_gpu_capture_arm(cid, bx, by, AE_ST_CAP_W, AE_ST_CAP_H);
+        gpl = ae_gpu_frame_plan(comp, fb);
+        render_desktop(desk, fb);
+        gpr = ae_gpu_present_frame(comp, fb);
+        gca = ae_gpu_capture_result();
+        ae_gpu_capture_disarm();
+        grd = 0 - 1;
+        gba = 0 - 1;
+        gre = 0;
+        if ((gpr == 1) && (gca == 0)) { grd = sys_shm_read(cid, &ae_st_cap, AE_ST_CAP_W * AE_ST_CAP_H * 4); }
+        if (grd == 0) {
+            gba = ae_st_check_bands(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN);
+            gre = ae_st_rest_is_body(&ae_st_cap, AE_ST_CAP_W, AE_ST_MARGIN, AE_ST_MARGIN, AE_ST_SURF_W, AE_ST_SURF_H,
+              AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW, rend_body_color());
+        }
+        if (ae_st_grow_ok(gwr, gpl, gpr, gca, grd, gba, gre) != 1) { gbad = gf; }
+        gf = gf + 1;
+    }
     sys_shm_free(sid);
     sys_shm_free(cid);
     var far = ae_st_far_verdict(p2, rc2, rd2, hit2);
@@ -471,6 +553,20 @@ fn ae_selftest(): i64 {
         return 78;
     }
     println("aethersafha selftest: an opaque client's content is exact too");
+    if (gbad != 0) {
+        println("aethersafha selftest: a surface smaller than its window came back wrong, in frame:");
+        println_int(gbad);
+        println("aethersafha selftest: its overwrite, plan, present, capture, read, band, and the rest of the body:");
+        println_int(gwr);
+        println_int(gpl);
+        println_int(gpr);
+        println_int(gca);
+        println_int(grd);
+        println_int(gba);
+        println_int(gre);
+        return 79;
+    }
+    println("aethersafha selftest: a surface smaller than its window is exact, in both screen buffers");
     println("aethersafha selftest: the graphics hardware composited the desktop correctly");
     return 95;
     #endif

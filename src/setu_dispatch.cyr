@@ -128,10 +128,9 @@ fn setu_srv_commit_from_create(m, cfd, comp, out4): i64 {
         if (setu_buf_read(buf_id, pix, nbytes) < 0) { return 0 - 14; }
         # LIVE: record the buffer id so render_window RE-READS it every frame — a client
         # that keeps writing its buffer (without re-presenting) produces a live window.
-        # ⛔ RECORD WHAT THE CLIENT ACTUALLY ATTACHED. Every later frame blits `win_w x win_h` out of
-        # this slot, and the compositor can change those independently (maximize / resize). Without
-        # this the two silently diverge and the blit reads past the buffer — a page fault, not a
-        # visual glitch. See win_buf_covers.
+        # ⛔ RECORD WHAT THE CLIENT ACTUALLY ATTACHED. Every later frame reads this slot, and the compositor
+        # can change `win_w x win_h` independently (maximize / resize). Without this the two silently
+        # diverge and the read goes past the buffer — a page fault, not a visual glitch. See win_surf_w.
         win_set_client_buf(win, buf_id, w, ah);
         win_set_buf_stride(win, stride);
     }
@@ -424,6 +423,7 @@ enum SetuHsAct {
     HS_ATTACH = 2;
     HS_COMMIT = 3;
     HS_BAD    = 4;    # genuinely wrong kind for this state — the caller maps it to -8/-11/-13
+    HS_CLOSE  = 5;    # the client closes a surface: -16 when it is its own
 }
 
 # ⭐⭐ WHY THIS IS A PURE FUNCTION AND NOT AN `if` CHAIN INSIDE THE STEP: the record transport can
@@ -497,6 +497,8 @@ fn setu__resized_say(w, h): i64 {
 }
 
 fn setu_hs_action(state, kind): i64 {
+    # From SURFACE_CREATED on the client has a surface that it may close.
+    if ((kind == SETU_CLOSE) && (state >= 1) && (state <= 3)) { return SetuHsAct.HS_CLOSE; }
     if (state == 0) {
         if (kind == SETU_CREATE_SURFACE) { return SetuHsAct.HS_CREATE; }
         return SetuHsAct.HS_BAD;
@@ -628,7 +630,8 @@ fn setu_theme_frame(comp): i64 {
 
 # Take ONE record off `cfd` and advance `st`. Reads no buffer and maps nothing: an ATTACH becomes the
 # pending attach, a COMMIT commits it (HS_ST_DUE), and `setu__hs_apply` does the rest.
-# -> 0, or a negative handshake code. `setu_hs_consumed` says whether a record was taken.
+# -> 0, or a negative handshake code. -16 is the one that is no error: the client closed its surface. `setu_hs_consumed`
+# says whether a record was taken.
 fn setu__hs_take(st, cfd, comp, title): i64 {
     if (setu_hs_msg == 0) { setu_hs_msg = setu_msg_new(); }
     var m = setu_hs_msg;
@@ -645,6 +648,11 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
     if (setu_clip_take(cfd, m) == 1) { return 0; }
     var state = load64(st + HS_ST_STATE);
     var act = setu_hs_action(state, setu_msg_kind(m));
+    # ⚠ Its own surface and no other: a close that names another one is a record that is wrong here.
+    if (act == SetuHsAct.HS_CLOSE) {
+        if (setu_msg_arg(m, 0) == win_id(load64(st + HS_ST_WIN))) { return 0 - 16; }
+        act = SetuHsAct.HS_BAD;
+    }
 
     if (act == SetuHsAct.HS_SKIP) {
         if (setu_hs_stale == 0) {
@@ -821,8 +829,8 @@ fn setu__hs_apply(st, cfd, comp, dstx, dsty): i64 {
         }
     }
     if (fresh == 1) { win_pix_adopt(win, pix, nbytes); }
-    # ⛔ RECORD WHAT THE CLIENT ACTUALLY ATTACHED. Every later frame blits `win_w x win_h` out of this slot,
-    # and the compositor can change those independently (maximize / resize). See win_buf_covers.
+    # ⛔ RECORD WHAT THE CLIENT ACTUALLY ATTACHED. Every later frame reads this slot at `win_surf_w x win_surf_h`,
+    # and the compositor can change `win_w x win_h` independently (maximize / resize).
     win_set_client_buf(win, buf_id, w2, ah);
     win_set_buf_stride(win, load64(st + HS_ST_CSTRIDE));
     # ⛔ PLACE ONCE, ON THE FIRST COMMIT ONLY (HS_ST_PLACED). `dstx/dsty` is the SPAWN placement, so moving
@@ -868,8 +876,9 @@ fn setu_srv_handshake_step(st, cfd, comp, dstx, dsty, title): i64 {
 # one buffer read per client per frame however many ATTACH/COMMIT pairs it queued.
 # ⚠ THE FIRST PRESENT ENDS THE DRAIN. The COMMIT that maps the window is applied as soon as it is taken, so
 # the caller announces and focuses the window this frame; anything queued behind it waits for the next.
-# ⛔ AN ERROR DISCARDS THE COMMIT IT FOLLOWED in the same drain: nothing is applied, and the window keeps the
-# client buffer it showed. An ACCEPTED client is disconnected for it; a PLACED one presents again.
+# ⛔ AN ERROR DISCARDS THE COMMIT IT FOLLOWED in the same drain: nothing is applied, and the window keeps the client
+# buffer it showed. An ACCEPTED client is disconnected for it; a PLACED one presents again. ⚠ So does a close (-16) and
+# an end of file: the client may have freed that buffer already, and the window is going.
 # ⚠ Linux: after the first record, each next take waits on nothing to find out whether there is another —
 # a poll(2) with a ZERO timeout (it never waits) on this one fd — so `setu_poll_input` runs only for a record
 # that is there (or an end of file / error). agnos: the drain asks the channel until it answers

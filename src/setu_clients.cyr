@@ -33,43 +33,46 @@
 # ⚠ agnos drains every live row every frame. A channel read never waits, so an idle row costs that one call;
 # asking first (`fd_wait_ready`, agnos 1.57.18) takes three.
 #
-# ⭐ WHAT ENDS A ROW, PER KIND, AND WHY THE KINDS DIFFER.
-#   PLACED   — a handshake error is retried until AE_PLACED_FAIL_MAX frames have ended in one (a frame that
-#              consumes records without one resets the count, an idle frame does not), then the row is marked
-#              dead and never polled again. No time limit: a placed client may take seconds to load and start.
-#              Once it has PRESENTED it has started, so an end of file (-6) is final at once. Its channel end is
-#              left as it is, and a window it presented stays.
+# ⭐ WHAT ENDS A ROW, FOR BOTH KINDS:
+#   - the end of file (-6), at once. A channel end that was closed does not open again, nor does a socket.
+#   - a SETU_CLOSE of the client's own surface (-16), at once: it says that it is done.
+#   - its window left the desktop AE_CLOSE_BUDGET_MS ago. The client was told SETU_CLOSE then and has that long to hang
+#     up: rows are the scarce thing, and clients that ignore it would hold them all.
+# ⭐ AND WHERE THE KINDS DIFFER:
+#   PLACED   — any other handshake error is retried until AE_PLACED_FAIL_MAX frames have ended in one (a frame that
+#              consumes records without one resets the count, an idle frame does not), for the channel's ring drops
+#              records. No time limit: a placed client may take seconds to load and start.
 #   ACCEPTED — the handshake has a budget, AE_HS_BUDGET_MS from accept to the first COMMIT, and any
 #              handshake error is final. Neither reason a placed row is retried applies: the connection
 #              exists only because the client is running, and SOCK_SEQPACKET neither drops nor reorders a
-#              record, so a kind that is wrong was sent wrong. EOF is final too. And a client whose window
-#              left the desktop was told SETU_CLOSE and has AE_CLOSE_BUDGET_MS to hang up: rows are the scarce
-#              thing, and clients that ignore it would hold them all.
+#              record, so a kind that is wrong was sent wrong.
 #
 # ⭐ A CLIENT'S WINDOW IS NOT ON THE DESKTOP UNTIL ITS FIRST PRESENT (0.17.6). It is minted at CREATE_SURFACE
 # and mapped — placed at its cascade position, on top, showing its buffer — when its first COMMIT is applied
 # (setu_dispatch.cyr, SetuHsSt), and focused then (`ae_client_focus_new`). Before that nothing draws it,
 # hit-tests it, focuses it or closes it. ⛔ It used to enter the desktop at CREATE_SURFACE: an empty window at
 # (0,0) that took focus, flashed its chrome at the origin for the frame its COMMIT moved it, could be closed
-# by hand mid-handshake, and was left behind by a client that never presented (roadmap D3).
+# by hand mid-handshake, and was left behind by a client that never presented.
 #
-# ⭐ RETIRING AN ACCEPTED ROW (`ae_client_retire`):
+# ⭐ RETIRING A ROW, of either kind (`ae_client_retire`):
 #   - before the client first presented: if it was told SURFACE_CREATED(id), it is sent SETU_CLOSE(id).
 #     Its window was never on the desktop, so there is nothing to remove.
+#   - after it closed its window itself: the window goes, whatever the program does next.
 #   - after it presented (it hung up, or sent a protocol error on a live window): its window stays on
-#     screen, as a dead placed client's does (D3), and is DETACHED (`win_cfd` 0) before the close — unless
-#     the operator closed it already (Ctrl+F4, the close button: `comp_close_window` sent SETU_CLOSE, and
-#     an honest client then hangs up), which the retirement line says.
-#     ⛔ DETACH BEFORE CLOSE. The kernel hands the closed fd number to the next accept, and a window still
-#     naming it would send its keys, focus notices and SETU_CLOSE to a different client.
+#     screen, marked (gone), and is DETACHED (`win_cfd` 0) before the close — unless the operator closed it
+#     already (Ctrl+F4, the close button: `comp_close_window` sent SETU_CLOSE, and an honest client then hangs
+#     up), which the retirement line says. ⭐ On agnos the program behind a row is known, and one that hung up and
+#     then ends with 0 takes its window along, as a rule in the same frame (ended.cyr).
+#     ⛔ DETACH BEFORE CLOSE. The kernel hands the closed fd number to the next client, and a window still
+#     naming it would send its keys, focus notices and SETU_CLOSE to a different one.
 #     ⭐ A DETACHED WINDOW COSTS NO READ AND IS NOT KEPT FOR EVER. It names no buffer, so it shows its cache
 #     and opens nothing, and at the cap (compositor.cyr, AE_CLIENT_WIN_MAX) the one whose client went first
 #     makes room. On a GPU frame there is no surface to composite, so its body is the theme fill.
 #   - a client still connected AE_CLOSE_BUDGET_MS after its window left the desktop: as above. It was told
 #     SETU_CLOSE when the window closed, so all it gets now is the end of file.
-#   - then the connection is closed, and the row can be reused by the next accept.
+#   - then the connection is closed, the row is free for the next client, and the program behind it is waited for.
 #
-# ⭐ WHAT A RETIRED CLIENT SEES (Linux), in this order:
+# ⭐ WHAT A RETIRED CLIENT SEES (Linux; on agnos the same, and its reads answer PEER GONE), in this order:
 #   1. SURFACE_CREATED(id), if its CREATE_SURFACE was served and it has not read the reply yet;
 #   2. SETU_CLOSE(id), if it was given a surface id and had not presented;
 #   3. end of file: `setu_read_msg` / `setu_read_msg_ms` return -6 with `setu_read_timed_out()` 0,
@@ -98,6 +101,8 @@
 # [[feedback_cyrius_var_array_u64_units]]
 # ⚠ It moved here from main.cyr at 0.17.6 so a suite can drive it (tests/setu_clients.tcyr): the frame
 # loop is the one thing no suite can run.
+include "src/children.cyr"     # the programs behind the placed rows
+
 var AE_CLIENT_MAX = 8;
 var chan_fd[8];        # the compositor's end: a placed channel end, or an accepted socket; -1 once closed
 var chan_served[8];    # 1 once that client's surface has been ANNOUNCED (not a poll gate — see chan_dead)
@@ -115,10 +120,11 @@ var chan_dead[8];      # 1 = retired, never poll again (distinct from `served` =
 var chan_kind[8];      # AeRow: which rule ends this row (see the banner)
 var chan_t0[8];        # ACCEPTED: the monotonic ms it was accepted (-1 = no clock)
 var chan_due[8];       # ACCEPTED: the ms its handshake budget runs out; 0 = no budget (every PLACED row)
-var chan_close_due[8]; # ACCEPTED: the ms a client whose window left the desktop must be gone by; 0 = not armed
+var chan_close_due[8]; # the ms a client whose window left the desktop must be gone by; 0 = not armed
 # This frame's answer from `ae_clients_poll`, per row: 1 something to read, 0 nothing, -1 not asked — the
 # serve then asks for that row alone. Read once by the serve, which puts it back to -1.
 var chan_ready[8];
+var chan_pid[8];       # PLACED: the program that was given the other end; 0 = none that this desktop started
 var chan_n = 0;
 
 enum AeRow {
@@ -141,9 +147,9 @@ enum AeClientK {
     AE_CLOSE_BUDGET_MS = 2000;
 }
 
-# Why an ACCEPTED row was retired, beside the handshake's own negative codes (-6 .. -15).
+# Why a row was retired, beside the handshake's own negative codes (-6 .. -16).
 enum AeRetire {
-    AE_RET_BUDGET = 1;      # its handshake did not finish within its budget
+    AE_RET_BUDGET = 1;      # ACCEPTED: its handshake did not finish within its budget
     AE_RET_CLOSED = 2;      # its window left the desktop and it stayed connected past the budget
 }
 
@@ -164,7 +170,7 @@ fn ae_client_fill(i, fd, name, kind): i64 {
     if (ae_client_scratch(i) == 0) { return 0 - 2; }
     store64(&chan_fd + i * 8, fd);
     store64(&chan_served + i * 8, 0);
-    store64(&chan_dead + i * 8, 0);      # an accepted row is reused — clear both latches
+    store64(&chan_dead + i * 8, 0);      # a row is reused — clear both latches
     store64(&chan_fail + i * 8, 0);
     store64(&chan_name + i * 8, name);
     store64(&chan_kind + i * 8, kind);
@@ -172,33 +178,18 @@ fn ae_client_fill(i, fd, name, kind): i64 {
     store64(&chan_due + i * 8, 0);
     store64(&chan_close_due + i * 8, 0);
     store64(&chan_ready + i * 8, 0 - 1);
+    store64(&chan_pid + i * 8, 0);
     return i;
 }
 
-# Register a channel the compositor minted and endowed (agnos: `ae_client_spawn`). -> its row, -1 when the
-# table is full, or -2 when there is no memory for its scratch.
-# ⚠ Appends and never reuses a row, so a session's ninth launch is refused (roadmap B3). Only accepted rows
-# are reused (`ae_client_free_row`).
-fn ae_client_place(fd, name): i64 {
-    if (chan_n >= AE_CLIENT_MAX) { return 0 - 1; }
-    var i = chan_n;
-    if (ae_client_fill(i, fd, name, AeRow.AE_ROW_PLACED) < 0) { return 0 - 2; }
-    chan_n = chan_n + 1;
-    return i;
-}
-
-# A row for a new accepted connection: a retired ACCEPTED row (its connection already closed), else a
-# fresh one. -> the row, or -1 when every row holds a client.
-# ⚠ Reuse is what lets a long Linux session host more than AE_CLIENT_MAX clients in all; the limit is on
-# clients at once. The old accept path had no table and no limit.
+# A row for a new client: one whose client has gone and whose connection is closed, else a fresh one.
+# -> the row, or -1 when every row holds a client.
+# ⚠ Reuse is what lets a long session host more than AE_CLIENT_MAX clients in all; the limit is on clients at once. A
+# placed row was never reused through 0.19.8, so the ninth program of a session was refused.
 fn ae_client_free_row(): i64 {
     var i = 0;
     while (i < chan_n) {
-        if (load64(&chan_dead + i * 8) == 1) {
-            if (load64(&chan_kind + i * 8) == AeRow.AE_ROW_ACCEPTED) {
-                if (load64(&chan_fd + i * 8) < 0) { return i; }
-            }
-        }
+        if ((load64(&chan_dead + i * 8) == 1) && (load64(&chan_fd + i * 8) < 0)) { return i; }
         i = i + 1;
     }
     if (chan_n >= AE_CLIENT_MAX) { return 0 - 1; }
@@ -207,26 +198,43 @@ fn ae_client_free_row(): i64 {
     return i;
 }
 
+# Row `i` holds nobody: `ae_client_free_row` finds it. -> 0.
+fn ae_client_unplace(i): i64 {
+    store64(&chan_fd + i * 8, 0 - 1);
+    store64(&chan_dead + i * 8, 1);
+    return 0;
+}
+
+# Take a row for a client on `fd`. -> it, -1 when every row holds a client, or -2 when there is no memory for its
+# scratch: then the row stays free, and the next client can try it.
+fn ae_client_take(fd, name, kind): i64 {
+    var i = ae_client_free_row();
+    if (i < 0) { return 0 - 1; }
+    if (ae_client_fill(i, fd, name, kind) < 0) { ae_client_unplace(i); return 0 - 2; }
+    return i;
+}
+
+# Register a channel the compositor minted and endowed. -> as `ae_client_take`. ⚠ On agnos `fd` is -1 at first: the row
+# is taken before there is a channel (`ae_launch_row`), and `ae_client_placed` puts in what it is for.
+fn ae_client_place(fd, name): i64 { return ae_client_take(fd, name, AeRow.AE_ROW_PLACED); }
+
+# The program `pid`, called `name`, runs, and its connection is `fd`: from now on row `i` is served, and the program is
+# known.
+fn ae_client_placed(i, fd, pid, name): i64 {
+    store64(&chan_fd + i * 8, fd);
+    store64(&chan_pid + i * 8, pid);
+    return ae_spawn_add(pid, name, 0, AeLeft.AE_LEFT_NOT);
+}
+
 # Register a connection the Linux listener just accepted, with `budget_ms` from `now_ms` to finish its
 # handshake. -> its row, -1 when every row holds a client, or -2 when there is no memory for its scratch: in
 # both the connection is CLOSED, and the client reads end of file at once.
 # ⚠ `now_ms` -1 (no clock) leaves the row without a budget.
 # ⭐ Registering is ALL the accept does. Nothing is read here; the row's first service is the drain.
 fn ae_client_accept(fd, now_ms, budget_ms): i64 {
-    var i = ae_client_free_row();
-    if (i < 0) {
-        sys_close(fd);
-        return 0 - 1;
-    }
     # ⚠ Named for the protocol, as the accept path always named it: nothing here knows what the client is.
-    if (ae_client_fill(i, fd, "setu-surface", AeRow.AE_ROW_ACCEPTED) < 0) {
-        # The row stays what `ae_client_free_row` looks for, so the next connection can try it.
-        store64(&chan_fd + i * 8, 0 - 1);
-        store64(&chan_dead + i * 8, 1);
-        store64(&chan_kind + i * 8, AeRow.AE_ROW_ACCEPTED);
-        sys_close(fd);
-        return 0 - 2;
-    }
+    var i = ae_client_take(fd, "setu-surface", AeRow.AE_ROW_ACCEPTED);
+    if (i < 0) { sys_close(fd); return i; }
     #ifndef CYRIUS_TARGET_AGNOS
     fd_set_nonblocking(fd);         # a send to a client that does not read fails instead of waiting
     #endif
@@ -263,11 +271,9 @@ fn ae_client_overdue(i, now_ms): i64 {
     return 0;
 }
 
-# 1 when row `i` is an ACCEPTED client whose window left the desktop AE_CLOSE_BUDGET_MS ago. The first frame
-# that finds it gone arms the budget. ⚠ `now_ms` -1 (no clock) neither arms nor ends it, as for the handshake's.
-# ⚠ ACCEPTED rows only: a PLACED row is never reused, so retiring one would free nothing.
+# 1 when row `i` is a client whose window left the desktop AE_CLOSE_BUDGET_MS ago. The first frame that finds it gone
+# arms the budget. ⚠ `now_ms` -1 (no clock) neither arms nor ends it, as for the handshake's.
 fn ae_client_close_overdue(comp, i, now_ms): i64 {
-    if (load64(&chan_kind + i * 8) != AeRow.AE_ROW_ACCEPTED) { return 0; }
     if (load64(&chan_served + i * 8) == 0) { return 0; }
     if (now_ms < 0) { return 0; }
     var win = load64(load64(&chan_st + i * 8) + HS_ST_WIN);
@@ -393,33 +399,18 @@ fn ae_client_serve(comp, i, dstx, dsty, now_ms): i64 {
         ae_client_budgets(comp, i, now_ms);
         return 0;
     }
-    if (kind == AeRow.AE_ROW_ACCEPTED) {
-        ae_client_retire(comp, i, psid, now_ms);
-        return 0;
+    # ⛔ A PLACED CLIENT'S HANDSHAKE ERROR IS NOT TERMINAL ON THE FIRST OCCURRENCE: the channel's ring drops records, and
+    # a client that is still starting is slow. AE_PLACED_FAIL_MAX frames in a row are.
+    # ⛔⛔ BUT AN END OF FILE (-6) IS, AT ONCE. setu says it only when the channel refuses the read, never for "nothing
+    # yet", and nothing opens that end again, whether the client has presented or not. A window of its cannot wait: the
+    # kernel has freed the buffer it names, and the id can be the next client's.
+    # ⭐ And a client that closed its surface itself (-16) has said that it is done.
+    if ((kind == AeRow.AE_ROW_PLACED) && (psid != 0 - 6) && (psid != 0 - 16)) {
+        var fails = load64(&chan_fail + i * 8) + 1;
+        store64(&chan_fail + i * 8, fails);
+        if (fails < AeClientK.AE_PLACED_FAIL_MAX) { return 0; }
     }
-    # ⛔ A PLACED CLIENT'S HANDSHAKE ERROR IS NOT TERMINAL ON THE FIRST OCCURRENCE. This used to mark
-    # the client served (i.e. give up forever) the first time it saw a negative — but a
-    # client that stats a directory tree before it connects (crab does, ~37 entries)
-    # is merely SLOW, and a transient read error while it is still starting is not the
-    # same fact as a client that died. Count consecutive failures and only give up
-    # after several, so "not ready yet" and "gone" stop being the same verdict.
-    # ⛔⛔ BUT -6 FROM A CLIENT THAT HAS PRESENTED IS THE VERDICT. It started long ago, and setu says -6 only when the
-    # channel refuses the read, never for "nothing yet": the kernel answers the same on every later read. Its window
-    # cannot wait 200 frames (13 s at 64 ms a frame): the kernel has freed the buffer it names, and the id can be the
-    # next client's, so each of those frames would read it; and its title bar would go on naming a live client.
-    var last = 0;
-    if (psid == 0 - 6) { last = load64(&chan_served + i * 8); }
-    var fails = load64(&chan_fail + i * 8) + 1;
-    store64(&chan_fail + i * 8, fails);
-    if (fails >= AeClientK.AE_PLACED_FAIL_MAX) { last = 1; }
-    if (last == 0) { return 0; }
-    # A handshake error is terminal for THIS client — mark it DEAD so the loop
-    # does not retry a dead channel every frame for the rest of the run.
-    # ⚠ `dead`, not `served`: `served` only records that the window was announced,
-    # and gating the poll on it is what stopped live clients being read at all.
-    store64(&chan_dead + i * 8, 1);
-    ae_client_orphan(comp, load64(st + HS_ST_WIN));
-    ae_client_placed_say(psid);
+    ae_client_retire(comp, i, psid, now_ms);
     return 0;
 }
 
@@ -496,8 +487,19 @@ fn ae_client_focus_new(comp, psid): i64 {
     return 0;
 }
 
-# Retire ACCEPTED row `i`: say why, withdraw a surface it never presented, close its connection. The
-# banner says what the client sees. `why` is a handshake code (< 0) or an AeRetire value.
+# Close the compositor's end of a connection. ⚠ agnos: a channel end is closed by the channel's own call. close(2) frees
+# the number and, before agnos 1.58.0, nothing else: the client heard nothing, and 1 of 16 channels was gone. The number
+# of an end that was given to a child is dead here, which that call refuses, and close(2) frees it.
+fn ae_conn_close(fd): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (sys_chan_close(fd) == 0) { return 0; }
+    #endif
+    return sys_close(fd);
+}
+
+# Retire row `i`, of either kind: say why, withdraw a surface it never presented, take its window away or mark it, close
+# its connection, free the row, and have its program waited for. The banner says what the client sees. `why` is a
+# handshake code (< 0) or an AeRetire value.
 fn ae_client_retire(comp, i, why, now_ms): i64 {
     var st = load64(&chan_st + i * 8);
     var fd = load64(&chan_fd + i * 8);
@@ -506,35 +508,50 @@ fn ae_client_retire(comp, i, why, now_ms): i64 {
     store64(&chan_dead + i * 8, 1);
     # ⭐ SAY WHAT HAPPENED TO ITS WINDOW, read from the compositor, not assumed from `served`: a window the
     # operator closed is gone although its client presented, and its client hangs up because it was told.
+    var id = 0;
     var shown = 0;
     if (win != 0) {
-        if (comp_find_by_id(comp, win_id(win)) >= 0) { shown = 1; }
+        id = win_id(win);
+        if (comp_find_by_id(comp, id) >= 0) { shown = 1; }
     }
-    ae_client_accepted_say(why, load64(st), ft_elapsed(load64(&chan_t0 + i * 8), now_ms), served, shown);
+    if (load64(&chan_kind + i * 8) == AeRow.AE_ROW_PLACED) { ae_client_placed_say(why, served, shown); }
+    else { ae_client_accepted_say(why, load64(st), ft_elapsed(load64(&chan_t0 + i * 8), now_ms), served, shown); }
+    # ⭐ WHAT ITS PROGRAM LEAVES (children.cyr), which is who ended the connection. ⛔ Where the desktop did, for what the
+    # client sent, the program's end says nothing: it reads the end of file, and most programs then exit with 0. Its
+    # window would go as if all had been well.
+    var left = AeLeft.AE_LEFT_SHUT;
+    if (served == 0) { left = AeLeft.AE_LEFT_NONE; }
+    if ((shown == 1) && (why == 0 - 6)) { left = AeLeft.AE_LEFT_WIN; }
+    if ((shown == 1) && (why == 0 - 16)) { left = AeLeft.AE_LEFT_UNKNOWN; }
     if (win != 0) {
-        var id = win_id(win);
         # ⭐ NOTHING TO REMOVE: a window is mapped only at its first present (see the banner). State 1 and
         # on: the reply went out, so the client holds this id and is told it is withdrawn. A failed reply
-        # (-7) leaves state 0 and an id the client was never told.
+        # (-7) leaves state 0 and an id the client was never told. One that closed it itself (-16) knows.
         # ⚠ SENT AFTER THE LOG LINES. The client acts on it at once, and on a console the processes
         # share, its own line landed inside the one above (seen in QEMU, 0.17.6).
-        if (served == 0) {
-            if (load64(st) >= 1) {
-                if (ae_say_ok(AeSay.AE_SAY_WITHDRAWN,
-                    "aethersafha: no more 'withdrew the surface' lines -- capped") == 1) {
-                    println("aethersafha: accepted client: withdrew the surface it never presented, id:");
-                    println_int(id);
-                }
-                ae_send(fd, SETU_CLOSE, id, 0, 0, 0);
+        if ((served == 0) && (load64(st) >= 1) && (why != 0 - 16)) {
+            if (ae_say_ok(AeSay.AE_SAY_WITHDRAWN,
+                "aethersafha: no more 'withdrew the surface' lines -- capped") == 1) {
+                println("aethersafha: client: withdrew the surface it never presented, id:");
+                println_int(id);
             }
+            ae_send(fd, SETU_CLOSE, id, 0, 0, 0);
         }
-        # A live window, or a closed one this row still names.
+        # ⛔ DETACH BEFORE CLOSE. A live window, or a closed one this row still names.
         if (win_cfd(win) == fd) { win_set_cfd(win, 0); }
-        ae_client_orphan(comp, win);
+        if (left == AeLeft.AE_LEFT_UNKNOWN) {
+            # ⭐ ITS CLIENT CLOSED IT. Marked first: that is what sends it back to the pool when it is out.
+            win_mark_gone(win);
+            comp_remove_window(comp, id);
+        } else {
+            ae_client_orphan(comp, win);
+        }
     }
     setu_clip_gone(fd);
-    sys_close(fd);
-    store64(&chan_fd + i * 8, 0 - 1);
+    ae_conn_close(fd);
+    ae_client_unplace(i);
+    # ⭐ FROM NOW ON ITS PROGRAM IS WAITED FOR, and how it ended says whether the window stays.
+    if (load64(&chan_pid + i * 8) != 0) { ae_spawn_left_by(load64(&chan_pid + i * 8), left, id); }
     return 0;
 }
 
@@ -551,9 +568,20 @@ fn ae_client_retire(comp, i, why, now_ms): i64 {
 # unserialised (spawn_path #43 does not apply an fd redirect unless one is
 # armed), so a bare number lands mid-line in somebody else's output and is
 # unreadable. That already cost one diagnosis this session.
-fn ae_client_placed_say(psid): i64 {
+# ⚠ `served` and `shown` as in `ae_client_accepted_say`.
+fn ae_client_placed_say(psid, served, shown): i64 {
     var pnamed = 0;
-    if (psid == 0 - 6) { println("aethersafha: placed client: channel read failed, peer gone or bad fd"); pnamed = 1; }
+    if (psid == 0 - 6) { println("aethersafha: placed client: its connection has ended"); pnamed = 1; }
+    if (psid == 0 - 16) {
+        if (served == 0) { println("aethersafha: placed client: gave up its surface before presenting"); }
+        elif (shown == 0) { println("aethersafha: placed client: its window was closed, and it has let go of it"); }
+        else { println("aethersafha: placed client: closed its window itself"); }
+        pnamed = 1;
+    }
+    if (psid == AeRetire.AE_RET_CLOSED) {
+        println("aethersafha: placed client: its window was closed and it stayed connected -- disconnected");
+        pnamed = 1;
+    }
     if (psid == 0 - 8) { println("aethersafha: placed client: first frame was not create_surface"); pnamed = 1; }
     if (psid == 0 - 7) { println("aethersafha: placed client: could not write surface_created back"); pnamed = 1; }
     if (psid == 0 - 9) {
@@ -594,13 +622,16 @@ fn ae_client_placed_say(psid): i64 {
 # above: the clients write to the same console, and QEMU showed one landing inside a compositor line.
 # ⭐ CAPPED, since a connection can end this way for as long as processes connect (`ae_say_ok`). A hang-up and
 # a refusal are two kinds: clients that hang up by the thousand leave the line a hostile one earns.
+# ⭐ A client that closed its window itself (-16) is a hang-up too, and the ordinary one: among the refusals it would use
+# up the lines that a hostile client earns.
 fn ae_client_accepted_say(why, state, ms, served, shown): i64 {
-    if (why == 0 - 6) {
+    var hungup = (why == 0 - 6) | (why == 0 - 16);
+    if (hungup == 1) {
         if (ae_say_ok(AeSay.AE_SAY_HUNGUP, "aethersafha: no more 'accepted client: hung up' lines -- capped") == 0) {
             return 0;
         }
     }
-    if (why != 0 - 6) {
+    if (hungup == 0) {
         if (ae_say_ok(AeSay.AE_SAY_REFUSED, "aethersafha: no more 'accepted client' refusal lines -- capped") == 0) {
             return 0;
         }
@@ -627,13 +658,18 @@ fn ae_client_accepted_say(why, state, ms, served, shown): i64 {
         println_int(ms);
         return 0;
     }
-    if (why == 0 - 6) {
-        if (served == 0) { println("aethersafha: accepted client: hung up before presenting"); }
+    if (hungup == 1) {
+        if (served == 0) {
+            if (why == 0 - 6) { println("aethersafha: accepted client: hung up before presenting"); }
+            else { println("aethersafha: accepted client: gave up its surface before presenting"); }
+        }
         # ⛔ "ITS WINDOW STAYS" WAS PRINTED FOR A WINDOW THE OPERATOR HAD JUST CLOSED: Ctrl+F4 removes it and
         # sends SETU_CLOSE, the client exits as told, and its hang-up is how the row finds out.
         if (served != 0) {
             if (shown == 1) {
-                println("aethersafha: accepted client: hung up -- its window stays, without a connection");
+                if (why == 0 - 6) {
+                    println("aethersafha: accepted client: hung up -- its window stays, without a connection");
+                } else { println("aethersafha: accepted client: closed its window itself -- disconnected"); }
             }
             if (shown == 0) {
                 println("aethersafha: accepted client: hung up after its window was closed -- disconnected");

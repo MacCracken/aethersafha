@@ -54,7 +54,7 @@ the two. **A correction that lands in one document and not its siblings is half 
 ## Proposal, 2026-12-26 — a workbench you can walk away from
 
 > **Status: the repairs and the shell line are adopted, the rest is proposed.** On 2026-12-26 the operator put the five repairs on the
-> roadmaps ([`../roadmap.md`](../roadmap.md) B3, D16 and D17, and the panel's own space, since fixed; agnos's *One wait per rectangle*), had the stale rows corrected, and gave the visible
+> roadmaps ([`../roadmap.md`](../roadmap.md) D16; the programs' rows, the panel's own space and the smaller buffer, all since fixed; agnos's *One wait per rectangle*), had the stale rows corrected, and gave the visible
 > shell its own line, 0.19.x (SH1–SH6). The accent's meaning is decided too. The later lines and three of the five
 > decisions below are still open.
 > Evidence is in [`../prior-art/desktop-design-prior-art.md`](../prior-art/desktop-design-prior-art.md). Each item below carries its
@@ -163,9 +163,10 @@ typed elsewhere; any other opens behind, marked. A notice shows briefly, then wa
 
 ⚠ An estimate until the next burn, which compares both in one boot (burn card §1a).
 
-A second trap for snapping: a window whose buffer is not exactly its own size sends the **whole desktop** to the CPU
-(`ae_gpu_window_admissible`, `src/gpu.cyr`). puka rounds down to whole 8×16 cells, so a maximized puka (1,384 rows asked, 1,376
-attached, on a 1440-row screen) does this today. Confirmed by running the real check.
+A second trap for snapping, since fixed: a window whose buffer is not exactly its own size sent the **whole desktop** to the CPU
+(`ae_gpu_window_admissible`, `src/gpu.cyr`). puka rounded down to whole 8×16 cells until its 0.7.5, so a maximized puka (1,384 rows
+asked, 1,376 attached, on a 1440-row screen) did it all the time; every other window did while it waited for its client. Only a
+buffer **wider** than its window still does, so halves and quarters cost a CPU frame or two where a window gets narrower.
 
 ### Roadmap candidates
 
@@ -176,7 +177,7 @@ attached, on a 1440-row screen) does this today. Confirmed by running the real c
 | ✅ done **The bar keeps its own space** | See and use a maximized window's title and buttons; clicks on the bar stay on the bar | here | small | defect | 0.18.x |
 | ✅ done **One-packet clear, no hidden body fill, a row count in the log** | Possibly the largest frame-time win available here, and a burn that can say so | here | small | thin until burned | 0.18.x, before the next flash |
 | ✅ done **One wait per 256 rows in `#87`, `#88`, `#90` and `#91`** | The same, for windows | agnos | small | thin until burned | agnos |
-| ✅ **A smaller buffer stays on the GPU** | Maximize or snap a terminal without dropping the desktop to the CPU | here | small | defect | 0.18.x |
+| ✅ done **A smaller buffer stays on the GPU** | Maximize or snap a terminal without dropping the desktop to the CPU | here | small | defect | 0.18.x |
 | ✅ **Open and close programs all day** | No ninth-launch limit; an exit code when something dies | here | medium | defect | 0.18.x (unblocks two rows there) |
 | ✅ done **Window list and previous-window key** | See every window, reach any of them, flip between two | here | medium | strong | 0.19.3 |
 | ✅ done **Clock, named status, Leave panel** | The time; which gauge is which; restart and power off with a list of what is running | here | medium | fair | 0.19.4 |

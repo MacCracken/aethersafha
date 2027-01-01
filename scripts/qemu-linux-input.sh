@@ -13,7 +13,7 @@
 #   ./scripts/qemu-linux-input.sh focus      # focus notices, minimize and restore
 #   ./scripts/qemu-linux-input.sh hostile    # a client attaching at stride 4
 #   ./scripts/qemu-linux-input.sh sigint     # SIGINT from PID 1 runs the Ctrl+Q teardown; clients stay stoppable
-#   ./scripts/qemu-linux-input.sh drag       # a USB mouse drags a window by its titlebar, then by its left edge
+#   ./scripts/qemu-linux-input.sh drag       # a USB mouse drags a window by its titlebar, then by its left edge, then Ctrl+F5 in it
 #   ./scripts/qemu-linux-input.sh silent     # clients that connect and stop talking; the desktop runs on (D12)
 #   ./scripts/qemu-linux-input.sh gone       # a client presents and exits; its title bar says so, a live one's does not
 #   ./scripts/qemu-linux-input.sh panel      # a maximized window under the panel: its buttons show, the panel's clicks stay its own

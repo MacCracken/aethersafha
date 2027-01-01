@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.7**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
+> **As of 0.19.9**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -61,7 +61,7 @@ Leave panel that has them. Without them a program shows no caret and no accent, 
 | Ctrl+F3 | cycle the desktop theme |
 | Ctrl+F4 · Ctrl+F5 · Ctrl+F6 | close · maximize · minimize the focused window |
 | Ctrl+F7 … Ctrl+F10 | move the focused window ← → ↑ ↓ |
-| **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
+| **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. A key that was down before Ctrl is the window's, and so is its release. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
 | every key, press and release, while the launcher or the Leave panel is open | the panel's own. So is every button press and the wheel; the release of a button that was down before still reaches its client |
 
 **Delivered bare: everything else** — Esc, Tab, F1–F12, arrows, Enter, letters, digits.
@@ -71,8 +71,10 @@ delivered as ordinary key events, Ctrl's own included. A FULL_KEYS client can tr
 edges; a press-only client sees only their presses. **Alt is never claimed**: Alt+X arrives as an Alt press, then
 an X. On agnos RCtrl arrives as `0xE0`, like LCtrl.
 
-⚠ **One boundary.** Release Ctrl *before* the chorded key and that key's **release** is forwarded bare, so a
-FULL_KEYS client sees a release with no press. Every client shipped treats a stray release as a no-op.
+⚠ **Two boundaries.** Release Ctrl *before* the chorded key and that key's **release** is forwarded bare, so a
+FULL_KEYS client sees a release with no press. And a release goes to the window that has the keyboard **then**: where the focus
+moved while a key was down, the new window gets a release with no press, and the old one was told by `SETU_INPUT_FOCUS(id, 0)`
+to let go. Every client shipped treats a stray release as a no-op.
 
 **Stability.** The claimed set changed twice: 0.16.25 put the window keys on Ctrl, 0.16.26 moved F2 and F3.
 No further change is planned, and any change will be marked ⛔ in `CHANGELOG.md`. (0.18.6 gave four chords to the clients that
@@ -112,6 +114,8 @@ then its own colours are the better choice than none.
 - **The panel's rows belong to no client** (since 0.18.4). A press, a motion or a wheel step there is sent to nobody.
 - **A release goes to the window that got the press,** with its point clamped into that window's content, even if the
   pointer has left it. A client whose press went elsewhere gets no release.
+- **A point lies in the window's content, not in the buffer.** Beside a buffer that is smaller (§4) the window is the client's
+  all the same, and a point there is past the buffer's last column or row. Check before you use it as an index.
 
 ## 4. The largest surface a client may attach
 
@@ -134,8 +138,22 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
   survives its own maximize. § 5 says what a refused ATTACH costs the client.
 - The compositor sends **no initial `SETU_CONFIGURE`** stating a cap. It sends `SETU_CONFIGURE(id, w, h, state)` when
   it resizes a window (maximize, a grip drag); a client that cannot allocate the new size keeps presenting its old one.
+  `state` says whether the window is maximized. One that a grip has sized is not, also if it was before.
   Maximized, that is the screen's width and its height less 56: the panel's 26 rows and the title bar's 30 (since 0.18.4;
   before, less 30).
+- **A buffer need not have its window's size.** What was attached last is shown at its own size from the top left corner of the
+  content, and no more of it than the window holds. Beside a smaller one the desktop's body colour shows. Every window that was
+  enlarged looks so until its client answers the CONFIGURE, and that of a client that keeps its size does for good. Both kinds
+  of frame draw the same (`win_surf_w` / `win_surf_h`, `src/window.cyr`).
+- **Which size costs the desktop its GPU.** A smaller buffer does not, and neither does one that is only higher than its window.
+  One that is **wider** than its window does, as does one whose rows are padded (a stride above 4 bytes a pixel): the kernel's
+  copy knows no stride, so every window is drawn on the CPU while such a one is on the screen. The compositor through 0.19.8 did
+  that for a smaller buffer as well.
+- ⚠ **On agnos, a buffer that is freed too early costs a frame.** On a GPU frame the kernel copies a window's buffer every time,
+  and the compositor learns of the next buffer where it reads the COMMIT, once a frame. setu through 0.12.0 frees the old one right
+  behind that COMMIT. With the client on another CPU that can fall between the two: the kernel refuses the copy, and the window
+  shows its body colour for that frame, without its content. So a client built on such a setu can blink while it is enlarged.
+  Nobody is disconnected for it. The log has `a client's slot was refused` once a run, and the exit report has the number.
 
 ## 5. What ends a client
 
@@ -151,28 +169,48 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
   file, and its window stays, marked `(gone)`.
 - **On agnos such an error is counted, by the frame.** A frame stops reading a client at its first error, and counts one
   whatever good records came before it. Only a frame that takes records without an error starts the count again. At 200 the
-  compositor stops reading the channel and marks the window `(gone)`, though the client may still be running. It sends
-  nothing and closes nothing. An end of file from a client that has presented is final at once.
+  client is disconnected as on Linux: its channel is closed, so its reads and sends say that the peer has gone, and its window
+  stays, marked `(gone)`, however the program ends then.
+- **An end of file is final at once,** on both, whether the client has presented or not.
 - **The handshake budget** is 10 s from accept to the first COMMIT, on Linux. agnos has none.
-- **The close budget** is 2 s: a Linux client that ignores SETU_CLOSE gets end of file 2 s after its window leaves
-  the desktop.
-- **Refused connections, on Linux.** Eight rows are live at once; a ninth connection is accepted and closed. A
-  connection is also closed if the compositor cannot allocate its handshake state. On agnos eight clients can be started
-  in a session, and a ninth is not spawned.
+- **The close budget** is 2 s, on both: a client that ignores SETU_CLOSE gets end of file 2 s after its window leaves
+  the desktop. On agnos its program runs on for as long as it likes, and the desktop does not end it. While somebody restarts
+  the machine or powers it off, the desktop waits for such programs too, for 10 s at most, and the Leave panel counts them before
+  that.
+- **Eight clients at once.** On Linux a ninth connection is accepted and closed, and so is one the compositor cannot
+  allocate handshake state for. On agnos a ninth program is not started, and a notice says so. One that has gone makes room.
 - **A client that hangs up keeps its window,** showing its last pixels on a CPU frame and the theme fill on a GPU
-  frame, until the operator closes it or a new client needs the room. Its title bar says **`(gone)`** (next section).
+  frame, until the operator closes it or a new client needs the room. Its title bar says **`(gone)`**. On agnos the window goes
+  by itself where the program ended with 0 (next section).
 - **At most 16 client windows.** The 17th evicts the window whose client went first, silently. CREATE_SURFACE is
   refused with **−9** only when all 16 are live.
 
 ## 6. Leaving
 
-**A client may just exit.** Its window stays, and once the compositor reads the end of file the title bar reads
+**When the window goes by itself.** In two cases, and in no other:
+
+1. **The client sends `SETU_CLOSE` for its own surface.** The window goes in the frame that reads it, on both targets, and the
+   connection is closed. The program may run on: to save, for instance. ⚠ The compositor through 0.19.8 took that record for an
+   error. On Linux the window then stays, marked, as after an end of file, and on agnos nothing comes of it.
+2. **On agnos, the program ends with 0** and hung up by itself, by exiting or by closing its connection. The desktop started it,
+   so it asks the kernel how it ended (`ae_programs_ended`, `src/ended.cyr`). On Linux it does not know which program a connection
+   belongs to.
+
+**So on agnos a client may just exit, and the code counts.** With 0 its window goes. With any other code, a fault or a signal the
+window stays, marked, and a notice says how the program ended, until the window goes. A program that ended before it had a window
+gets a notice of 30 s, whatever its code; so does one that closed its window itself and then ended badly. ⚠ There is one notice:
+the next program that has something to say takes its place, and so does a launch that is refused. The first one's window then
+stands there without one, and what it said is in the log. Nothing is said of one whose window the operator had closed. Return
+something else than 0 only when something went wrong.
+
+**The mark.** Once the compositor reads the end of file the title bar of a window that stays reads
 `<title> (gone)`. That is in its next frame, or in the one after if the client had only just made its first present or, on
 Linux, left input unread; records still waiting are read first (below). The title is cut to make room for the mark, and a
 window too narrow for both shows `(gone)`, or `gone` (`rend_gone_caption`, `src/render.cyr`; 0.18.3). Below 108 px, which
 only a client can ask for, the word is cut where the buttons begin. A client does not have to draw the mark itself.
 
-**A client that wants its last frame to stay** has to let the compositor read it:
+**A client that wants its last frame to stay** has to end otherwise than with 0 on agnos, and to let the compositor read the
+frame:
 
 > After the last COMMIT, keep the connection open and the buffer in place, and go on reading the connection, until
 > SETU_CLOSE, end of file, or **1 second** has passed. Then exit.
@@ -194,8 +232,8 @@ only a client can ask for, the word is cut where the buttons begin. A client doe
   window keeps the frame before (`setu_srv_handshake_drain`). This is so on Linux too, where the buffer is a file in
   `/dev/shm` that outlives a crash and goes when `setu_client_close` unlinks it. On agnos the kernel frees the buffer as
   the process exits.
-- **Do not send SETU_CLOSE.** It is the compositor's record. From a client it is an error, and it discards a COMMIT read
-  with it.
+- **`SETU_CLOSE` is the other wish.** It takes the window away, and a COMMIT read together with it is discarded. ⚠ For its own
+  surface only: one that names another is an error like any wrong record (§ 5).
 - **A first present needs the wait most.** If the buffer is gone before it is read, no window appears at all.
 - **Two windows the wait does not help.** On a GPU frame nothing is copied, so once the client is gone the body is the theme
   fill. A minimized window is not drawn, so a buffer it already shows is not read until it is restored.
