@@ -17,6 +17,18 @@
 - [ ] Security audit pass. The first ran at 0.18.2 ([`2026-11-06-audit.md`](../audit/2026-11-06-audit.md)); it is
       closed when 0.18.x's iron checks pass and no finding above LOW stays open
 
+## Paused on 2027-01-01
+
+The maintainer paused the desktop arc after 0.22.1. Nothing is half done: everything that was begun is released. Who takes it up again begins here:
+
+1. **The burn.** Nothing after the burn of 2026-08-22 has run on iron, and most of what is open below waits for it: D1 and D16 say where a frame's time goes, D17 and D19 are
+   the first pointer and the first icons that a graphics card draws, and B1 is a client that goes. The card is [`burn-card-next.md`](burn-card-next.md).
+2. **D18 and D7**, which need no iron.
+3. **0.23.x, present and pacing**, once D1 has answered.
+
+The icons are in rekhachitra until there are enough for a package of their own (SH9). A second set, in colour, is an idea with two drawings so far
+(rekhachitra's `icons/README.md`).
+
 ## The release lines
 
 | Line | Theme | Owner | Gate |

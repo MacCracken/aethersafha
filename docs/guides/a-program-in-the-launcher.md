@@ -35,8 +35,8 @@ The desktop looks in this order, and the first one that is there counts:
 1. **The package's own.** `Icon=jalwa` is the file `/usr/share/icons/hicolor/scalable/apps/jalwa.svg`, where freedesktop.org has a package
    put it. A whole path that ends in `.svg` is taken as it is. A name with a `/` or `..` in it is none, and so is a path to anything but an
    SVG.
-2. **The set that the desktop has with it**, by that name: abacus, aequi, agnostic, crab, cyrius-doom (as `doom` too), jalwa, mneme, photisnadi,
-   puka, salai, secureyeoman, settle, shruti, tanur, tarang, tazama, thoth, vidhana and voyager.
+2. **The set that the desktop has with it**, by that name: abacus, aequi, agnostic, crab, cyrius-doom (as `doom` too), demiurge, jalwa, mneme,
+   photisnadi, puka, pygmalion, secureyeoman, settle, shruti, tanur, tarang, tazama, thoth, vidhana and voyager.
 3. **The same set by the name of the program's file.** A file with `Exec=puka` and `Icon=utilities-terminal` has puka's, and so has one
    without an `Icon`.
 4. None. The name stands alone, in the same place as the others.

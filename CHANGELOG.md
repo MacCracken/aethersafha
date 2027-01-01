@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.22.1] - 2027-01-01 — two icons more
+
+### Changed
+
+- **demiurge and pygmalion have an icon** in the set that is compiled in: Saturn's black cube, and a statue without arms. Both programs are only begun, so
+  nobody sees them yet. salai's icon is gone: salai is the GUI of demiurge, and the two are one program.
+- rekhachitra 0.1.1 → 0.1.2. It draws as before.
+
+### Tests
+
+- 53 suites, 8,680 assertions: one more, for the set has 23 icons of programs where it had 22. `tests/icons.tcyr` takes tanur's icon for an example where it took salai's.
+- **On AGNOS 1.59.2 in QEMU** both programs were installed with a `.desktop` file that names no icon, and the launcher shows the cube and the statue beside them.
+- The program is 2,528 bytes larger on both systems: 3,686,408 on Linux and 3,673,920 on AGNOS.
+
 ## [0.22.0] - 2027-01-01 — an icon for each program
 
 ### Added

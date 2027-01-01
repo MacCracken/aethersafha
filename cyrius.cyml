@@ -115,5 +115,5 @@ modules = ["dist/sadish.cyr"]
 [deps.rekhachitra]
 git = "https://github.com/MacCracken/rekhachitra.git"
 # path = "../rekhachitra"
-tag = "0.1.1"
+tag = "0.1.2"
 modules = ["dist/rekhachitra.cyr", "dist/rekhachitra-icons.cyr"]

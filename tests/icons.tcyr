@@ -205,7 +205,7 @@ fn t_order(): i64 {
         }
         i = i + 1;
     }
-    assert_eq(n, 22, "twenty-two");
+    assert_eq(n, 23, "twenty-three");
     assert_eq(ico_set("folder"), 0, "the ones for files are no program's");
     assert_eq(ico_set("../programs/puka") | ico_set(&long) | ico_set(""), 0, "nor is any other name");
     # ⭐ DOOM's program is /usr/bin/doom, and the set has it by its project's name. These are the lines of its recipe in
