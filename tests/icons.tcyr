@@ -232,8 +232,8 @@ fn t_order(): i64 {
     ti_write("/apps/two.desktop", "[Desktop Entry]\nName=Two\nExec=crab --two\n");
     assert_eq(ti_is(ti_open(), ti_set("thoth")) & (lnch_count() == 1), 1,
       "a second file without an icon leaves the first one's");
-    ti_write("/apps/two.desktop", "[Desktop Entry]\nName=Two\nExec=crab --two\nIcon=salai\n");
-    assert_eq(ti_is(ti_open(), ti_set("salai")), 1, "  and the last one that names an icon counts");
+    ti_write("/apps/two.desktop", "[Desktop Entry]\nName=Two\nExec=crab --two\nIcon=tanur\n");
+    assert_eq(ti_is(ti_open(), ti_set("tanur")), 1, "  and the last one that names an icon counts");
     xunlink(ti_at("/apps/two.desktop"));
     # The desktop's own row of a program that is installed as well, and then is not any more.
     lnch_reset();
