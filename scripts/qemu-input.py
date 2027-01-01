@@ -13,6 +13,8 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `drag`    — two focus_clients and a USB mouse; the focused window is dragged by its titlebar,
     then pressed on its left edge (0.17.4: pointer routing moved to src/route.cyr). Then its left edge is held once more,
     and Ctrl+F5 comes while the button is down: it is maximized and stays so. Through 0.19.8 the next motion undid that.
+    Over each edge the pointer shows which way it goes, and with an edge held it does so wherever it is. Through 0.20.0 it was
+    the arrow there. Then it stands still on the bare background, and its edge is what one layer makes of it.
   scenario `silent`  — a focus_client, a `silent_client` (-D AE_SILENT: connects, sends nothing) and a
     `stall_client` (-D AE_STALL: sends CREATE_SURFACE, then nothing). The desktop must keep running: a
     Ctrl+Tab while they are connected is handled, both are disconnected at the 10 s handshake budget (the
@@ -35,7 +37,9 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
   scenario `launcher` — two focus_clients and a USB mouse. The mark in the corner, a click beside it, a program, a window, the
     theme and quitting, each found by typing. Through 0.19.5 it listed programs only, by the arrow keys.
   scenario `settings` — two focus_clients. Ctrl+F3 and quit; the desktop is started again and is in that theme. Then its
-    settings file is edited while it runs: another theme, a line that is wrong, and one that is right.
+    settings file is edited while it runs: another theme, a line that is wrong, and one that is right. Then the pointer, which
+    stands still in the middle: the other arrow, a wrong line, the first one, and the line taken out, each in another theme's
+    colours and compared pixel by pixel.
   scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
     Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
   scenario `super`   — two clip_clients, which log every key they get. A tap of either Super key opens the launcher and the next
@@ -294,34 +298,62 @@ def find_text(img, font, text, top, x0=0, more=0):
     return None
 
 
-# The pointers of src/cursor.cyr: the fill, row by row as bits with column 0 first, and the hotspot. The outline is
-# every pixel beside the fill, and for the arrow its tip.
+# ⭐ THE POINTERS ARE READ OUT OF src/pointers.cyr, and the colours out of the library that the desktop has them from, so
+# that there is no second copy of either here.
 def pointer_art():
-    arrow = [[x for x in range(1, 10) if (2 <= y <= 13 and x <= (y + 1) // 2) or (14 <= y <= 17 and x <= 18 - y)
-              or (14 <= y <= 18 and 5 <= x <= 7)] for y in range(20)]
-    hand = [[x for x in range(12) if row >> x & 1] for row in
-            (0, 0x30, 0x30, 0x30, 0x30, 0x30, 0x1F0, 0x7F2, 0x7F6, 0x7FE, 0x7FC, 0x7FC, 0x7F8, 0x3F8, 0x3F0, 0x3F0, 0)]
-    art = {}
-    for name, rows, hot in (("arrow", arrow, (0, 0)), ("hand", hand, (4, 1))):
-        fill = {(x, y) for y, r in enumerate(rows) for x in r}
-        line = {(x + i, y + j) for x, y in fill for i in (-1, 0, 1) for j in (-1, 0, 1)} - fill
-        if name == "arrow":
-            line.add((0, 0))
-        art[name] = ({(x - hot[0], y - hot[1]) for x, y in fill}, {(x - hot[0], y - hot[1]) for x, y in line})
-    return art
+    """name -> (the body's coverage, the rim's, the hotspot). A coverage is a digit a pixel, 0 to 15, by (x, y)."""
+    src = open("src/pointers.cyr").read()
+    num = {k: int(v) for k, v in re.findall(r"(PTR_\w+) = (\d+);", src)}
+    wide, art = num["PTR_W"], {}
+    for name, what, text in re.findall(r"var PTR_(\w+)_(BODY|RIM) = ([^;]*);", src):
+        digits = "".join(re.findall(r'"([0-9a-f]*)"', text))
+        if len(digits) != wide * num["PTR_H"]:
+            raise RuntimeError("src/pointers.cyr: %s %s has %d digits" % (name, what, len(digits)))
+        art.setdefault(name.lower(), {})[what] = {(i % wide, i // wide): int(c, 16) for i, c in enumerate(digits)}
+    return {n: (a["BODY"], a["RIM"], (num["PTR_%s_X" % n.upper()], num["PTR_%s_Y" % n.upper()])) for n, a in art.items()}
 
 
-def pointer_at(img, x, y):
-    """Which pointer stands at (x, y): its name, or None."""
+def pointer_colours(theme):
+    """The body's colour and the rim's in `theme`: its ink, and its background or, on a light one, a window's colour."""
+    m = re.search(r'rupa_theme_new\("%s", ([01]),\s*0x(\w{6}), 0x(\w{6}), 0x(\w{6}), 0x(\w{6}),\s*0x(\w{6})' % re.escape(theme),
+                  open("lib/rupa.cyr").read())
+    dark, bg, _, widget, _, ink = m.groups()
+    return bytes.fromhex(ink), bytes.fromhex(bg if dark == "1" else widget)
+
+
+def blended(over, colour, cov):
+    return [(o * (15 - cov) + c * cov) / 15 for o, c in zip(over, colour)]
+
+
+def pointer_off(img, x, y, name, theme, ground=None):
+    """How many pixels are not those of the pointer `name` standing at (x, y), and how many were looked at. ⭐ Under any part of
+    the body the rim is whole, so those pixels are known whatever lies under them. Those with a part of the rim alone need the
+    colour of the `ground`, and are looked at only when it is given."""
     w, h, px = img
+    body, rim, hot = pointer_art()[name]
+    ink, edge = pointer_colours(theme)
+    off = seen = 0
+    for p, r in rim.items():
+        sx, sy = x - hot[0] + p[0], y - hot[1] + p[1]
+        if not (0 <= sx < w and 0 <= sy < h) or (r < 15 and ground is None):
+            continue
+        want = blended(blended(ground or edge, edge, r), ink, body[p])
+        seen += 1
+        off += any(abs(a - b) > 1 for a, b in zip(px[3 * (sy * w + sx):][:3], want))
+    return off, seen
 
-    def at(p):
-        i = 3 * ((y + p[1]) * w + x + p[0])
-        return px[i:i + 3]
-    for name, (fill, line) in pointer_art().items():
-        if all(at(p) == b"\xff\xff\xff" for p in fill) and all(at(p) == b"\0\0\0" for p in line):
-            return name
-    return None
+
+def pointer_at(img, x, y, theme="mudra-dark"):
+    """Which pointer stands at (x, y): its name, or None."""
+    names = [n for n in pointer_art() for off, seen in [pointer_off(img, x, y, n, theme)] if off == 0 and seen > 40]
+    return "+".join(names) or None
+
+
+def ground_at(img, x, y):
+    """The one colour around the place of a pointer at (x, y), or None when there are more."""
+    w, _, px = img
+    ring = {px[3 * ((y + j) * w + x + i):][:3] for i in range(-14, 26) for j in range(-14, 28) if i in (-14, 25) or j in (-14, 27)}
+    return tuple(ring.pop()) if len(ring) == 1 else None
 
 
 def montage(shots, path):
@@ -423,6 +455,39 @@ def main():
 
         def img_w():
             return read_ppm(shots[0])[0] if shots and shots[0] else 0
+
+        # ⚠ NOT ONE PICTURE SOME TIME AFTER THE MOVE: on a busy machine the pointer is not there yet. Pictures are taken for
+        # up to `secs`, until one has a pointer at the place, and the last is judged.
+        def peek(name, x, y, theme="mudra-dark", secs=10):
+            """Which pointer stands at (x, y), and the picture that says so, which is looked at for nothing else."""
+            p = os.path.join(outdir, name + ".ppm")
+            end = time.time() + secs
+            while True:
+                try:
+                    img = read_ppm(p) if qmp.dump(p) else None
+                except OSError:
+                    return None, None
+                got = pointer_at(img, x, y, theme) if img else None
+                if got or time.time() > end:
+                    return got, img
+                time.sleep(0.2)
+
+        # ⛔ WAITING IS NOT ENOUGH FOR A MOVE OF ITS OWN. The mouse reports at most 127 px at a time, so HOME is 32 reports, and a
+        # move that comes before the last of them is added to the rest: the pointer stops short of the place, or stays in the
+        # corner. A pointer that does not come is sent again, with more time in the corner.
+        def aim(name, x, y, theme="mudra-dark"):
+            """The pointer goes to (x, y), by way of the corner. -> as `peek`."""
+            for wait in (0.5, 1.5, 4.0):
+                try:
+                    qmp.rel(HOME, HOME)
+                    time.sleep(wait)
+                    qmp.rel(x, y)
+                except OSError:
+                    return None, None
+                got, img = peek(name, x, y, theme, 1 + 2 * wait)
+                if got:
+                    break
+            return got, img
 
         def gesture(x, y, dx, dy):
             # From the parked cursor to (x, y): press, move by (dx, dy), release, and park it again.
@@ -656,6 +721,7 @@ def main():
                 time.sleep(0.1)
             time.sleep(1.5)
             shot("2-gone")
+        over = {}
         if scenario == "drag":
             # ⭐ AIM FROM THE PICTURE. The focused client's bright border is its content rect, so its
             # titlebar is the 30 rows above it and its left strip the first columns of it.
@@ -665,12 +731,37 @@ def main():
                 shot("2-dragged")
                 box2 = bbox(read_ppm(shots[1]), BRIGHT) if shots[1] else None
                 if box2:
+                    # ⭐ OVER EACH EDGE THE POINTER SAYS WHICH WAY IT GOES, and over the title bar and the content it does not. The
+                    # client's picture is as large as its window here, so its edges are the window's.
+                    mid = (box2[0] + box2[2]) // 2
+                    for what, x, y in (("left", box2[0] + 2, box2[1] + 60), ("right", box2[2] - 2, box2[1] + 60), ("below", mid, box2[3] - 2),
+                                       ("below-left", box2[0] + 2, box2[3] - 2), ("below-right", box2[2] - 2, box2[3] - 2),
+                                       ("title", mid, box2[1] - 15), ("content", mid, box2[1] + 60)):
+                        over[what] = aim("2-over-" + what, x, y)[0]
+                    # ⛔ ON THE BARE BACKGROUND, WHICH NO FRAME PAINTS AGAIN, and in a light theme: there the rim is not the
+                    # background's colour, and blended over itself in each of these frames it would be harder than once.
+                    for _ in range(2):
+                        qmp.chord("ctrl", "f3")
+                        time.sleep(0.6)
+                    aim("2-on-the-background", 60, 700, "mudra-light")
+                    time.sleep(2.0)
+                    got, im = peek("2-on-the-background", 60, 700, "mudra-light")
+                    g = ground_at(im, 60, 700) if im else None
+                    over["bare"] = (got, g, pointer_off(im, 60, 700, "arrow", "mudra-light", g) if g else None)
+                    qmp.rel(HOME, HOME)
+                    for _ in range(2):
+                        qmp.chord("ctrl", "f3")
+                        time.sleep(0.6)
                     gesture(box2[0] + 2, box2[1] + 80, LEFT_DX, 0)
                     shot("3-left-edge")
                 box3 = bbox(read_ppm(shots[2]), BRIGHT) if len(shots) > 2 and shots[2] else None
                 if box3:
-                    for step in ((qmp.rel, box3[0] + 2, box3[1] + 80), (qmp.btn, True), (qmp.rel, -20, 0),
-                                 (qmp.chord, "ctrl", "f5"), (qmp.rel, -20, 0)):
+                    aim("4-taken", box3[0] + 2, box3[1] + 80)
+                    for step in ((qmp.btn, True), (qmp.rel, -20, 250)):
+                        step[0](*step[1:])
+                        time.sleep(0.8)
+                    over["held"] = peek("4-held", box3[0] - 18, box3[1] + 330)[0]   # far below the window
+                    for step in ((qmp.chord, "ctrl", "f5"), (qmp.rel, -20, 0)):
                         step[0](*step[1:])
                         time.sleep(0.8)
                     shot("4-maximized-held")
@@ -804,6 +895,14 @@ def main():
                 edit(text)
                 shot(name)
                 grounds.append(ground())
+            # ⭐ THE POINTER, which stands still in the middle of the screen through all of this.
+            for name, text in (("6a-mark", '# mine|theme = "shanta-light"|pointer = "mark"'),
+                               ("6b-wrong-pointer", '# mine|theme = "mudra-dark"|pointer = "hand"'),
+                               ("6c-arrow", '# mine|theme = "mudra-light"|pointer = "arrow"'),
+                               ("6d-mark-again", '# mine|theme = "shanta-dark"|pointer = "mark"'),
+                               ("6e-taken-out", '# mine|theme = "shanta-light"   # best')):
+                edit(text)
+                shot(name)
             qmp.chord("ctrl", "f3")
             time.sleep(2.8)                           # and here it is written by itself
             shot("7-ctrl-f3")
@@ -901,7 +1000,7 @@ def main():
     elif scenario == "settings":
         flat = full.replace("\r", "")
         kept = re.findall(r"  /\.aethersafha/config\.cyml = ((?:.*\n)*?)qemu_init:", flat)
-        if not all(shots) or len(shots) != 7:
+        if not all(shots) or len(shots) != 12:
             check(False, "every screendump was taken (the guest died mid-run)")
         else:
             check(len(set(grounds[i] for i in (0, 1, 3, 5))) == 4, "four themes, and the panel shows which: %s" % (grounds,))
@@ -918,6 +1017,23 @@ def main():
             check(grounds[6] not in (grounds[5], grounds[4]), "Ctrl+F3 again")
             check(len(kept) == 2 and re.fullmatch(r'# mine\ntheme = "mudra-dark"   # best\n', kept[1]) is not None,
                   "  is written into the file as it stands, comments and all: %r" % (kept[1] if len(kept) == 2 else kept))
+            check('There is no pointer "hand".' in flat, "  a pointer that there is none of is named in the log")
+            mid = (w // 2, img[0][1] // 2)
+            for i, name, theme, what in (
+                    (0, "arrow", "mudra-dark", "with no word of it the pointer is the arrow"),
+                    (1, "arrow", "shanta-dark", "  Ctrl+F3: it is in the new theme's colours, and nobody moved it"),
+                    (5, "arrow", "shanta-light", "  and in a light one's"),
+                    (6, "mark", "shanta-light", 'pointer = "mark" while the desktop runs: the other arrow'),
+                    (7, "mark", "mudra-dark", "  a wrong line changes nothing of it, and the theme in the line before it counts"),
+                    (8, "arrow", "mudra-light", 'pointer = "arrow": the first one'),
+                    (9, "mark", "shanta-dark", "  and the other again"),
+                    (10, "arrow", "shanta-light", "  the line is taken out: the first one"),
+                    (11, "arrow", "mudra-dark", "  and Ctrl+F3 once more")):
+                got = pointer_at(img[i], mid[0], mid[1], theme)
+                # ⛔ Its edge too: blended over itself it would be darker than one layer over the ground makes it.
+                g = ground_at(img[i], *mid)
+                off, seen = pointer_off(img[i], mid[0], mid[1], name, theme, g) if g else (None, 0)
+                check(got == name and off == 0 and seen == 624, "%s (%s in %s, %s of %d pixels off)" % (what, got, theme, off, seen))
             check(flat.count("qemu_init: aethersafha exit 0") == 1 and not killed, "both ended with exit 0")
         montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "launcher":
@@ -1018,6 +1134,13 @@ def main():
                   "left (%.0f%% match)" % (-LEFT_DX, 100 * moved))
         else:
             check(False, "every screendump was taken (the guest died mid-run, or the window was not found)")
+        for what, name in (("left", "wide"), ("right", "wide"), ("below", "high"), ("below-left", "rise"), ("below-right", "fall")):
+            check(over.get(what) == name, "over the edge %s the pointer shows which way it goes (%s)" % (what, over.get(what)))
+        check(over.get("title") == "arrow" and over.get("content") == "arrow",
+              "  and over the title bar and the content it is the arrow (%s, %s)" % (over.get("title"), over.get("content")))
+        check(over.get("bare") == ("arrow", (0xEF, 0xEA, 0xDD), (0, 624)),
+              "on the bare background of a light theme, after two seconds: the arrow, its edge blended once (%s)" % (over.get("bare"),))
+        check(over.get("held") == "wide", "  with the left edge held it keeps its shape far away from it (%s)" % over.get("held"))
         d = bbox(img[3], BRIGHT) if len(img) > 3 and img[3] else None
         check(d is not None and d[:2] == (0, PANEL_H + TITLEBAR_H),
               "Ctrl+F5 with the left edge held maximized it, and the motion after that left it so (its content starts at %s)"
@@ -1211,7 +1334,7 @@ def main():
                   % pointer_at(img[3], at[0] + 200, at[1] + 80))
             check(pointer_at(img[4], at[0] + 200, at[1] - 15) == "arrow", "  and over its title bar the arrow (%s)"
                   % pointer_at(img[4], at[0] + 200, at[1] - 15))
-            hidden = {(at[1] + 80 + j) * img[5][0] + at[0] + 200 + i for i in range(-12, 13) for j in range(-12, 21)}
+            hidden = {(at[1] + 80 + j) * img[5][0] + at[0] + 200 + i for i in range(-12, 17) for j in range(-12, 25)}
             bare = img[5][2][3 * (min(hidden)):][:3]
             check(all(img[5][2][3 * i:3 * i + 3] == bare for i in hidden), "  hidden, there is none over its content")
             check(pointer_at(img[6], at[0] + 200, at[1] - 15) == "arrow", "  and still the arrow over its title bar (%s)"

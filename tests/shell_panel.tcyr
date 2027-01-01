@@ -174,7 +174,8 @@ fn t_said(): i64 {
                 elif (c == 48) { bare = bare + 1; if (got != ae_bhumi(rupa_theme_panel(mth))) { wrong = wrong + 1; } }
                 else {
                     between = between + 1;
-                    if ((got == ae_bhumi(rupa_theme_ink(mth))) || (got == ae_bhumi(rupa_theme_panel(mth)))) { wrong = wrong + 1; }
+                    if (c > 57) { c = c - 39; }
+                    if (got != rend_blend(ae_bhumi(rupa_theme_panel(mth)), ae_bhumi(rupa_theme_ink(mth)), (c - 48) * 17)) { wrong = wrong + 1; }
                 }
                 mx = mx + 1;
             }
@@ -186,6 +187,10 @@ fn t_said(): i64 {
         mt = mt + 1;
     }
     ae_theme_select(0);
+    # ⛔ The table of 65,536 entries is made anew when the coverage changes, which is at nearly every run of the mark: 76 ms.
+    rend_blend_utab(128);
+    panel_draw(bhumi_fb_new(640, 40), shell_new(), 0);
+    assert_eq(ae_bl_u_alpha, 128, "and the large table of the blend is not made again for it");
     # With the launcher up its place is the one that is open.
     var lfb = bhumi_fb_new(640, 40);
     lnch_openp();

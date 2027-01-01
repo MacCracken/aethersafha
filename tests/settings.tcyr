@@ -94,6 +94,23 @@ fn t_does(): i64 {
     t_start("utc-offset = \"-08:00\"\n");
     assert_eq(clk_is_here(), 1, "an offset");
     assert_eq(ae_clk_off, 0 - 28800, "  of eight hours");
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_ARROW, "a file without a word of the pointer: the first one");
+    t_start("pointer = \"mark\"\n");
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_MARK, "the pointer that is drawn after the mark");
+    assert_eq(cursor_art(), CursorArt.CUR_ART_MARK, "  is the arrow from then on");
+    t_start("pointer = \"arrow\"\n");
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_ARROW, "  and the other one again");
+    i = 0;
+    while (i < VIN_POINTERS) {
+        var k = vin_put(names, 0, "pointer = ");
+        k = vin_put_quoted(names, k, vin_pointer_name(i));
+        store8(names + k, 0);
+        t_start(names);
+        assert_eq(cursor_style(), i, names);
+        i = i + 1;
+    }
+    t_start(0);
+    assert_eq(cursor_style(), 0, "the file goes: the first one");
     var png = alloc(80);
     i = 0;
     while (i < strlen(T_PNG) / 2) {
@@ -143,6 +160,7 @@ fn t_says(): i64 {
     t_wrong("wallpaper = \"~/bad.png\"", 1, "\"~/bad.png\" is damaged.");
     t_wrong("theme = \"shanta-dark\"\ntheme = \"mudra-light\"\n", 2, "This says \"theme\" a second time.");
     assert_eq(ae_theme_index(), 1, "  and the first one counts");
+    t_wrong("pointer = \"hand\"\n", 1, "There is no pointer \"hand\".");
     t_wrong("a = \"x\"\nb = \"y\"\n", 1, "There is no setting \"a\".");
     # The first of two is the one that is told, also when it is found out later: a picture is looked at last.
     t_wrong("wallpaper = \"~/none.png\"\ntheme = \"x\"\n", 1, "\"~/none.png\" cannot be read.");
@@ -158,9 +176,21 @@ fn t_says(): i64 {
     assert_eq(ae_theme_index(), 2, "a wrong offset and picture");
     assert_eq(ae_clk_off, 10800, "  the offset stays");
     assert_eq(wp_image_width(), 1, "  the picture too");
+    # ⛔ The same of the pointer, while the desktop runs.
+    t_file("pointer = \"mark\"\ntheme = \"mudra-light\"\n");
+    stg_look(1);
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_MARK, "another pointer shows at once");
+    t_file("pointer = \"Mark\"\ntheme = \"shanta-dark\"\n");
+    stg_look(1);
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_MARK, "  a wrong one changes nothing");
+    assert_eq(ae_theme_index(), 1, "  and the line after it counts");
+    t_file("pointer = mark\n");
+    stg_look(1);
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_MARK, "  nor does one without quotes");
     # What is taken out is taken back.
     t_file("# nothing\n");
     stg_look(1);
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_ARROW, "an empty file: the first pointer");
     assert_eq(ae_theme_index(), 0, "an empty file: the first theme");
     assert_eq(clk_is_here(), 0, "  UTC");
     assert_eq(wp_tracking(), 1, "  no picture");

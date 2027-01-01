@@ -1,354 +1,316 @@
-# aethersafha — the pointer cursor's shape, clipping and bit layout.
+# aethersafha — the pointer's drawings, its clipping and the masks that are packed from it.
 #
-# ⭐ WHY THIS SUITE CAN EXIST AT ALL: `src/cursor.cyr` is pure — no syscall, no framebuffer, no font — so
-# the arrow's silhouette and its 1bpp packing are verifiable on the dev machine instead of by photographing
-# the operator's only box. Every previous cursor defect (a refused rect at the screen edge, a glyph drawn
-# into a buffer nothing blits) was found on iron because nothing here could reach it.
+# ⭐ WHY THIS SUITE CAN EXIST AT ALL: `src/cursor.cyr` is pure — no syscall, no framebuffer, no font — so every mask that
+# the graphics card is given is verifiable on the dev machine instead of by photographing the operator's only box. Every
+# previous cursor defect (a refused rect at the screen edge, a glyph drawn into a buffer nothing blits) was found on
+# iron because nothing here could reach it.
 #
-# ⭐ IT ALSO PRINTS THE ARROW. The shape is art, and art is reviewed by looking at it — `t_dump()` renders
-# the derived bitmap as ASCII so a human can see what changed when a bound moves. Asserting a silhouette
-# you have never looked at is how you end up with a provably-closed outline around the wrong shape.
+# The drawings are made by scripts/pointers.py. What is asked of them here is what the rest counts on: the rim lies under
+# the whole body, the pixel that points is drawn, and the sizing shapes are each other turned or mirrored. How they look
+# is for the eye, so each is printed.
 include "src/cursor.cyr"
 
-# Render the cursor as ASCII: 'o' outline, '#' fill, '.' transparent.
+var t_dst[1200];             # 9,600 bytes: a mask, and what must stay untouched behind it
+var t_vis: i64[4];
+
+fn t_body(x, y): i64 { return cursor_cov_at(CursorK.CUR_BODY, x, y); }
+fn t_rim(x, y): i64 { return cursor_cov_at(CursorK.CUR_RIM, x, y); }
+
+# The pointer as letters: '#' the body, '+' a part of it, 'o' the rim, '.' a part of that.
 fn t_dump(what): i64 {
     println(what);
+    var line[40];
     var y = 0;
     while (y < cursor_h()) {
-        var line = alloc(64);
         var x = 0;
         while (x < cursor_w()) {
-            var ch = 46;                                     # '.'
-            if (cursor_outline_at(x, y) == 1) { ch = 111; }   # 'o'
-            if (cursor_fill_at(x, y) == 1) { ch = 35; }       # '#'
-            store8(line + x, ch);
+            var ch = 32;
+            if (t_rim(x, y) > 0) { ch = 46; }
+            if (t_rim(x, y) >= 8) { ch = 111; }
+            if (t_body(x, y) > 0) { ch = 43; }
+            if (t_body(x, y) >= 8) { ch = 35; }
+            store8(&line + x, ch);
             x = x + 1;
         }
-        store8(line + cursor_w(), 0);
-        println(line);
+        store8(&line + cursor_w(), 0);
+        println(&line);
         y = y + 1;
     }
     return 0;
-}
-
-# Count set bits in a packed 1bpp buffer of `stride` x `rows`.
-fn t_popcount(buf, stride, rows): i64 {
-    var n = 0;
-    var i = 0;
-    while (i < stride * rows) {
-        var b = load8(buf + i);
-        var k = 0;
-        while (k < 8) {
-            if ((b & (1 << k)) != 0) { n = n + 1; }
-            k = k + 1;
-        }
-        i = i + 1;
-    }
-    return n;
-}
-
-fn t_layer_count(layer): i64 {
-    var n = 0;
-    var y = 0;
-    while (y < cursor_h()) {
-        var x = 0;
-        while (x < cursor_w()) {
-            if (cursor_layer_at(layer, x, y) == 1) { n = n + 1; }
-            x = x + 1;
-        }
-        y = y + 1;
-    }
-    return n;
-}
-
-fn main() {
-    alloc_init();
-    t_dump("cursor shape (o = outline/black, # = fill/white, . = transparent):");
-
-    # -----------------------------------------------------------------------
-    test_group("cursor — it is a POINTER, not a pixel");
-    # ⭐ The whole point of this cut. A `+` glyph was 8x16 with ~20 lit pixels and no direction; assert the
-    # arrow is a substantial, directional shape so a regression back to a token mark fails here.
-    assert_eq(cursor_w(), 10, "10 px wide");
-    assert_eq(cursor_h(), 20, "20 px tall");
-    assert_eq(t_gt(t_layer_count(CursorK.CUR_FILL), 45), 1, "the fill is a real body, not a mark");
-    assert_eq(t_gt(t_layer_count(CursorK.CUR_OUTLINE), 30), 1, "the outline is a real border");
-
-    # ⭐ DIRECTIONAL: the tip is at the hotspot and the shape widens away from it. A symmetric blob would
-    # pass a pixel count and fail this.
-    assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "without a word from anybody it is the arrow");
-    assert_eq(cursor_hot_x(), 0, "hotspot x is the bitmap origin");
-    assert_eq(cursor_hot_y(), 0, "hotspot y is the bitmap origin");
-    assert_eq(cursor_outline_at(0, 0), 1, "the hotspot pixel is the arrow's TIP, and it is drawn");
-    assert_eq(cursor_fill_at(1, 1), 0, "row 1 is tip outline, not interior");
-    assert_eq(cursor_fill_at(1, 2), 1, "interior begins at row 2");
-    # the head widens one column per row
-    # ⭐ THE LEADING EDGE IS 1 COLUMN PER 2 ROWS — assert the SLOPE, not just that fill exists. A 45deg
-    # edge (the first, wedge-shaped cut) passes a pixel count and fails every pair below.
-    assert_eq(cursor_fill_at(2, 4), 1, "row 4 interior reaches x=2");
-    assert_eq(cursor_fill_at(3, 4), 0, "row 4 stops at x=2 -- 45deg would reach x=4");
-    assert_eq(cursor_fill_at(3, 6), 1, "row 6 reaches x=3");
-    assert_eq(cursor_fill_at(4, 6), 0, "row 6 stops at x=3");
-    assert_eq(cursor_fill_at(5, 9), 1, "row 9 reaches x=5");
-    assert_eq(cursor_fill_at(6, 9), 0, "row 9 stops at x=5 -- the staircase is regular");
-    assert_eq(cursor_fill_at(7, 13), 1, "head reaches its full 7 columns at row 13");
-
-    # -----------------------------------------------------------------------
-    test_group("cursor — the outline SEALS the fill (the derived-outline guarantee)");
-    # ⭐⭐ THE INVARIANT THE DERIVATION EXISTS FOR: no fill pixel may touch a transparent pixel, in any of
-    # the 8 directions. A hand-drawn outline breaks this with one typo and the symptom is the desktop
-    # showing through the arrow's edge — visible only on hardware.
-    var leaks = 0;
-    var y = 0;
-    while (y < cursor_h()) {
-        var x = 0;
-        while (x < cursor_w()) {
-            if (cursor_fill_at(x, y) == 1) {
-                var dy = 0 - 1;
-                while (dy <= 1) {
-                    var dx = 0 - 1;
-                    while (dx <= 1) {
-                        var nx = x + dx;
-                        var ny = y + dy;
-                        # A neighbour is safe if it is fill, or outline. Off-bitmap counts as a LEAK:
-                        # the arrow must not run off its own mask with an open edge.
-                        var ok = 0;
-                        if (cursor_fill_at(nx, ny) == 1) { ok = 1; }
-                        if (cursor_outline_at(nx, ny) == 1) { ok = 1; }
-                        if (ok == 0) { leaks = leaks + 1; }
-                        dx = dx + 1;
-                    }
-                    dy = dy + 1;
-                }
-            }
-            x = x + 1;
-        }
-        y = y + 1;
-    }
-    assert_eq(leaks, 0, "NO fill pixel touches a transparent pixel or the bitmap edge");
-
-    # Layers are disjoint — a pixel is one colour or the other, never both.
-    var both = 0;
-    y = 0;
-    while (y < cursor_h()) {
-        var x2 = 0;
-        while (x2 < cursor_w()) {
-            if (cursor_fill_at(x2, y) == 1) {
-                if (cursor_outline_at(x2, y) == 1) { both = both + 1; }
-            }
-            x2 = x2 + 1;
-        }
-        y = y + 1;
-    }
-    assert_eq(both, 0, "fill and outline never overlap");
-
-    # -----------------------------------------------------------------------
-    test_group("cursor — the notch, which is what makes it read as an arrow");
-    # At row 11 the lobe and tail are contiguous (one straight bottom edge); by row 13 they have separated
-    # and there is outline BETWEEN them. That separation is the arrow's tail joint.
-    assert_eq(cursor_fill_at(4, 14), 1, "row 14: lobe and tail are contiguous");
-    assert_eq(cursor_fill_at(5, 14), 1, "row 14: tail begins in the same run");
-    assert_eq(cursor_fill_at(4, 16), 0, "row 16: the lobe has narrowed away from x=4");
-    assert_eq(cursor_outline_at(4, 16), 1, "row 16: outline fills the notch between lobe and tail");
-    assert_eq(cursor_fill_at(6, 18), 1, "the tail reaches its last row");
-    assert_eq(cursor_fill_at(6, 19), 0, "and stops there");
-    assert_eq(cursor_outline_at(6, 19), 1, "with an outline cap below it");
-
-    # -----------------------------------------------------------------------
-    test_group("cursor — CLIPPING, so the hotspot reaches the last pixel");
-    var r = alloc(32);
-    # Fully on-surface, nowhere near an edge.
-    assert_eq(cursor_visible_rect(100, 100, 800, 600, r), 1, "interior placement is visible");
-    assert_eq(load64(r + 0), 100, "  vis x");
-    assert_eq(load64(r + 8), 100, "  vis y");
-    assert_eq(load64(r + 16), 10, "  full width");
-    assert_eq(load64(r + 24), 20, "  full height");
-
-    # ⭐⭐ THE CASE THAT COST AN IRON BURN: the hotspot on the very last pixel. `#92` would REFUSE the full
-    # rect; clipping sends a 1x1. Under the old clamp this position was unreachable at all.
-    assert_eq(cursor_visible_rect(799, 599, 800, 600, r), 1, "hotspot on the LAST pixel is still visible");
-    assert_eq(load64(r + 16), 1, "  clipped to 1 px wide");
-    assert_eq(load64(r + 24), 1, "  clipped to 1 px tall");
-    # Right edge only.
-    assert_eq(cursor_visible_rect(795, 100, 800, 600, r), 1, "near the right edge");
-    assert_eq(load64(r + 16), 5, "  width clipped to what remains");
-    assert_eq(load64(r + 24), 20, "  height untouched");
-    # Bottom edge only.
-    assert_eq(cursor_visible_rect(100, 590, 800, 600, r), 1, "near the bottom edge");
-    assert_eq(load64(r + 16), 10, "  width untouched");
-    assert_eq(load64(r + 24), 10, "  height clipped to what remains");
-    # Entirely off-surface -> emit nothing (never a zero-extent op, which #92 also refuses).
-    assert_eq(cursor_visible_rect(800, 100, 800, 600, r), 0, "one past the right edge is invisible");
-    assert_eq(cursor_visible_rect(100, 600, 800, 600, r), 0, "one past the bottom edge is invisible");
-    assert_eq(cursor_visible_rect(0 - 10, 100, 800, 600, r), 0, "fully off the left is invisible");
-    # Negative origin, partially visible — the pointer never goes negative today, but the packer must not
-    # produce a negative dstxy if it ever does.
-    assert_eq(cursor_visible_rect(0 - 4, 0 - 5, 800, 600, r), 1, "partially off the top-left is visible");
-    assert_eq(load64(r + 0), 0, "  vis x floored at 0");
-    assert_eq(load64(r + 8), 0, "  vis y floored at 0");
-    assert_eq(load64(r + 16), 6, "  width is what falls on-surface");
-    assert_eq(load64(r + 24), 15, "  height is what falls on-surface");
-
-    # -----------------------------------------------------------------------
-    test_group("cursor — 1bpp packing, MSB-first");
-    assert_eq(cursor_stride(10), 2, "10 px packs into 2 bytes per row");
-    assert_eq(cursor_stride(8), 1, "8 px is exactly 1 byte");
-    assert_eq(cursor_stride(1), 1, "1 px still needs a byte");
-    assert_eq(cursor_max_bytes(), 40, "worst case is 2 x 20 bytes");
-
-    var buf = alloc(256);
-    assert_eq(cursor_visible_rect(0, 0, 800, 600, r), 1, "unclipped for the packing checks");
-    var nb = cursor_pack(buf, CursorK.CUR_OUTLINE, 0, 0, r);
-    assert_eq(nb, 40, "packed the whole outline mask");
-    # ⭐ MSB-FIRST: the tip at bitmap (0,0) is outline, so row 0's first byte must have bit 7 set. If the
-    # packer were LSB-first this would be bit 0 and the arrow would render mirrored.
-    assert_eq((load8(buf + 0) & 0x80) != 0, 1, "row 0 bit 7 set -> leftmost pixel, MSB-first");
-    # The packed bit count must equal the layer's pixel count — nothing lost, nothing invented.
-    assert_eq(t_popcount(buf, 2, 20), t_layer_count(CursorK.CUR_OUTLINE), "outline bits == outline pixels");
-
-    var nf = cursor_pack(buf, CursorK.CUR_FILL, 0, 0, r);
-    assert_eq(nf, 40, "packed the whole fill mask");
-    assert_eq((load8(buf + 0) & 0x80) != 0, 0, "row 0 has no FILL pixel (the tip is outline)");
-    assert_eq(t_popcount(buf, 2, 20), t_layer_count(CursorK.CUR_FILL), "fill bits == fill pixels");
-
-    # ⭐ A CLIPPED PACK MUST PACK THE RIGHT SUB-IMAGE, not the top-left corner of the bitmap. Place the
-    # cursor so only its right half is on-surface: the packed rows must equal the bitmap's right half.
-    assert_eq(cursor_visible_rect(0 - 6, 0, 800, 600, r), 1, "left half off-surface");
-    assert_eq(load64(r + 16), 4, "  4 columns visible");
-    cursor_pack(buf, CursorK.CUR_FILL, 0 - 6, 0, r);
-    # visible column c corresponds to bitmap column c + 6
-    var mism = 0;
-    var rr = 0;
-    while (rr < 20) {
-        var cc = 0;
-        while (cc < 4) {
-            var packed = 0;
-            if ((load8(buf + rr * 1 + (cc / 8)) & (1 << (7 - (cc % 8)))) != 0) { packed = 1; }
-            if (packed != cursor_fill_at(cc + 6, rr)) { mism = mism + 1; }
-            cc = cc + 1;
-        }
-        rr = rr + 1;
-    }
-    assert_eq(mism, 0, "a clipped pack carries the correct sub-image, offset and all");
-
-    t_shapes(buf, r);
-    return assert_summary();
-}
-
-# How many fill pixels touch a transparent one or the bitmap's edge, in any of the 8 directions, and how many pixels are
-# both layers.
-fn t_leaks(): i64 {
-    var n = 0;
-    var y = 0;
-    while (y < cursor_h()) {
-        var x = 0;
-        while (x < cursor_w()) {
-            if (cursor_fill_at(x, y) == 1) {
-                if (cursor_outline_at(x, y) == 1) { n = n + 1; }
-                var i = 0;
-                while (i < 9) {
-                    var nx = x + i % 3 - 1;
-                    var ny = y + i / 3 - 1;
-                    if (cursor_fill_at(nx, ny) + cursor_outline_at(nx, ny) == 0) { n = n + 1; }
-                    i = i + 1;
-                }
-            }
-            x = x + 1;
-        }
-        y = y + 1;
-    }
-    return n;
-}
-
-# Outline pixels that touch no fill.
-fn t_loose(): i64 {
-    var n = 0;
-    var at = 0;
-    while (at < cursor_w() * cursor_h()) {
-        var x = at % cursor_w();
-        var y = at / cursor_w();
-        var near = 0;
-        var i = 0;
-        while (i < 9) { near = near + cursor_fill_at(x + i % 3 - 1, y + i / 3 - 1); i = i + 1; }
-        if ((cursor_outline_at(x, y) == 1) && (near == 0)) { n = n + 1; }
-        at = at + 1;
-    }
-    return n;
 }
 
 # Both layers, folded into one number that no other drawing has.
 fn t_sum(): i64 {
     var h = 0;
-    var y = 0;
-    while (y < 20) {
-        var x = 0;
-        while (x < 16) {
-            h = h * 31 + cursor_fill_at(x, y) + 2 * cursor_outline_at(x, y);
-            x = x + 1;
-        }
-        y = y + 1;
+    var i = 0;
+    while (i < PTR_W * PTR_H) {
+        h = h * 1000003 + t_body(i % PTR_W, i / PTR_W) * 16 + t_rim(i % PTR_W, i / PTR_W) + 1;
+        i = i + 1;
     }
     return h;
 }
 
-# One shape: its size, its hotspot, and everything that has to be true of any of them.
-fn t_shape(buf, r, shape, w, h, hx, hy, what): i64 {
-    cursor_set(shape);
+fn t_pick(shape, style): i64 { cursor_style_set(style); return cursor_set(shape); }
+
+var t_seen[8];
+# One drawing, and everything that has to be true of any of them.
+fn t_drawing(shape, style, art, what): i64 {
+    t_pick(shape, style);
     t_dump(what);
-    assert_eq(cursor_shape(), shape, what);
-    assert_eq(cursor_w(), w, "  its width");
-    assert_eq(cursor_h(), h, "  its height");
-    assert_eq(cursor_hot_x(), hx, "  the column of its hotspot");
-    assert_eq(cursor_hot_y(), hy, "  and the row");
-    assert_eq(cursor_fill_at(hx, hy) + cursor_outline_at(hx, hy), 1, "  which is drawn");
-    assert_eq(t_leaks(), 0, "  its outline is closed, and no fill lies on the edge of the bitmap");
-    assert_eq(t_loose(), shape == CursorShape.CUR_ARROW, "  and nothing else is drawn, but for the arrow's tip");
-    assert_eq(cursor_fill_at(0 - 1, 2) + cursor_fill_at(w, 2) + cursor_fill_at(3, h), 0, "  nothing outside of it");
-    var n = cursor_stride(w) * h;
-    assert_eq(n <= cursor_max_bytes(), 1, "  a packed mask of it fits the staging slot");
-    memset(buf, 0x5A, 64);
-    assert_eq(cursor_visible_rect(100, 100, 800, 600, r), 1, "  whole on the screen");
-    assert_eq(cursor_pack(buf, CursorK.CUR_FILL, 100, 100, r), n, "  it packs into that many bytes");
-    assert_eq(load8(buf + n), 0x5A, "  and not one more");
-    assert_eq(t_popcount(buf, cursor_stride(w), h), t_layer_count(CursorK.CUR_FILL), "  every pixel of the fill");
-    # ⛔ The pointer in the corner: the bitmap's own corner is then off the screen, up and to the left.
-    assert_eq(cursor_visible_rect(0 - hx, 0 - hy, 800, 600, r), 1, "  with the pointer on (0, 0)");
-    assert_eq(load64(r + 16), w - hx, "    what lies left of the hotspot is cut off");
-    assert_eq(load64(r + 24), h - hy, "    and what lies above it");
-    assert_eq(cursor_visible_rect(799 - hx, 599 - hy, 800, 600, r), 1, "  and on the last pixel");
-    return assert_eq(load64(r + 16), hx + 1, "    up to the hotspot and no further");
+    assert_eq(cursor_art(), art, what);
+    assert_eq((cursor_w() == PTR_W) & (cursor_h() == PTR_H), 1, "  its size");
+    assert_eq(strlen(cursor_digits(CursorK.CUR_RIM)), PTR_W * PTR_H, "  a digit for every pixel of the rim");
+    assert_eq(strlen(cursor_digits(CursorK.CUR_BODY)), PTR_W * PTR_H, "  and of the body");
+    var odd = 0;             # a digit that is none
+    var bare = 0;            # a pixel with some body and not all of the rim under it
+    var edge = 0;            # body on the drawing's own edge, where there is no room for a rim
+    var whole = 0;           # pixels that are all body
+    var part = 0;            # and in part, in either layer
+    var ring = 0;            # all rim and no body
+    var i = 0;
+    while (i < PTR_W * PTR_H) {
+        var x = i % PTR_W;
+        var y = i / PTR_W;
+        var b = t_body(x, y);
+        var r = t_rim(x, y);
+        if ((b < 0) || (b > 15) || (r < 0) || (r > 15)) { odd = odd + 1; }
+        if ((b > 0) && (r != 15)) { bare = bare + 1; }
+        if ((b > 0) && ((x == 0) || (y == 0) || (x == PTR_W - 1) || (y == PTR_H - 1))) { edge = edge + 1; }
+        if (b == 15) { whole = whole + 1; }
+        if (((b > 0) && (b < 15)) || ((r > 0) && (r < 15))) { part = part + 1; }
+        if ((r == 15) && (b == 0)) { ring = ring + 1; }
+        i = i + 1;
+    }
+    assert_eq(odd, 0, "  each digit from 0 to 15");
+    assert_eq(bare, 0, "  ⛔ under any part of the body the rim is whole, so no ground shows between the two");
+    assert_eq(edge, 0, "  no body on the edge of the drawing");
+    assert_gt(whole, 40, "  there is a body to it");
+    assert_gt(part, 60, "  its edges are smooth");
+    assert_gt(ring, 15, "  and there is a rim");
+    assert_gt(t_body(cursor_hot_x(), cursor_hot_y()), 7, "  the pixel that points is drawn");
+    assert_eq(cursor_cov_at(CursorK.CUR_RIM, 0 - 1, 5) + t_rim(PTR_W, 5) + t_rim(5, 0 - 1) + t_rim(5, PTR_H), 0, "  nothing outside of it");
+    var sum = t_sum();
+    var same = 0;
+    i = 0;
+    while (i < 8) {
+        if ((i != art) && (load64(&t_seen + i * 8) == sum)) { same = same + 1; }
+        i = i + 1;
+    }
+    assert_eq(same, 0, "  and no other one is the same");
+    store64(&t_seen + art * 8, sum);
+    return 0;
 }
 
-fn t_shapes(buf, r): i64 {
-    test_group("cursor — the text cursor, the hand, and none");
-    var arrow = t_sum();
-    t_shape(buf, r, CursorShape.CUR_ARROW, 10, 20, 0, 0, "the arrow");
-    t_shape(buf, r, CursorShape.CUR_TEXT, 7, 16, 3, 8, "the text cursor");
-    assert_eq(t_layer_count(CursorK.CUR_FILL), 12 + 8, "  a bar of 12 and two serifs of 4");
-    var text = t_sum();
-    t_shape(buf, r, CursorShape.CUR_HAND, 12, 17, 4, 1, "the hand");
-    assert_eq(cursor_fill_at(4, 1) + cursor_fill_at(5, 1), 2, "  its finger is two columns wide at the end");
-    assert_eq(cursor_fill_at(3, 1) + cursor_fill_at(6, 1), 0, "  and no wider");
-    assert_eq(t_gt(t_layer_count(CursorK.CUR_FILL), 80), 1, "  and there is a hand to it");
-    var hand = t_sum();
-    assert_eq((arrow != text) & (text != hand) & (hand != arrow), 1, "three shapes that are not the same");
+# An arrow's tip is its hotspot: no pixel that is half body lies above it or left of it.
+fn t_tip(what): i64 {
+    var beyond = 0;
+    var i = 0;
+    while (i < PTR_W * PTR_H) {
+        if (((i % PTR_W < cursor_hot_x()) || (i / PTR_W < cursor_hot_y())) && (t_body(i % PTR_W, i / PTR_W) >= 8)) { beyond = beyond + 1; }
+        i = i + 1;
+    }
+    return assert_eq(beyond, 0, what);
+}
+
+fn t_shapes(): i64 {
+    test_group("cursor — the drawings");
+    assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "without a word from anybody it is the arrow");
+    assert_eq(cursor_style(), CursorStyle.CUR_STYLE_ARROW, "  in its first style");
+    t_drawing(CursorShape.CUR_ARROW, 0, CursorArt.CUR_ART_ARROW, "the arrow");
+    t_tip("  ⛔ it points with its tip");
+    t_drawing(CursorShape.CUR_ARROW, 1, CursorArt.CUR_ART_MARK, "the arrow after the mark");
+    t_tip("  ⛔ and so does this one");
+    t_drawing(CursorShape.CUR_TEXT, 0, CursorArt.CUR_ART_TEXT, "the text cursor");
+    t_drawing(CursorShape.CUR_HAND, 0, CursorArt.CUR_ART_HAND, "the hand");
+    var above = 0;
+    var k = 0;
+    while (k < (cursor_hot_y() - 1) * PTR_W) { above = above + t_body(k % PTR_W, k / PTR_W); k = k + 1; }
+    assert_eq(above, 0, "  ⛔ it points with the end of its finger: that pixel is in the first two rows of it");
+    t_drawing(CursorShape.CUR_WIDE, 0, CursorArt.CUR_ART_WIDE, "left and right");
+    t_drawing(CursorShape.CUR_HIGH, 0, CursorArt.CUR_ART_HIGH, "up and down");
+    t_drawing(CursorShape.CUR_FALL, 0, CursorArt.CUR_ART_FALL, "top left to bottom right");
+    t_drawing(CursorShape.CUR_RISE, 0, CursorArt.CUR_ART_RISE, "bottom left to top right");
+    assert_eq(cursor_art(), CursorArt.CUR_ART_RISE, "eight of them");
+
+    # ⭐ The sizing shapes against each other, which a shape that points the wrong way does not pass. Their middle is at
+    # (12, 12.5), so column x has 23 - x across from it, and row y has 24 - y.
+    var off: i64[4];
+    memset(&off, 0, 32);
+    var i = 0;
+    while (i < 24 * 25) {
+        var x = i % 24;
+        var y = i / 24;
+        cursor_set(CursorShape.CUR_WIDE);
+        var wide = t_body(x, y);
+        if ((wide != t_body(23 - x, y)) || (wide != t_body(x, 24 - y))) { store64(&off, load64(&off) + 1); }
+        cursor_set(CursorShape.CUR_HIGH);
+        if (t_body(x, y) != t_body(23 - x, y)) { store64(&off + 8, load64(&off + 8) + 1); }
+        cursor_set(CursorShape.CUR_FALL);
+        var fall = t_body(x, y);
+        if (fall != t_body(23 - x, 24 - y)) { store64(&off + 16, load64(&off + 16) + 1); }
+        cursor_set(CursorShape.CUR_RISE);
+        if (fall != t_body(23 - x, y)) { store64(&off + 24, load64(&off + 24) + 1); }
+        i = i + 1;
+    }
+    assert_eq(load64(&off), 0, "left and right are each other's mirror, above and below too");
+    assert_eq(load64(&off + 8), 0, "up and down is as wide on the left as on the right");
+    assert_eq(load64(&off + 16), 0, "the falling one is itself when it is turned over");
+    assert_eq(load64(&off + 24), 0, "and the rising one is its mirror");
+    cursor_set(CursorShape.CUR_WIDE);
+    assert_eq((t_body(2, 12) >= 8) & (t_body(21, 12) >= 8) & (t_body(12, 2) == 0), 1, "left and right: that way and not the other");
+    cursor_set(CursorShape.CUR_HIGH);
+    assert_eq((t_body(12, 2) >= 8) & (t_body(12, 22) >= 8) & (t_body(2, 12) == 0), 1, "up and down: likewise");
+    cursor_set(CursorShape.CUR_FALL);
+    assert_eq((t_body(5, 5) >= 8) & (t_body(18, 19) >= 8) & (t_body(18, 5) == 0), 1, "the falling one goes from the top left to the bottom right");
+    cursor_set(CursorShape.CUR_RISE);
+    assert_eq((t_body(18, 5) >= 8) & (t_body(5, 19) >= 8) & (t_body(5, 5) == 0), 1, "the rising one from the bottom left to the top right");
+
+    test_group("cursor — the style is the arrow's alone");
+    var s = CursorShape.CUR_TEXT;
+    var told = 0;
+    while (s <= CursorShape.CUR_RISE) {
+        t_pick(s, 0);
+        var art = cursor_art();
+        t_pick(s, 1);
+        if (cursor_art() != art) { told = told + 1; }
+        s = s + 1;
+    }
+    assert_eq(told, 0, "no other shape looks different in the other style");
+    t_pick(CursorShape.CUR_ARROW, 2);
+    assert_eq(cursor_art(), CursorArt.CUR_ART_ARROW, "a style that is none is the first");
+    t_pick(CursorShape.CUR_ARROW, 0 - 1);
+    assert_eq(cursor_art(), CursorArt.CUR_ART_ARROW, "  also one below it");
+
+    test_group("cursor — none, and numbers that are no shape");
     cursor_set(CursorShape.CUR_NONE);
-    assert_eq(cursor_w() + cursor_h(), 0, "none has no size");
-    assert_eq(t_layer_count(CursorK.CUR_FILL) + t_layer_count(CursorK.CUR_OUTLINE), 0, "  and no pixel");
-    assert_eq(cursor_outline_at(0, 0), 0, "  not the arrow's tip either");
-    assert_eq(cursor_visible_rect(100, 100, 800, 600, r), 0, "  and is nowhere on the screen");
-    # Numbers that are no shape
-    cursor_set(4);
-    assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "a number behind the four is the arrow");
+    assert_eq(cursor_art(), CursorArt.CUR_ART_NONE, "none has no drawing");
+    assert_eq(cursor_w() + cursor_h() + cursor_hot_x() + cursor_hot_y(), 0, "  no size and no hotspot");
+    assert_eq(cursor_digits(CursorK.CUR_RIM) + cursor_digits(CursorK.CUR_BODY), 0, "  no digits");
+    assert_eq(t_rim(0, 0) + t_body(0, 0) + t_rim(2, 2), 0, "  and no pixel");
+    assert_eq(cursor_visible_rect(100, 100, 800, 600, &t_vis), 0, "  and is nowhere on the screen");
+    cursor_set(CursorShape.CUR_RISE + 1);
+    assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "a number behind the shapes is the arrow");
     cursor_set(CursorShape.CUR_HAND);
     cursor_set(0 - 1);
-    assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "  and so is one before them");
-    return assert_eq(t_sum(), arrow, "the arrow is pixel for pixel what it was before the others were drawn");
+    return assert_eq(cursor_shape(), CursorShape.CUR_ARROW, "  and so is one before them");
 }
 
-fn t_gt(a, b): i64 {
-    if (a > b) { return 1; }
+fn t_vis_is(x, y, w, h, what): i64 {
+    var ok = (load64(&t_vis) == x) & (load64(&t_vis + 8) == y) & (load64(&t_vis + 16) == w) & (load64(&t_vis + 24) == h);
+    return assert_eq(ok, 1, what);
+}
+
+fn t_clips(): i64 {
+    test_group("cursor — CLIPPING, so the hotspot reaches the last pixel");
+    t_pick(CursorShape.CUR_ARROW, 0);
+    assert_eq(cursor_visible_rect(100, 100, 800, 600, &t_vis), 1, "away from the edges");
+    t_vis_is(100, 100, PTR_W, PTR_H, "  the whole of it");
+    # Right and bottom edge only.
+    assert_eq(cursor_visible_rect(795, 100, 800, 600, &t_vis), 1, "near the right edge");
+    t_vis_is(795, 100, 5, PTR_H, "  the width is cut to what remains");
+    assert_eq(cursor_visible_rect(100, 590, 800, 600, &t_vis), 1, "near the bottom edge");
+    t_vis_is(100, 590, PTR_W, 10, "  the height is");
+    # Entirely off-surface -> emit nothing (never a zero-extent op, which #92 also refuses).
+    assert_eq(cursor_visible_rect(800, 100, 800, 600, &t_vis), 0, "one past the right edge is invisible");
+    assert_eq(cursor_visible_rect(100, 600, 800, 600, &t_vis), 0, "one past the bottom edge is invisible");
+    assert_eq(cursor_visible_rect(0 - PTR_W, 100, 800, 600, &t_vis), 0, "off the left edge");
+    assert_eq(cursor_visible_rect(100, 0 - PTR_H, 800, 600, &t_vis), 0, "  and the top one");
+    # ⭐⭐ THE CASE THAT COST AN IRON BURN: the hotspot on the very first and the very last pixel, whatever the shape.
+    # `#92` would REFUSE the full rect. Every one of them has drawing on both sides of its hotspot.
+    var art = 0;
+    while (art < 8) {
+        t_pick_art(art);
+        var hx = cursor_hot_x();
+        var hy = cursor_hot_y();
+        assert_eq(cursor_visible_rect(0 - hx, 0 - hy, 800, 600, &t_vis), 1, "the pointer on (0, 0)");
+        t_vis_is(0, 0, PTR_W - hx, PTR_H - hy, "  what lies left of the hotspot and above it is cut off");
+        assert_eq(cursor_visible_rect(799 - hx, 599 - hy, 800, 600, &t_vis), 1, "  and on the last pixel");
+        t_vis_is(799 - hx, 599 - hy, hx + 1, hy + 1, "  up to the hotspot and no further");
+        art = art + 1;
+    }
     return 0;
+}
+
+# The drawing `art`, by way of the shape and the style.
+fn t_pick_art(art): i64 {
+    if (art == CursorArt.CUR_ART_ARROW) { return t_pick(CursorShape.CUR_ARROW, 0); }
+    if (art == CursorArt.CUR_ART_MARK) { return t_pick(CursorShape.CUR_ARROW, 1); }
+    if (art == CursorArt.CUR_ART_TEXT) { return t_pick(CursorShape.CUR_TEXT, 1); }
+    if (art == CursorArt.CUR_ART_HAND) { return t_pick(CursorShape.CUR_HAND, 1); }
+    return t_pick(CursorShape.CUR_WIDE + art - CursorArt.CUR_ART_WIDE, 1);
+}
+
+# Both masks of `layer` with the drawing's corner at (`cx`, `cy`) on a 60 x 50 screen, each pixel against the drawing.
+# -> what is wrong with them.
+fn t_packed(layer, cx, cy): i64 {
+    if (cursor_visible_rect(cx, cy, 60, 50, &t_vis) == 0) { return 0; }
+    var vx = load64(&t_vis);
+    var vy = load64(&t_vis + 8);
+    var vw = load64(&t_vis + 16);
+    var vh = load64(&t_vis + 24);
+    var bad = 0;
+    memset(&t_dst, 0x5A, 800);
+    if (cursor_pack_cov(&t_dst, layer, cx, cy, &t_vis) != vw * vh) { bad = bad + 1; }
+    if (vw * vh > cursor_max_bytes()) { bad = bad + 1; }
+    if (load8(&t_dst + vw * vh) != 0x5A) { bad = bad + 1; }
+    var i = 0;
+    while (i < vw * vh) {
+        if (load8(&t_dst + i) != 17 * cursor_cov_at(layer, vx + i % vw - cx, vy + i / vw - cy)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    memset(&t_dst, 0x5A, 800);
+    var stride = (vw + 7) / 8;
+    if (cursor_pack_1bpp(&t_dst, layer, cx, cy, &t_vis) != stride * vh) { bad = bad + 1; }
+    if (load8(&t_dst + stride * vh) != 0x5A) { bad = bad + 1; }
+    i = 0;
+    while (i < stride * 8 * vh) {
+        # bit 7 is the leftmost pixel, and the bits behind the row's last pixel are 0
+        var bit = (load8(&t_dst + i / 8) >> (7 - i % 8)) & 1;
+        var x = i % (stride * 8);
+        var on = 0;
+        if (x < vw) { on = cursor_cov_at(layer, vx + x - cx, vy + i / (stride * 8) - cy) >= 8; }
+        if (bit != on) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn t_packs(): i64 {
+    test_group("cursor — the masks, a byte a pixel and a bit a pixel");
+    assert_eq(cursor_cov8(0), 0, "no coverage is 0");
+    assert_eq(cursor_cov8(15), 255, "⛔ and a whole pixel 255, or the body would let the ground through");
+    assert_eq(cursor_stride(8), 1, "8 px is exactly 1 byte");
+    assert_eq(cursor_stride(9), 2, "  and one more begins another");
+    assert_eq(cursor_max_bytes(), 624, "the largest mask: 24 x 26 at a byte each");
+    # ⭐ EVERY DRAWING AT EVERY PLACE ON A SMALL SCREEN, whole and cut at each of its edges. A cut mask has to be the right
+    # piece of the drawing, and not its top left corner.
+    var art = 0;
+    while (art < 8) {
+        t_pick_art(art);
+        assert_eq(cursor_art(), art, "the drawing by its number");
+        var bad = 0;
+        var cy = 0 - PTR_H;
+        while (cy <= 50) {
+            var cx = 0 - PTR_W;
+            while (cx <= 60) {
+                bad = bad + t_packed(CursorK.CUR_RIM, cx, cy) + t_packed(CursorK.CUR_BODY, cx, cy);
+                cx = cx + 7;
+            }
+            cy = cy + 5;
+        }
+        assert_eq(bad, 0, "  every pixel of both masks is the drawing's, wherever it stands");
+        art = art + 1;
+    }
+    t_pick(CursorShape.CUR_ARROW, 0);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_shapes();
+    t_clips();
+    t_packs();
+    return assert_summary();
 }
 
 var ec = main();

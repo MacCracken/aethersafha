@@ -832,12 +832,9 @@ fn ae_gpu_frame_plan(comp, fb): i64 {
 # renders washed out, silently. Only surfaces that set SETU_SURF_PREMULTIPLIED reach here; sadish's
 # sd_premul() is the sanctioned producer.
 #
-# ⚠ THERE IS NO CYRIUS WRAPPER FOR #92. The band's wrappers stop at `sys_gpu_caps` (#89) — 6.4.71 has no
-# `sys_gpu_shader_op`, and cyrius is hands-off here. A raw `syscall(92, ...)` behind the existing
-# CYRIUS_TARGET_AGNOS gate is the sanctioned in-house idiom; agnos's own /bin/gpublend does exactly this.
-# ⚠ LINUX COLLISION: #92 is `chown(path, uid, gid)` there, and arg1 is a real user VA the kernel would read
-# as a path — a METADATA WRITE if it ever resolved. The `#ifdef` around this file's call sites is the only
-# barrier, which is why the raw syscall lives here and not in a shared helper.
+# ⛔ THROUGH THE STDLIB'S WRAPPER, NEVER BY ITS NUMBER. #92 is `chown(path, uid, gid)` on Linux, and arg1 is a real user
+# VA the kernel would read as a path — a METADATA WRITE if it ever resolved. `sys_gpu_shader_op` is there for agnos alone,
+# and tests/played_gpu.cyr can put a played card behind it.
 #
 # The descriptor is ONE 64-byte op record. Every dword the op does not define MUST be zero — the kernel
 # REJECTS a non-zero reserved field rather than ignoring it, which is what keeps today's unused dwords safe
@@ -851,7 +848,7 @@ fn ae_gpu_blend_rect(bid, wh, dstxy): i64 {
     store32(&d + 8, bid);                       # src_id — the GPU-visible shm slot (#86)
     store32(&d + 16, wh);                       # (h << 16) | w
     store32(&d + 20, dstxy);                    # (dy << 16) | dx
-    return syscall(92, &d, 64);                 # 0 = ok; -((idx<<8)|reason) names the failing op
+    return sys_gpu_shader_op(&d, 64);           # 0 = ok; -((idx<<8)|reason) names the failing op
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return 0 - 1;
@@ -885,7 +882,7 @@ fn ae_gpu_blend_rect_alpha(bid, wh, dstxy, alpha): i64 {
     store32(&d + 16, wh);                       # (h << 16) | w
     store32(&d + 20, dstxy);                    # (dy << 16) | dx
     store32(&d + 36, alpha & 0xFF);             # dword 9 — alpha, 0..255
-    return syscall(92, &d, 64);
+    return sys_gpu_shader_op(&d, 64);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return 0 - 1;
@@ -944,8 +941,12 @@ var ae_gpu_cov_fail  = 0;      # latched: no slot, no memory, or a refused write
 # advertises it. This is a capability READ regardless, because a compositor that assumes an op is a
 # compositor that discovers otherwise mid-frame.
 fn ae_gpu_cov_ok(): i64 {
-    if (ae_gpu_blend == 0) { return 0; }
     if (ae_gpu_cov_fail == 1) { return 0; }
+    return ae_gpu_cov_op();
+}
+# Will this kernel run op 0x02 at all? The pointer asks this: its mask is not in the slot that `ae_gpu_cov_fail` is about.
+fn ae_gpu_cov_op(): i64 {
+    if (ae_gpu_blend == 0) { return 0; }
     return ae_gpu_op_supported(ae_gpu_op_mask, 2);
 }
 
@@ -1042,7 +1043,7 @@ fn ae_gpu_blend_cov(mask_id, wh, dstxy, color): i64 {
     store32(&d + 16, wh);                       # (h << 16) | w
     store32(&d + 20, dstxy);                    # (dy << 16) | dx
     store32(&d + 36, color);                    # color0 — PREMULTIPLIED ARGB, A must be 255
-    return syscall(92, &d, 64);
+    return sys_gpu_shader_op(&d, 64);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return 0 - 1;
@@ -1165,7 +1166,7 @@ fn ae_gpu_glyph_rect(mask_id, wh, dstxy, color): i64 {
     store32(&d + 16, wh);                       # (h << 16) | w
     store32(&d + 20, dstxy);                    # (dy << 16) | dx
     store32(&d + 36, color);                    # color0 — painted where a mask bit is set
-    return syscall(92, &d, 64);
+    return sys_gpu_shader_op(&d, 64);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return 0 - 1;
@@ -1225,7 +1226,7 @@ fn ae_gpu_batch_recover(): i64 {
 # text to draw never created the slot. The cursor emit then saw `ae_gpu_glyph_slot == 0` and permanently
 # retired the pointer, on a desktop whose only fault was having nothing to caption. ⇒ The cursor needs the
 # slot on its OWN terms; it must not depend on some other layer having run first.
-# ⚠ Sized for the widest glyph run so the slot never has to grow; the cursor's mask is far smaller and is
+# ⚠ Sized for the widest glyph run so the slot never has to grow; the cursor's mask is smaller and is
 # checked against this capacity at its call site.
 fn ae_gpu_glyph_ensure_slot(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
@@ -1351,19 +1352,34 @@ var ae_gpu_cursor_seen = 0;     # first-occurrence log latch
 # Visible-rect scratch for the cursor emit. MODULE scope => 4 x u64 = 32 bytes, reused every frame.
 var ae_cur_vr[4];
 
-# ⭐⭐ THE POINTER, AS TWO 1bpp MASKS THROUGH THE SAME op 0x03 — outline in black, then fill in white.
+# One layer of the pointer as the mask that this kernel gets, into `dst`: a byte a pixel for op 0x02 (`smooth` = 1), a bit
+# a pixel for op 0x03. -> its size in bytes. PURE, as is the next one: the emit below is compiled for agnos, and on a host
+# runs in tests/pointer_frames.tcyr alone.
+fn ae_gpu_cursor_mask(dst, smooth, layer, cx, cy, vis): i64 {
+    if (smooth == 1) { return cursor_pack_cov(dst, layer, cx, cy, vis); }
+    return cursor_pack_1bpp(dst, layer, cx, cy, vis);
+}
+# And its colour. ⚠ PREMULTIPLIED, WITH THE ALPHA AT 255, for op 0x02: a theme's colour has a 0 there, and the blend would
+# add the colour to the ground and take nothing of it away. Op 0x03 writes the word as it is, like a run of text.
+fn ae_gpu_cursor_colour(smooth, layer): i64 {
+    var col = ae_cursor_rim_colour();
+    if (layer == CursorK.CUR_BODY) { col = ae_cursor_body_colour(); }
+    if (smooth == 1) { return col | 0xFF000000; }
+    return col;
+}
+
+# ⭐⭐ THE POINTER, AS TWO MASKS: the rim, and the body over it. Each is op 0x02 BLEND_COV, which blends one colour by how
+# much of each pixel the mask covers, and that is the same blend as `render_cursor_cpu`. On a kernel that does not
+# advertise op 0x02 each is op 0x03, as the text is: a pixel that is covered by half or more is painted, and the edge has
+# steps.
 #
 # Called AFTER `ae_gpu_emit_text`, which is what makes the cursor top-most: op order is paint order, so the
 # last thing enqueued is the last thing composited. A cursor that goes under a titlebar caption is a cursor
 # you lose exactly when you are trying to click the titlebar.
-#
-# ⭐ OUTLINE FIRST, THEN FILL. The two masks are disjoint by construction (`tests/cursor.tcyr` asserts it),
-# so the order does not matter for correctness — but it does for a partial failure: if the second op is
-# refused, an outline with no fill still reads as a cursor, whereas a fill with no outline is an
-# unidentifiable white blob.
+# ⛔ RIM FIRST, THEN BODY. The rim covers the body's place as well, so the other way round there would be no body.
 #
 # ⛔ IT SHARES THE GLYPH SLOT, and that is safe only because it runs after the text drain has finished with
-# it. `#86` slots are scarce (16 system-wide, each a fixed 32 MB window) so a second slot for 40 bytes would
+# it. `#86` slots are scarce (16 system-wide, each a fixed 32 MB window) so a second slot for 624 bytes would
 # be indefensible — but this ordering dependency is real: moving this call above the text drain would have
 # the cursor's mask overwritten by the first caption.
 #
@@ -1396,10 +1412,9 @@ fn ae_gpu_emit_cursor(): i64 {
     # present that ever runs without a render would composite the cursor at a STALE position.
     ae_cursor_q_clear();
     # ⛔⛔ THE SLOT IS BORROWED FROM THE TEXT PATH, AND ITS CAPACITY IS NOT THIS FILE'S TO ASSUME. It is
-    # sized for the widest glyph run (`ae_text_bytes(AE_TEXT_CHARS)`); a cursor mask is `cursor_max_bytes()`.
-    # ⚠ 40 vs 1152 today — I asserted that in a COMMENT and checked it nowhere, which is exactly how a
-    # later resize of the text slot turns into an shm overrun with no failing test.
-    # [[feedback_audit_re_derive_dont_validate_comments]]
+    # sized for the widest glyph run (`ae_text_bytes(AE_TEXT_CHARS)`), and so is the buffer the mask is packed in; a
+    # cursor mask is `cursor_max_bytes()`. ⚠ Asked here, in every frame, because a later resize of the text slot or of
+    # the drawings would otherwise be an shm overrun with no failing test.
     if (cursor_max_bytes() > ae_text_bytes(AE_TEXT_CHARS)) {
         ae_cursor_gpu_disable();
         rend_cursor_unmark();
@@ -1420,14 +1435,12 @@ fn ae_gpu_emit_cursor(): i64 {
     var vh = load64(vr + 24);
     var wh = (vh << 16) | vw;
     var dstxy = (vy << 16) | vx;
+    var smooth = ae_gpu_cov_op();
     var emitted = 0;
-    var layer = CursorK.CUR_OUTLINE;
-    var pass = 0;
-    while (pass < 2) {
-        if (pass == 1) { layer = CursorK.CUR_FILL; }
-        var col = ae_cursor_line_colour();
-        if (pass == 1) { col = ae_cursor_fill_colour(); }
-        var nb = cursor_pack(ae_gpu_glyph_buf, layer, cx, cy, vr);
+    var layer = CursorK.CUR_RIM;
+    while (layer <= CursorK.CUR_BODY) {
+        var col = ae_gpu_cursor_colour(smooth, layer);
+        var nb = ae_gpu_cursor_mask(ae_gpu_glyph_buf, smooth, layer, cx, cy, vr);
         var wrc = sys_shm_write(ae_gpu_glyph_slot, ae_gpu_glyph_buf, nb);
         # ⛔ A FAILED WRITE USED TO SKIP THE PASS IN SILENCE — no log, no retirement, no change to
         # `emitted`. The slot can be refused for a recycled id or a bad range, and the pointer would then
@@ -1438,34 +1451,34 @@ fn ae_gpu_emit_cursor(): i64 {
             println("aethersafha: could not stage the cursor mask into its slot -- the pointer moves to the CPU");
             return emitted;
         }
-        if (wrc == 0) {
-            var rc = ae_gpu_glyph_rect(ae_gpu_glyph_slot, wh, dstxy, col);
-            if (rc == 0) { emitted = emitted + 1; }
-            else {
-                # An indeterminate prefix is already in the back buffer — the frame cannot be presented.
-                if (ae_gpu_err_is_batch(rc) == 1) { return 0 - 2; }
-                # ⛔ RETIRE THE GPU CURSOR, DO NOT JUST GIVE UP ON THIS FRAME. `render_cursor` queued
-                # instead of drawing, so without this the pointer is absent this frame AND every frame
-                # after it — the queue re-fills and the op refuses again. Retiring sends the next frame to
-                # `render_cursor_cpu`, which draws per-pixel and cannot be refused.
-                ae_cursor_gpu_disable();
-                # ⛔ AND UN-MARK THE POSITION. `render_cursor` already called `rend_cursor_mark_drawn` for
-                # this frame, but the cursor was NOT drawn — the op refused. With the position recorded as
-                # drawn, `rend_cursor_damage` sees no movement next frame and damages nothing, so a
-                # STATIONARY pointer stays invisible until the user happens to move it. Clearing the mark
-                # makes the next frame treat it as moved and repaint it.
-                rend_cursor_unmark();
-                println("aethersafha: #92 op 0x03 refused a cursor mask -- the pointer returns to the CPU");
-                return emitted;
-            }
+        var rc = 0;
+        if (smooth == 1) { rc = ae_gpu_blend_cov(ae_gpu_glyph_slot, wh, dstxy, col); }
+        else { rc = ae_gpu_glyph_rect(ae_gpu_glyph_slot, wh, dstxy, col); }
+        if (rc == 0) { emitted = emitted + 1; }
+        else {
+            # An indeterminate prefix is already in the back buffer — the frame cannot be presented.
+            if (ae_gpu_err_is_batch(rc) == 1) { return 0 - 2; }
+            # ⛔ RETIRE THE GPU CURSOR, DO NOT JUST GIVE UP ON THIS FRAME. `render_cursor` queued
+            # instead of drawing, so without this the pointer is absent this frame AND every frame
+            # after it — the queue re-fills and the op refuses again. Retiring sends the next frame to
+            # `render_cursor_cpu`, which draws per-pixel and cannot be refused.
+            ae_cursor_gpu_disable();
+            # ⛔ AND UN-MARK THE POSITION. `render_cursor` already called `rend_cursor_mark_drawn` for
+            # this frame, but the cursor was NOT drawn — the op refused. With the position recorded as
+            # drawn, `rend_cursor_damage` sees no movement next frame and damages nothing, so a
+            # STATIONARY pointer stays invisible until the user happens to move it. Clearing the mark
+            # makes the next frame treat it as moved and repaint it.
+            rend_cursor_unmark();
+            if (smooth == 1) { println("aethersafha: #92 op 0x02 refused a cursor mask -- the pointer returns to the CPU"); }
+            else { println("aethersafha: #92 op 0x03 refused a cursor mask -- the pointer returns to the CPU"); }
+            return emitted;
         }
-        pass = pass + 1;
+        layer = layer + 1;
     }
-    if (emitted > 0) {
-        if (ae_gpu_cursor_seen == 0) {
-            ae_gpu_cursor_seen = 1;
-            println("aethersafha: the pointer is a real arrow on the shader cores (two #92 op 0x03 masks)");
-        }
+    if (ae_gpu_cursor_seen == 0) {
+        ae_gpu_cursor_seen = 1;
+        if (smooth == 1) { println("aethersafha: the pointer is on the shader cores, blended (two #92 op 0x02 masks)"); }
+        else { println("aethersafha: the pointer is on the shader cores, with steps (two #92 op 0x03 masks)"); }
     }
     return emitted;
     #endif
@@ -1749,7 +1762,7 @@ fn ae_gpu_present_frame(comp, fb): i64 {
     if (ae_gpu_emit_layer(post_lo, ae_rect_top_n(), tpost_lo, ae_text_top_n()) == 0) { return 0; }
     if (ae_gpu_emit_layer(ae_rect_top_n(), ae_rect_count(), ae_text_top_n(), ae_text_count()) == 0) { return 0; }
 
-    # 2d. THE POINTER, LAST. Op order is paint order, so this is what makes the arrow top-most — over
+    # 2d. THE POINTER, LAST. Op order is paint order, so this is what makes it top-most — over
     #     chrome, over captions, over client surfaces. ⛔ It must stay AFTER the text drain for a second
     #     reason too: both share the one `#86` glyph staging slot, so emitting the cursor first would have
     #     its mask overwritten by the first caption packed after it.

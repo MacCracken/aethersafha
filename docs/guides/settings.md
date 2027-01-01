@@ -10,14 +10,18 @@ Or change it in a window: [settle](https://github.com/MacCracken/settle), "setti
 theme = "mudra-dark"            # mudra-dark, mudra-light, shanta-dark, shanta-light
 wallpaper = "~/picture.png"     # a PNG or a JPEG, up to 16 MB
 utc-offset = "-08:00"           # how far the clock here is from UTC: -08:00, +5:30, 2
+pointer = "arrow"               # arrow, or mark: an arrow that is drawn after the mark of AGNOS
 ```
 
 - **There is no file until it is needed.** Make it yourself, or press Ctrl+F3 to choose a theme, which writes it.
 - **A change shows within a second or two,** while the desktop runs. There is nothing to restart.
-- **A line you leave out, or one with nothing in its quotes, is as if it had never been:** the first theme, no wallpaper, a clock that says UTC.
+- **A line you leave out, or one with nothing in its quotes, is as if it had never been:** the first theme, no wallpaper, a clock that says UTC,
+  the plain arrow.
 - **A line that is wrong changes nothing.** A notice says which one it is and why, until you put it right. The other lines count.
 - **Ctrl+F3 changes the `theme` line and nothing else.** Your comments and the order stay. If the file is a link into a folder of
   dotfiles, the file there is written.
+- **The pointer has the theme's colours,** and another theme changes them with everything else. `pointer` is about the arrow alone: the
+  hand, the text cursor and the shapes over a window's edges are the same with both.
 - `--wallpaper` and `--utc-offset` on the command line stand over the file for that run.
 - ⚠ The offset is a number and no time zone. Where the clocks change in spring and autumn, change it here.
 

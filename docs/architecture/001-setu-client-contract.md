@@ -175,8 +175,13 @@ ahead of the first ATTACH the window opens with it. It is on the screen in the f
 **The pointer.** `SETU_CURSOR(id, shape)` (`setu_client_set_cursor`, `cyl_set_cursor`): the arrow `0`, the text cursor `1`, the hand `2`, none `3`; any other
 number is the arrow (`route_cursor`, `src/route.cyr`).
 
-- **It counts over the window's own content and nowhere else.** Over the title bar, the grips, the panel, another window, while the launcher or the
-  Leave panel is open, and while a window is dragged, it is the arrow.
+- **It counts over the window's own content and nowhere else.** Over the title bar, the panel, another window, while the launcher or the
+  Leave panel is open, and while a window is moved, it is the arrow.
+- **The outermost 6 px of the window on the left, on the right and below are the desktop's** (`RESIZE_M`), though they lie over the content: a press there
+  sizes the window and never reaches the client. Since 0.21.0 the pointer shows that there, left and right, up and down or aslant, and keeps the shape
+  while the edge is held. ⛔ These shapes have no number here. A client that asks for 4 or more gets the arrow.
+- **Which arrow it is, and its colours, are the person's** (since 0.21.0): the arrow chosen in the settings, in the colours of the theme, and the text cursor and the
+  hand in those colours too. A client is told of neither.
 - With the left button held since a press on the content the shape goes along wherever the pointer goes, but for none: hidden it is over the
   content alone.
 - It ends with its client, so one that crashed with the pointer hidden gives it back.

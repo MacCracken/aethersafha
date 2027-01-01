@@ -1,0 +1,388 @@
+# The pointer, from one frame to the next: what is on the screen after every frame of a desktop that lives, whoever draws it.
+#
+# ⛔ A BLENDED POINTER THAT IS DRAWN TWICE OVER THE SAME PIXELS GETS HARDER EDGES, and a frame does not paint everything
+# again: an idle one paints the windows and no background, one that moves something paints a band, and a graphics card has
+# two buffers that take turns. So the same frames are drawn twice, once with the pointer hidden, and each pixel of the
+# second run has to be the first one's with the pointer blended over it, in every frame.
+#
+# ⭐ THE GPU'S FRAMES ARE src/gpu.cyr'S OWN: the plan, the present and the pointer's emit run here as they do on agnos, with
+# the kernel's calls played (tests/played_gpu.cyr).
+include "src/frametime.cyr"
+include "lib/sys.cyr"             # ⛔ this one, daimon_client.cyr and children.cyr because of the last line (played_gpu.cyr)
+include "src/sysprobe.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/gestures.cyr"
+include "src/accessibility.cyr"
+include "src/ai_features.cyr"
+include "src/daimon_client.cyr"
+include "src/children.cyr"
+include "src/shell.cyr"
+include "src/security_ui.cyr"
+include "src/plugin_host.cyr"
+include "src/desktop.cyr"
+include "lib/bhumi.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/wallpaper.cyr"
+include "src/launcher.cyr"
+include "src/input.cyr"
+include "src/shell_render.cyr"
+include "tests/played_gpu.cyr"    # src/gpu.cyr, and last
+
+enum PfK {
+    PF_W = 220;
+    PF_H = 170;
+    PF_SURF_W = 70;
+    PF_SURF_H = 50;
+    PF_FRAMES = 190;
+    PF_REFUSED = 100;        # the frame in which the card refuses something, in the runs where it does,
+    PF_AFTER = 150;          # and how many frames those have
+}
+# Who draws. In the first two and in the last one the windows have a program's picture in them.
+enum PfWay {
+    PF_CPU = 0;
+    PF_CARD = 1;             # the card, everything
+    PF_BANDBG = 2;           # `--bandbg`: the background by its damaged rows alone
+    PF_BLIT = 3;             # the chrome on the CPU: `#39` brings the damaged rows, and the card the pointer
+    PF_STEPS = 4;            # a kernel without op 0x02: masks of a bit, and the chrome of a window that one sees through on the CPU
+}
+# What the card refuses of the pointer, once, in frame PF_REFUSED.
+enum PfNo {
+    PF_NO_NONE = 0;
+    PF_NO_RIM = 1;           # the op with the first mask: a refusal of that op alone
+    PF_NO_BODY = 2;          # the one with the second
+    PF_NO_BATCH = 3;         # the op, and nobody knows what of the batch has been done
+    PF_NO_WRITE = 4;         # the mask, on its way into the slot
+}
+var pf_desk = 0;
+var pf_fb = 0;
+var pf_win: i64[3];
+var pf_pix: i64[3];          # each window's picture,
+var pf_slot: i64[3];         # and the slot that it is in as well; 0 = none
+var pf_plain = 0;            # the frames without a pointer as the CPU draws them, one behind the other,
+var pf_own = 0;              # and as the way does that is looked at
+var pf_open[190];            # 1 = the launcher is open in that frame
+var pf_seen = 0;             # one frame, as it is shown, without the gutter of a back buffer
+var pf_want = 0;             # and as it should be
+var pf_shape = 0;
+var pf_rnd = 0;
+var pf_still = 0;            # frames since the pointer changed in any way
+var pf_idle = 0;             # and those of them in which the band had no row
+var pf_under = 0;            # and those in which the ground under it changed
+var pf_gpu = 0;              # the frames that the card drew,
+var pf_turns = 0;            # and how often it was the other one's turn
+var pf_bad = 0;              # the frames that are not as they should be,
+var pf_first = 0;            # the first of them, or -1,
+var pf_off = 0;              # and the pixels that are wrong in it
+var pf_bare = 0;             # 1 = that one is the frame without a pointer
+
+fn pf_next(n): i64 {
+    pf_rnd = (pf_rnd * 1103515245 + 12345) & 0x7FFFFFFF;
+    return (pf_rnd >> 8) % n;
+}
+fn pf_fill(i, word): i64 {
+    var pix = load64(&pf_pix + i * 8);
+    var k = 0;
+    while (k < PF_SURF_W * PF_SURF_H) { store32(pix + k * 4, word + k); k = k + 1; }
+    var slot = load64(&pf_slot + i * 8);
+    if (slot != 0) { sys_shm_write(slot, pix, PF_SURF_W * PF_SURF_H * 4); }
+    return 0;
+}
+fn pf_point(x, y): i64 { pf_still = 0; return input_ptr_set(x, y); }
+fn pf_look(shape): i64 { pf_still = 0; pf_shape = shape; return 0; }
+
+# What happens ahead of frame `f`: the same in every run.
+fn pf_step(f): i64 {
+    var w0 = load64(&pf_win);
+    pf_still = pf_still + 1;
+    if (f == 0) { return pf_point(25, 150); }                 # on the bare background, and nothing happens for a while
+    if (f < 15) { return 0; }
+    if (f == 15) { return pf_point(win_x(w0) + 69, win_body_y(w0) + 48); }        # half on the corner of a window
+    if (f < 22) { return 0; }
+    if (f < 30) { return pf_fill(0, f * 0x00070B0D); }        # its program draws, and the pointer stands still
+    if (f < 38) { return win_move(w0, win_x(w0) - 2, win_y(w0) - 1); }            # it goes away from under it
+    if (f < 42) { return 0; }
+    if (f == 42) { ae_theme_select(2); return 0; }            # another theme, and then another style
+    if (f < 50) { return 0; }
+    if (f == 50) { pf_still = 0; return cursor_style_set(1); }
+    if (f < 56) { return 0; }
+    if (f < 62) { return pf_look(f - 55); }                   # every other shape, one after the other
+    if (f == 62) { return pf_point(0, 0); }                   # the corners
+    if (f == 66) { return pf_point(PF_W - 1, 0); }
+    if (f == 70) { return pf_point(PF_W - 1, PF_H - 1); }
+    if (f == 74) { return pf_point(0, PF_H - 1); }
+    if (f == 80) { win_set_opacity(load64(&pf_win + 16), 140); return 0; }        # seen through, and painted in every frame
+    if (f < 90) { return 0; }
+    if (f == 90) { pf_look(CursorShape.CUR_HAND); return pf_point(120, 90); }
+    if (f < 104) { return 0; }
+    # ⚠ A window with a program's picture that is in part off the screen is not for the card, and then the whole frame is not.
+    if (f == 110) { return win_move(load64(&pf_win + 8), 0 - 5, 60); }
+    if (f == 114) { return win_move(load64(&pf_win + 8), 65, 60); }
+    # And then anything, with more frames in which nothing happens than others.
+    var r = pf_next(24);
+    var i = pf_next(3);
+    var a = pf_next(PF_W);
+    var b = pf_next(PF_H);
+    if (r == 0) { return pf_point(a, b); }
+    if (r == 1) { return pf_point(win_x(load64(&pf_win + i * 8)) + 30, win_y(load64(&pf_win + i * 8)) + 40); }
+    if (r == 2) { return pf_look(pf_next(8)); }
+    if (r == 3) { pf_still = 0; return cursor_style_set(a & 1); }
+    if (r == 4) { ae_theme_select(a & 3); return 0; }
+    if ((r == 5) || (r == 6)) { return win_move(load64(&pf_win + i * 8), a % 155 - 2, 26 + b % 60); }
+    if ((r == 7) || (r == 8)) { return pf_fill(i, a * 0x00010305 + b); }
+    if (r == 9) { if (lnch_is_open() == 1) { return lnch_close(); } return lnch_openp(); }
+    if (r == 10) { if (win_state(w0) == WinState.WS_MINIMIZED) { return win_unminimize(w0); } return win_minimize(w0); }
+    if (r == 11) { win_set_opacity(load64(&pf_win + 16), 100 + a % 156); return 0; }
+    return 0;
+}
+
+# The machine for `way`, and a desktop with three windows on it.
+fn pf_start(way): i64 {
+    rend_cursor_lift();
+    var ops = PG_OPS;
+    if (way == PfWay.PF_CPU) { ops = 0; }
+    if (way == PfWay.PF_STEPS) { ops = PG_OPS & ~(1 << 2); }
+    pg_boot(PF_W, PF_H, ops);
+    rend_clear_bg_band_set(way == PfWay.PF_BANDBG);
+    if (way == PfWay.PF_BLIT) { ae_chrome_gpu_disable(); }
+    pf_desk = desktop_new();
+    var comp = desk_comp(pf_desk);
+    bhumi_fb_clear(pf_fb, 0);
+    var hosted = (way != PfWay.PF_BANDBG) && (way != PfWay.PF_BLIT);
+    var i = 0;
+    while (i < 3) {
+        store64(&pf_slot + i * 8, 0);
+        var w = comp_create_window(comp, 20 + i * 45, 40 + i * 20, PF_SURF_W, PF_SURF_H, "w");
+        win_set_pix(w, load64(&pf_pix + i * 8));
+        if ((hosted == 1) && (way != PfWay.PF_CPU)) {
+            store64(&pf_slot + i * 8, sys_shm_create_gpu(PF_SURF_W * PF_SURF_H * 4));
+            win_set_client_buf(w, load64(&pf_slot + i * 8), PF_SURF_W, PF_SURF_H);
+        }
+        pf_fill(i, 0x00402010 + i * 0x00103050);
+        store64(&pf_win + i * 8, w);
+        i = i + 1;
+    }
+    ae_theme_select(0);
+    cursor_style_set(0);
+    lnch_close();
+    ae_lnch_was_open = 0;
+    ae_desk_had_keys = 0;
+    ae_gpu_alpha_chrome = 0;
+    ae_frame_dmg = rend_dmg_new();
+    ae_prev_dmg = rend_dmg_new();
+    ae_dmg_primed = 0;
+    ae_last_bg = 0 - 1;
+    ae_last_path = 0;
+    ae_inval_owed = 0;
+    rend_band_carry_reset();
+    rend_cursor_unmark();
+    pf_shape = 0;
+    pf_rnd = 20261231;
+    pf_still = 0;
+    pf_idle = 0;
+    pf_under = 0;
+    pf_gpu = 0;
+    pf_turns = 0;
+    pf_bad = 0;
+    pf_first = 0 - 1;
+    pf_off = 0;
+    pf_bare = 0;
+    return 0;
+}
+
+# One frame as src/main.cyr draws it, and what is on the screen then into `pf_seen`. -> 1 when the card drew it.
+fn pf_draw(hidden): i64 {
+    cursor_set(pf_shape);
+    if (hidden == 1) { cursor_set(CursorShape.CUR_NONE); }
+    ae_gpu_frame_plan(desk_comp(pf_desk), pf_fb);
+    render_desktop(pf_desk, pf_fb);
+    var shown = bhumi_fb_pixels(pf_fb);
+    var pitch = bhumi_fb_pitch(pf_fb);
+    var card = ae_gpu_present_frame(desk_comp(pf_desk), pf_fb);
+    if (card == 1) {
+        shown = pg_shown;
+        pitch = pg_pitch;
+    }
+    var y = 0;
+    while (y < PF_H) { memcpy(pf_seen + y * PF_W * 4, shown + y * pitch, PF_W * 4); y = y + 1; }
+    return card;
+}
+
+# The frames once, drawn by `way`. With the pointer hidden they go into `frames`. Otherwise they are compared with what is
+# there and the pointer over it, and `no` is what the card refuses of the pointer. -> the frames that are not as they
+# should be.
+fn pf_run(way, frames, hidden, no): i64 {
+    pf_start(way);
+    var size = PF_W * PF_H * 4;
+    var n = PF_FRAMES;
+    if (no != PfNo.PF_NO_NONE) { n = PF_AFTER; }
+    var last = 0 - 1;
+    var f = 0;
+    while (f < n) {
+        pf_step(f);
+        if (f == PF_REFUSED) {
+            if (no == PfNo.PF_NO_RIM) { pg_refuse(ae_gpu_glyph_slot, 2, 5, 0); }
+            if (no == PfNo.PF_NO_BODY) { pg_refuse(ae_gpu_glyph_slot, 2, 5, 1); }
+            if (no == PfNo.PF_NO_BATCH) { pg_refuse(ae_gpu_glyph_slot, 2, 15, 0); }
+            if (no == PfNo.PF_NO_WRITE) { pg_refuse(ae_gpu_glyph_slot, 0, cursor_max_bytes(), 0); }
+        }
+        var card = pf_draw(hidden);
+        pf_gpu = pf_gpu + card;
+        if ((last >= 0) && (card != last)) { pf_turns = pf_turns + 1; }
+        last = card;
+        if ((pf_still > 1) && (rend_band_valid() == 1) && (rend_band_h() == 0)) { pf_idle = pf_idle + 1; }
+        store64(&pf_open + f * 8, lnch_is_open());
+        if (hidden == 1) { memcpy(frames + f * size, pf_seen, size); }
+        else { pf_judge(f, frames, (way == PfWay.PF_STEPS) && (card == 1)); }
+        f = f + 1;
+    }
+    rend_cursor_lift();
+    rend_clear_bg_band_set(0);
+    return pf_bad;
+}
+
+# One pixel of `layer` at the coverage `c` over `g`: blended, or with `steps` painted where half of it is covered or more.
+fn pf_px(layer, c, g, steps): i64 {
+    if (steps == 0) { return rend_cursor_px(layer, c, g); }
+    if (c < 8) { return g; }
+    if (layer == CursorK.CUR_RIM) { return ae_cursor_rim_colour(); }
+    return ae_cursor_body_colour();
+}
+
+# Frame `f`, as it is shown, against the same one of `frames` with the pointer over it.
+fn pf_judge(f, frames, steps): i64 {
+    var size = PF_W * PF_H * 4;
+    var ref = frames + f * size;
+    memcpy(pf_want, ref, size);
+    rend_cursor_tables();        # what one layer makes of one pixel (tests/render.tcyr holds it to the kernel's rule)
+    var moved = 0;
+    var y = 0;
+    while (y < cursor_h()) {
+        var x = 0;
+        while (x < cursor_w()) {
+            var sx = input_ptr_x() - cursor_hot_x() + x;
+            var sy = input_ptr_y() - cursor_hot_y() + y;
+            if ((sx >= 0) && (sy >= 0) && (sx < PF_W) && (sy < PF_H)) {
+                var at = (sy * PF_W + sx) * 4;
+                var g = load32(ref + at);
+                if ((f > 0) && (pf_still > 1) && (load32(ref - size + at) != g)) { moved = 1; }
+                g = pf_px(CursorK.CUR_RIM, cursor_cov_at(CursorK.CUR_RIM, x, y), g, steps);
+                store32(pf_want + at, pf_px(CursorK.CUR_BODY, cursor_cov_at(CursorK.CUR_BODY, x, y), g, steps));
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    pf_under = pf_under + moved;
+    if (memeq(pf_seen, pf_want, size) == 1) { return 0; }
+    pf_bad = pf_bad + 1;
+    if (pf_first >= 0) { return 1; }
+    pf_first = f;
+    pf_bare = memeq(pf_seen, ref, size);
+    var i = 0;
+    while (i < size) { if (load32(pf_seen + i) != load32(pf_want + i)) { pf_off = pf_off + 1; } i = i + 4; }
+    return 1;
+}
+
+# The frames of `way` without a pointer, into `frames`, and then with it.
+fn pf_both(way, frames, what): i64 {
+    pf_run(way, frames, 1, PfNo.PF_NO_NONE);
+    assert_eq(pf_run(way, frames, 0, PfNo.PF_NO_NONE), 0, what);
+    assert_eq(pf_first, 0 - 1, "  from the first one on");
+    return assert_gt(pf_under, 8, "  also the many in which the ground under a still pointer changes");
+}
+
+fn t_everyone(): i64 {
+    test_group("the pointer's frames — each is the one without it with the pointer over it, pixel for pixel");
+    pf_both(PfWay.PF_CPU, pf_plain, "⛔ the CPU's");
+    assert_gt(pf_idle, 20, "  and the many in which the background is not painted at all");
+    assert_eq(pf_gpu, 0, "  with no card in any");
+
+    pf_both(PfWay.PF_CARD, pf_own, "⛔ the card's, with everything on it: two masks through op 0x02");
+    assert_gt(pf_gpu, 150, "  most of them are really the card's");
+    assert_gt(pf_turns, 1, "  ⚠ and not all: with a window in part off the screen they are the CPU's, and then the card's again");
+    # ⭐ THE NULL: without a pointer the played card shows the CPU's picture of the same desktop. ⚠ But for the launcher, whose
+    # last line is wider than this small screen: the CPU draws the part of it that is on it, and the card none.
+    var size = PF_W * PF_H * 4;
+    var other = 0;
+    var looked = 0;
+    var f = 0;
+    while (f < PF_FRAMES) {
+        if (load64(&pf_open + f * 8) == 0) {
+            looked = looked + 1;
+            other = other + 1 - memeq(pf_own + f * size, pf_plain + f * size, size);
+        }
+        f = f + 1;
+    }
+    assert_eq(other, 0, "without a pointer the card's frames are the CPU's");
+    assert_gt(looked, 100, "  (in the many that were compared)");
+
+    pf_both(PfWay.PF_BANDBG, pf_own, "⛔ with --bandbg, where a back buffer keeps the background of two frames ago");
+    assert_eq(pf_gpu, PF_FRAMES, "  all of them the card's");
+    pf_both(PfWay.PF_BLIT, pf_own, "⛔ with the chrome on the CPU, of which the card gets the damaged rows and no more");
+    assert_eq(pf_gpu, PF_FRAMES, "  all of them the card's");
+    pf_both(PfWay.PF_STEPS, pf_own, "on a kernel without op 0x02: painted where it covers half of a pixel or more");
+    return assert_gt(pf_gpu, 150, "  by the card");
+}
+
+# ⛔ WHAT A REFUSAL COSTS: a frame, and the card. From the next one on the CPU draws everything, and the frames before it are
+# the CPU's as well, pixel for pixel (the null above).
+fn t_refused(): i64 {
+    test_group("the pointer's frames — the card refuses a mask once, in the middle");
+    assert_eq(pf_run(PfWay.PF_CARD, pf_plain, 0, PfNo.PF_NO_RIM), 1, "the first mask: one frame is wrong");
+    assert_eq(pf_first, PF_REFUSED, "  that one");
+    assert_eq(pf_bare, 1, "  which has no pointer, and is right in everything else");
+    assert_eq(pf_gpu, PF_REFUSED + 1, "⛔ and from the next one on the CPU draws the whole desktop");
+    assert_eq(pf_run(PfWay.PF_CARD, pf_plain, 0, PfNo.PF_NO_BODY), 1, "the second one: one frame too");
+    assert_eq(pf_first, PF_REFUSED, "  that one");
+    assert_eq(pf_bare, 0, "  which has the rim alone");
+    assert_lt(pf_off, PTR_W * PTR_H, "  and is wrong in the body's place and nowhere else");
+    assert_eq(pf_gpu, PF_REFUSED + 1, "  and then the CPU draws");
+    assert_eq(pf_run(PfWay.PF_CARD, pf_plain, 0, PfNo.PF_NO_WRITE), 1, "a mask that does not get into its slot: one frame");
+    assert_eq(pf_first, PF_REFUSED, "  that one");
+    assert_eq(pf_bare, 1, "  without a pointer");
+    assert_eq(pf_gpu, PF_REFUSED + 1, "  and then the CPU draws");
+    assert_eq(pf_run(PfWay.PF_CARD, pf_plain, 0, PfNo.PF_NO_BATCH), 1, "⛔ a batch that fails: one frame");
+    assert_eq(pf_first, PF_REFUSED, "  that one");
+    assert_eq(pf_off, PF_W * PF_H, "  but all of it, for the card's is not shown, and the CPU has not drawn it");
+    return assert_eq(pf_gpu, PF_REFUSED, "  and then the CPU draws");
+}
+
+# From one way of drawing to the other: the pointer that stands in the framebuffer goes when the card takes over, or a later
+# CPU frame would find it there. ⚠ With everything on the card, which then draws nothing else into that framebuffer.
+fn t_handover(): i64 {
+    test_group("the pointer's frames — the card takes over from the CPU");
+    pf_start(PfWay.PF_CARD);
+    pf_shape = CursorShape.CUR_HAND;
+    input_ptr_set(25, 150);
+    ae_gpu_mode = 0;
+    assert_eq(pf_draw(0), 0, "a CPU frame");
+    assert_neq(bhumi_fb_get(pf_fb, 25, 150), bhumi_fb_get(pf_fb, 3, 150), "  has the pointer in the framebuffer");
+    ae_gpu_mode = 1;
+    assert_eq(pf_draw(0), 1, "and the card's after it");
+    return assert_eq(bhumi_fb_get(pf_fb, 25, 150), bhumi_fb_get(pf_fb, 3, 150), "  takes it out");
+}
+
+fn main(): i64 {
+    alloc_init();
+    kashi_font_init();
+    pf_fb = bhumi_fb_new(PF_W, PF_H);
+    var i = 0;
+    while (i < 3) { store64(&pf_pix + i * 8, alloc(PF_SURF_W * PF_SURF_H * 4)); i = i + 1; }
+    pf_seen = alloc(PF_W * PF_H * 4);
+    pf_want = alloc(PF_W * PF_H * 4);
+    pf_plain = alloc(PF_FRAMES * PF_W * PF_H * 4);
+    pf_own = alloc(PF_FRAMES * PF_W * PF_H * 4);
+    assert_neq(pf_own, 0, "room for the frames");
+    if (pf_own == 0) { return assert_summary(); }
+    t_everyone();
+    t_refused();
+    t_handover();
+    return assert_summary();
+}
+
+var ec = main();
+syscall(60, ec);

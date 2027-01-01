@@ -85,7 +85,7 @@ modules = ["dist/chitra.cyr"]
 [deps.vinyasa]
 git = "https://github.com/MacCracken/vinyasa.git"
 # path = "../vinyasa"
-tag = "0.1.0"
+tag = "0.2.0"
 modules = ["dist/vinyasa.cyr"]
 
 # The display protocol with the clients: the message types, the wire codec and the transport (the Unix socket, the agnos

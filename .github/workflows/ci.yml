@@ -57,6 +57,8 @@ jobs:
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
           # The desktop for AGNOS, which the release publishes as well.
           cyrius build --agnos src/main.cyr build/${{ github.event.repository.name }}-agnos
+          # Nothing here runs the benches, so one that no longer compiles would show on a developer's machine alone.
+          for b in tests/*.bcyr; do cyrius build "$b" build/bench || exit 1; done
 
       - name: Test
         # v5.6.28: bare `cyrius test` picks up the [build].test entry

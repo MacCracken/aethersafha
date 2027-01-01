@@ -16,7 +16,7 @@ cyrius test                              # run tests/*.tcyr
 
 ## Using it
 
-[`settings.md`](settings.md): the theme, the wallpaper, the clock, and where windows open.
+[`settings.md`](settings.md): the theme, the wallpaper, the clock, the pointer, and where windows open.
 
 ## Adding a feature
 

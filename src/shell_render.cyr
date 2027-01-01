@@ -319,6 +319,9 @@ fn panel_status(fb, shell): i64 {
 # click on the mark opens: then it stands on the ground of the entry that is open.
 # ⚠ In runs of pixels that are covered alike. On a GPU frame that has no picture of the panel its edges are hard: each run that
 # is covered in part would be a shader of its own, two hundred of them in every frame.
+# ⭐ What lies under it is one colour, so there is one colour for each of the fourteen steps between that and the ink, and a
+# run is a plain fill. ⛔ Not `fill_rect_a` for each run: that makes a table of 65,536 entries whenever the coverage changes,
+# which is at nearly every run, and the panel is drawn anew each time a gauge moves.
 fn panel_mark__level(i, hard): i64 {
     var a = load8(MARK_BITS + i) - 48;
     if (a > 9) { a = a - 39; }
@@ -331,7 +334,15 @@ fn panel_mark(fb, on): i64 {
     var hard = ae_chrome_on_gpu();
     var th = rupa_theme_active();
     var ink = ae_bhumi(rupa_theme_ink(th));
-    if (on == 1) { fill_rect(fb, 0, 0, PANEL_MARK_W, PANEL_H, ae_bhumi(rupa_theme_widget(th))); }
+    var ground = ae_bhumi(rupa_theme_panel(th));
+    if (on == 1) {
+        ground = ae_bhumi(rupa_theme_widget(th));
+        fill_rect(fb, 0, 0, PANEL_MARK_W, PANEL_H, ground);
+    }
+    var step: i64[16];
+    var k = 0;
+    while (k < 15) { step[k] = rend_blend(ground, ink, k * 17); k = k + 1; }
+    step[15] = ink;
     var y = 0;
     while (y < MARK_H) {
         var x = 0;
@@ -339,7 +350,7 @@ fn panel_mark(fb, on): i64 {
             var a = panel_mark__level(y * MARK_W + x, hard);
             var n = 1;
             while ((x + n < MARK_W) && (panel_mark__level(y * MARK_W + x + n, hard) == a)) { n = n + 1; }
-            if (a > 0) { fill_rect_a(fb, (PANEL_MARK_W - MARK_W) / 2 + x, (PANEL_H - MARK_H) / 2 + y, n, 1, ink, a * 17); }
+            if (a > 0) { fill_rect(fb, (PANEL_MARK_W - MARK_W) / 2 + x, (PANEL_H - MARK_H) / 2 + y, n, 1, step[a]); }
             x = x + n;
         }
         y = y + 1;

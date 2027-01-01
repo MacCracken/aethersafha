@@ -204,8 +204,8 @@ fn main(): i64 {
     assert_gt(fo_find("println_int(ae_gpu_refused_n)", present), 0, "the refused copies are in the exit report");
 
     # ⛔ THE COPY OF A CLIENT'S SURFACE IS AS LARGE AS THE SURFACE, never as the window, which is larger after every
-    # resize. `ae_gpu_present_frame` is compiled for agnos and runs only with an AMD GPU, so its shape is read here. It
-    # is the last function of its file.
+    # resize. `ae_gpu_present_frame` is compiled for agnos, and the suite that plays a card for it (pointer_frames.tcyr) has
+    # no window that is larger than its surface, so its shape is read here. It is the last function of its file.
     test_group("frame order — the GPU copies a client's surface at the surface's size");
     fo_src = file_read_whole("src/gpu.cyr", &fo_len);
     assert_neq(fo_src, 0, "src/gpu.cyr could be read");
@@ -218,6 +218,26 @@ fn main(): i64 {
     assert_gt(fo_find("win_surf_h(", pf), 0, "  ...and its height");
     assert_eq(fo_find("win_w(", pf), 0 - 1, "  ...and never the window's");
     assert_eq(fo_find("win_h(", pf), 0 - 1, "  ...neither of them");
+
+    # ⛔ WHATEVER THE POINTER'S EMIT CANNOT DO, the pointer moves to the CPU from the next frame on, and is taken for not
+    # drawn, or it would be gone for good. ⚠ tests/pointer_frames.tcyr runs it and looks at the pictures. Read here is what
+    # no picture of its shows: two of the four ways out, and that each of them takes the mark off.
+    test_group("frame order — the GPU's pointer");
+    var ce = fo_find("fn ae_gpu_emit_cursor(", 0);
+    var cend = fo_find("\nfn ", ce);
+    assert_gt(ce, 0, "its emit is found");
+    assert_eq(fo_times("ae_cursor_gpu_disable();", ce, cend), 4, "no slot, a mask too large, a refused write and a refused op retire it");
+    assert_eq(fo_times("rend_cursor_unmark();", ce, cend), 4, "  ...and each says that it was not drawn");
+    var ask = fo_find("if (cursor_max_bytes() > ae_text_bytes(AE_TEXT_CHARS))", ce);
+    assert_gt(ask, ce, "the size of the slot is asked");
+    assert_eq(fo_lt(ask, fo_find("ae_gpu_cursor_mask(", ce)), 1, "  ...before a mask is packed");
+    assert_eq(fo_times("ae_gpu_cov_op()", ce, cend), 1, "the kernel is asked for op 0x02");
+    assert_eq(fo_times("ae_gpu_blend_cov(", ce, cend), 1, "  ...which blends both layers");
+    assert_eq(fo_times("ae_gpu_glyph_rect(", ce, cend), 1, "  ...and op 0x03 draws them without it");
+    assert_eq(fo_lt(fo_find("var layer = CursorK.CUR_RIM;", ce), fo_find("while (layer <= CursorK.CUR_BODY)", ce)), 1, "the rim goes down first");
+    var last = fo_find("ae_gpu_emit_cursor()", pf);
+    assert_eq(fo_lt(fo_find("ae_gpu_emit_layer(ae_rect_top_n()", pf), last), 1, "the pointer goes down after everything else");
+    assert_eq(fo_lt(last, fo_find("sys_gpu_present()", pf)), 1, "  ...and before the flip");
     return assert_summary();
 }
 

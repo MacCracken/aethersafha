@@ -94,12 +94,17 @@ fn t_pointers(): i64 {
     var a = comp_create_window(c, 50, 60, 200, 100, "asks");
     var top = 60 + TITLEBAR_H;
     assert_eq(t_cur_at(c, 100, top + 20), CursorShape.CUR_ARROW, "a window that asks for none has the arrow");
+    cursor_style_set(CursorStyle.CUR_STYLE_MARK);
+    win_set_cursor(a, CursorShape.CUR_ARROW);
+    cursor_set(t_cur_at(c, 100, top + 20));
+    assert_eq(cursor_art(), CursorArt.CUR_ART_MARK, "  and one that asks for the arrow has the one that is chosen in the settings");
+    cursor_style_set(CursorStyle.CUR_STYLE_ARROW);
     win_set_cursor(a, CursorShape.CUR_HAND);
     assert_eq(t_cur_at(c, 100, top + 20), CursorShape.CUR_HAND, "one that does has its own over its content");
     assert_eq(t_cur_at(c, 100, 70), CursorShape.CUR_ARROW, "  and the arrow over its title bar");
-    assert_eq(t_cur_at(c, 50, top + 20), CursorShape.CUR_ARROW, "  its left grip");
-    assert_eq(t_cur_at(c, 249, top + 20), CursorShape.CUR_ARROW, "  its right one");
-    assert_eq(t_cur_at(c, 100, top + 99), CursorShape.CUR_ARROW, "  and the one below");
+    assert_eq(t_cur_at(c, 50, top + 20), CursorShape.CUR_WIDE, "  ⛔ nor is its edge its own, on the left");
+    assert_eq(t_cur_at(c, 249, top + 20), CursorShape.CUR_WIDE, "  on the right");
+    assert_eq(t_cur_at(c, 100, top + 99), CursorShape.CUR_HIGH, "  and below");
     assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_ARROW, "  over another window");
     assert_eq(t_cur_at(c, 700, 500), CursorShape.CUR_ARROW, "  over none");
     win_set_cursor(b, CursorShape.CUR_TEXT);
@@ -151,6 +156,147 @@ fn t_pointers(): i64 {
     assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_NONE, "a program that is there hides it");
     win_mark_gone(b);
     assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  and when it has gone it is back");
+    return input_ptr_set(0, 0);
+}
+
+fn t_motion_to(comp, x, y): i64 { return t_move(comp, x - input_ptr_x(), y - input_ptr_y()); }
+
+# The screen in steps of (`sx`, `sy`): the pointer shows that an edge can be dragged exactly where a press takes hold of
+# one, and the way that edge goes. -> where the two do not agree. ⚠ A press raises the window it is on, so the stack is
+# another one after many of them.
+var t_edge_seen = 0;
+fn t_edges_everywhere(comp, sx, sy): i64 {
+    var off = 0;
+    t_edge_seen = 0;
+    var y = 0;
+    while (y < T_SH) {
+        var x = 0;
+        while (x < T_SW) {
+            var shown = t_cur_at(comp, x, y);
+            # ⚠ But for the three buttons: a press there would close the window.
+            var at = route_window_at(comp, x, y);
+            if (at != 0) {
+                var part = deco_hit(at, x, y);
+                if ((part == Deco.DECO_CLOSE) || (part == Deco.DECO_MAX) || (part == Deco.DECO_MIN)) {
+                    if (shown >= CursorShape.CUR_WIDE) { off = off + 1; }
+                    x = x + sx;
+                    continue;
+                }
+            }
+            t_press_at(comp, x, y);
+            var took = CursorShape.CUR_ARROW;
+            if (route_resize_id() != 0) {
+                var g = route_grip();
+                if ((g == Deco.DECO_RESIZE_L) || (g == Deco.DECO_RESIZE_R)) { took = CursorShape.CUR_WIDE; }
+                if (g == Deco.DECO_RESIZE_B) { took = CursorShape.CUR_HIGH; }
+                if (g == Deco.DECO_RESIZE_BR) { took = CursorShape.CUR_FALL; }
+                if (g == Deco.DECO_RESIZE_BL) { took = CursorShape.CUR_RISE; }
+                t_edge_seen = t_edge_seen | (1 << took);
+                # With the button down it is the same shape, here and anywhere else.
+                if (route_cursor(comp) != took) { off = off + 1; }
+                if (t_cur_at(comp, (x * 7 + 331) % T_SW, (y * 5 + 97) % T_SH) != took) { off = off + 1; }
+                input_ptr_set(x, y);
+            }
+            t_release(comp);
+            lv_close();
+            lnch_close();
+            if (shown >= CursorShape.CUR_WIDE) { if (shown != took) { off = off + 1; } }
+            elif (took != CursorShape.CUR_ARROW) { off = off + 1; }
+            x = x + sx;
+        }
+        y = y + sy;
+    }
+    return off;
+}
+
+fn t_edge_pointers(): i64 {
+    test_group("route — the pointer over an edge that can be dragged");
+    var c = comp_new();
+    var b = comp_create_window(c, 300, 60, 200, 100, "behind");
+    var a = comp_create_window(c, 50, 60, 260, 100, "on top of its left edge");
+    var top = 60 + TITLEBAR_H;
+    assert_eq(t_cur_at(c, 50, top + 40), CursorShape.CUR_WIDE, "left: left and right");
+    assert_eq(t_cur_at(c, 55, top + 40), CursorShape.CUR_WIDE, "  six columns of it");
+    assert_eq(t_cur_at(c, 56, top + 40), CursorShape.CUR_ARROW, "  and no seventh");
+    assert_eq(t_cur_at(c, 49, top + 40), CursorShape.CUR_ARROW, "  nor beside the window");
+    assert_eq(t_cur_at(c, 50, 70), CursorShape.CUR_WIDE, "  beside the title bar as well, where a press takes the edge too");
+    assert_eq(t_cur_at(c, 100, 60), CursorShape.CUR_ARROW, "  but its upper edge moves the window, and has the arrow");
+    assert_eq(t_cur_at(c, 309, top + 40), CursorShape.CUR_WIDE, "right: left and right");
+    assert_eq(t_cur_at(c, 100, top + 99), CursorShape.CUR_HIGH, "below: up and down");
+    assert_eq(t_cur_at(c, 52, top + 97), CursorShape.CUR_RISE, "below on the left: from there to the top right");
+    assert_eq(t_cur_at(c, 307, top + 97), CursorShape.CUR_FALL, "below on the right: from the top left to there");
+    assert_eq(t_cur_at(c, 302, top + 40), CursorShape.CUR_ARROW, "⛔ the edge of a window behind this one has none");
+    assert_eq(t_cur_at(c, 499, top + 40), CursorShape.CUR_WIDE, "  and one that is free has, without the focus");
+    # The buttons are no edge.
+    assert_eq(t_cur_at(c, deco_close_x(a) + BTN_W - 1, deco_btn_y(a) + 2), CursorShape.CUR_ARROW, "the close button has the arrow");
+
+    test_group("route — ...and for as long as it is dragged");
+    t_press_at(c, 309, top + 40);
+    assert_eq(route_resize_id(), win_id(a), "the right edge is taken");
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "  the shape stays");
+    t_motion_to(c, 400, 400);
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "  far below the window too");
+    t_motion_to(c, 20, 10);
+    assert_eq(win_w(a), WIN_MIN_W, "  and when the window is as narrow as it gets, over the panel");
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "  it stays");
+    lnch_openp();
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "⛔ the launcher is up: the arrow, also now");
+    lnch_close();
+    t_release(c);
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "let go, it is the arrow there");
+    win_set_cursor(b, CursorShape.CUR_HAND);
+    t_press_at(c, 100, 70);
+    assert_eq(route_grip(), Deco.DECO_TITLEBAR, "a window that is moved by its title bar");
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  has the arrow");
+    assert_eq(t_cur_at(c, 400, top + 40), CursorShape.CUR_ARROW, "  over the content of another window too");
+    assert_eq(t_cur_at(c, 499, top + 40), CursorShape.CUR_ARROW, "  and over its edge, which no press can take now");
+    input_ptr_set(100, 70);
+    t_release(c);
+    # Somebody else ends it: the window is maximized, or closes, while the button is down and the pointer stands still.
+    win_resize(a, 200, 100);
+    t_press_at(c, 249, top + 40);
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "the edge is held");
+    win_maximize(a, T_SW, T_SH - TITLEBAR_H);
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  and the window is maximized: the arrow, before the next motion");
+    t_release(c);
+    win_unmaximize(a);
+    t_press_at(c, 249, top + 40);
+    comp_close_window(c, win_id(a));
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  or it closes: likewise");
+    t_release(c);
+
+    test_group("route — where the left button is down already, no edge can be taken");
+    input_ptr_set(700, 500);
+    t_press_at(c, 700, 500);
+    assert_eq(t_cur_at(c, 499, top + 40), CursorShape.CUR_ARROW, "pressed on the background and then over an edge: the arrow");
+    t_release(c);
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "  let go, the edge can be taken");
+    win_set_cursor(b, CursorShape.CUR_TEXT);
+    t_press_at(c, 400, top + 40);
+    assert_eq(t_cur_at(c, 499, top + 40), CursorShape.CUR_TEXT, "pressed in a program: its shape goes over its edge");
+    t_release(c);
+    # ⛔ THE LEFT BUTTON ALONE. With another one held a left press takes the edge, and so the pointer says it.
+    input_ptr_set(700, 500);
+    route_pointer(c, bhumi_button_event(2, 2), T_SW, T_SH);
+    assert_eq(route_buttons_down(), 2, "the right button is held");
+    assert_eq(t_cur_at(c, 499, top + 40), CursorShape.CUR_WIDE, "  over an edge the pointer shows that it can be taken");
+    route_pointer(c, bhumi_button_event(3, 1), T_SW, T_SH);
+    assert_eq(route_resize_id(), win_id(b), "  and a left press takes it");
+    assert_eq(route_cursor(c), CursorShape.CUR_WIDE, "  with the same shape");
+    route_pointer(c, bhumi_button_event(2, 0), T_SW, T_SH);
+    assert_eq(route_resize_id(), 0, "  until the left button is up");
+    t_release(c);
+
+    test_group("route — an edge shows it exactly where a press takes hold of it");
+    a = comp_create_window(c, 120, 30, 260, 120, "under the panel in part");
+    win_move(a, 120, 10);
+    comp_create_window(c, 350, 130, 300, 200, "over both");
+    var away = comp_create_window(c, 600, 400, 150, 100, "put away");
+    win_minimize(away);
+    var gone = comp_create_window(c, 60, 300, 200, 120, "its program has gone");
+    win_mark_gone(gone);
+    assert_eq(t_edges_everywhere(c, 3, 3), 0, "on a desktop with five windows, one of them put away");
+    assert_eq(t_edge_seen, (1 << CursorShape.CUR_WIDE) | (1 << CursorShape.CUR_HIGH) | (1 << CursorShape.CUR_FALL) | (1 << CursorShape.CUR_RISE), "  with every shape among them");
     return input_ptr_set(0, 0);
 }
 
@@ -560,6 +706,7 @@ fn main(): i64 {
     t_k(ctap, 0x04, 0);
 
     t_pointers();
+    t_edge_pointers();
 
     # -----------------------------------------------------------------------
     test_group("route — Rust's drag_workflow: the window follows the pointer, then stops");

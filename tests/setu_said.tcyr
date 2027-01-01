@@ -442,6 +442,17 @@ fn t_cursor(): i64 {
     setu_send_now(sd_fd(0), setu_cursor_into(&m, id, 1 << 40));
     sd_frame();
     assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_ARROW, "  and for a number that is none the arrow");
+    # ⛔ The numbers behind setu's four are the desktop's own shapes, for an edge that can be dragged.
+    s = SETU_CURSOR_NONE + 1;
+    while (s <= CursorShape.CUR_RISE) {
+        setu_send_now(sd_fd(0), setu_cursor_into(&m, id, SETU_CURSOR_HAND));
+        sd_frame();
+        assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_HAND, "  (the hand)");
+        setu_send_now(sd_fd(0), setu_cursor_into(&m, id, s));
+        sd_frame();
+        assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_ARROW, "  and a program that asks for one of them gets the arrow");
+        s = s + 1;
+    }
     assert_eq(sd_lives(0), 1, "  which is no error");
     sys_close(sd_fd(0));
     sd_frame();

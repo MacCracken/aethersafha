@@ -29,20 +29,6 @@ fn t_ne_r(a, b): i64 {
     return 1;
 }
 
-fn t_layer_count_r(layer): i64 {
-    var n = 0;
-    var y = 0;
-    while (y < cursor_h()) {
-        var x = 0;
-        while (x < cursor_w()) {
-            if (cursor_layer_at(layer, x, y) == 1) { n = n + 1; }
-            x = x + 1;
-        }
-        y = y + 1;
-    }
-    return n;
-}
-
 # Render `win` focused on a GPU frame into fresh queues -> how many text runs it queued. The caption is the
 # only text `render_window` draws, so run 0 IS the caption — and a caption that is not queued falls back to a
 # CPU draw that a GPU frame never presents.
@@ -1623,8 +1609,41 @@ fn t_cur_frame_r(fb, d): i64 {
     return render_cursor(fb);
 }
 
+# What stands at (`x`, `y`) when the pointer is drawn with its hotspot at (`px`, `py`) over the word `g`: the rim's blend
+# and then the body's, each by the kernel's own rule for one pixel (`rend_blend`, op 0x02).
+fn t_cur_want_r(x, y, px, py, g): i64 {
+    var t = rupa_theme_active();
+    var rim = ae_bhumi(rupa_theme_bg(t));
+    if (rupa_theme_is_dark(t) == 0) { rim = ae_bhumi(rupa_theme_widget(t)); }
+    var bx = x - px + cursor_hot_x();
+    var by = y - py + cursor_hot_y();
+    g = rend_blend(g, rim, 17 * cursor_cov_at(CursorK.CUR_RIM, bx, by));
+    return rend_blend(g, ae_bhumi(rupa_theme_ink(t)), 17 * cursor_cov_at(CursorK.CUR_BODY, bx, by));
+}
+
+# A ground of which no two pixels near each other are alike, in all four bytes.
+fn t_cur_ground_r(x, y): i64 { return ((x * 73 + y * 151) * 0x01030507 + 0x10204080) & 0xFFFFFFFF; }
+
+# The whole of `fb`, 64 x 64, against that ground with the pointer at (`px`, `py`). -> the pixels that are wrong.
+fn t_cur_off_r(fb, px, py): i64 {
+    var off = 0;
+    var i = 0;
+    while (i < 64 * 64) {
+        var x = i % 64;
+        var y = i / 64;
+        if (bhumi_fb_get(fb, x, y) != t_cur_want_r(x, y, px, py, t_cur_ground_r(x, y))) { off = off + 1; }
+        i = i + 1;
+    }
+    return off;
+}
+
+# A dark theme with this background and this ink.
+fn t_cur_theme_r(bg, ink): i64 {
+    return rupa_theme_new("made up", 1, bg, 1, 2, 3, ink, 4, 5, 6, 7, 8, 0, 1000, 9, 10, 178);
+}
+
 fn t_grp_cursor_shape_r(): i64 {
-    test_group("render — another pointer: its damage, and where it is drawn");
+    test_group("render — another pointer: its damage");
     ae_gpu_frame_ok = 0;
     var fb = bhumi_fb_new(64, 64);
     var d = rend_dmg_new();
@@ -1632,70 +1651,204 @@ fn t_grp_cursor_shape_r(): i64 {
     input_ptr_set(30, 30);
     rend_cursor_unmark();
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 30, 30, 10, 20, "the first one drawn damages its own rect alone");
-    # ⛔ A CHANGE OF SHAPE WITHOUT MOTION. The old rect has the OLD size.
+    t_dmg_is_r(d, 28, 28, 24, 26, "the first one drawn damages its own rect alone");
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  and the next frame nothing");
+    # ⛔ A CHANGE OF SHAPE WITHOUT MOTION. The old rect is where the OLD hotspot put it.
     cursor_set(CursorShape.CUR_HAND);
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 26, 29, 14, 21, "a hand in the arrow's place: both rects, each at its own size");
+    t_dmg_is_r(d, 22, 28, 30, 26, "a hand in the arrow's place: both rects");
     t_cur_frame_r(fb, d);
     assert_eq(rend_dmg_valid(d), 0, "  and the next frame nothing");
     cursor_set(CursorShape.CUR_TEXT);
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 26, 22, 12, 24, "a text cursor in the hand's");
+    t_dmg_is_r(d, 19, 18, 27, 36, "a text cursor in the hand's");
+    cursor_set(CursorShape.CUR_WIDE);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 18, 18, 25, 26, "and the one for an edge in that one's");
+    cursor_set(CursorShape.CUR_RISE);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 18, 18, 24, 26, "another edge, at the same place: that place");
     input_ptr_set(0, 0);
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 0 - 3, 0 - 8, 37, 46, "in the corner its bitmap begins off the screen, at a negative place");
+    t_dmg_is_r(d, 0 - 12, 0 - 12, 54, 56, "in the corner its drawing begins off the screen, at a negative place");
     t_cur_frame_r(fb, d);
     assert_eq(rend_dmg_valid(d), 0, "  ⛔ which is known for a place that was drawn: nothing the next frame");
+    input_ptr_set(63, 63);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 0 - 12, 0 - 12, 87, 89, "and from there to the last pixel: both, as if there were no edge");
+    # ⛔ Another style and another theme, and the pointer stands still.
+    cursor_set(CursorShape.CUR_ARROW);
+    t_cur_frame_r(fb, d);
+    cursor_style_set(CursorStyle.CUR_STYLE_MARK);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 61, 61, 24, 26, "another style of the arrow: its rect");
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  once");
+    var t = 1;
+    while (t <= 4) {
+        ae_theme_select(t % 4);
+        t_cur_frame_r(fb, d);
+        t_dmg_is_r(d, 61, 61, 24, 26, "another theme: its rect");
+        t_cur_frame_r(fb, d);
+        assert_eq(rend_dmg_valid(d), 0, "  once");
+        t = t + 1;
+    }
+    # Either colour by itself: no two of rupa's themes share one, and a theme to come may.
+    rupa_theme_set_active(t_cur_theme_r(0x0B0C0E, 0xFFFFFF));
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 61, 61, 24, 26, "a theme that differs in the ink alone: its rect");
+    rupa_theme_set_active(t_cur_theme_r(0x000000, 0xFFFFFF));
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 61, 61, 24, 26, "  and one that differs in the background alone");
+    ae_theme_select(0);
+    cursor_set(CursorShape.CUR_HAND);
+    t_cur_frame_r(fb, d);
+    cursor_style_set(CursorStyle.CUR_STYLE_ARROW);
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "another style of the arrow under a hand: nothing");
     # Hidden
     cursor_set(CursorShape.CUR_NONE);
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 0 - 3, 0 - 8, 7, 16, "hidden: what stood there, and no new rect");
+    t_dmg_is_r(d, 55, 61, 24, 26, "hidden: what stood there, and no new rect");
     input_ptr_set(40, 40);
     t_cur_frame_r(fb, d);
     assert_eq(rend_dmg_valid(d), 0, "hidden and moving: nothing");
+    ae_theme_select(1);
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  nor for another theme");
+    ae_theme_select(0);
     cursor_set(CursorShape.CUR_ARROW);
     t_cur_frame_r(fb, d);
-    t_dmg_is_r(d, 40, 40, 10, 20, "back again: its own rect, and not where it was last seen");
+    t_dmg_is_r(d, 38, 38, 24, 26, "back again: its own rect, and not where it was last seen");
 
-    # ⭐ THE PIXEL UNDER THE POINTER IS THE HOTSPOT'S, whatever the shape. ⚠ The background is a colour of its own: an
-    # untouched framebuffer is black, and so is the outline.
-    var ground = bhumi_xrgb(9, 9, 9);
-    var shape = 0;
-    while (shape <= 3) {
-        cursor_set(shape);
-        bhumi_fb_clear(fb, ground);
-        render_cursor(fb);
-        var off = 0;
-        var y = 0;
-        while (y < 64) {
-            var x = 0;
-            while (x < 64) {
-                var want = ground;
-                var bx = x - 40 + cursor_hot_x();
-                var by = y - 40 + cursor_hot_y();
-                if (cursor_outline_at(bx, by) == 1) { want = bhumi_xrgb(0, 0, 0); }
-                if (cursor_fill_at(bx, by) == 1) { want = bhumi_xrgb(255, 255, 255); }
-                if (bhumi_fb_get(fb, x, y) != want) { off = off + 1; }
-                x = x + 1;
+    test_group("render — the pointer's two layers are blended as the graphics card blends them");
+    # The five words that are kept for a coverage, against the rule for one pixel, for every byte there can be.
+    t = 0;
+    while (t < 4) {
+        ae_theme_select(t);
+        rend_cursor_tables();
+        assert_eq(rend_cursor_tables(), 0, "  (made once for a theme)");
+        var wrong = 0;
+        var c = 0;
+        while (c < 16) {
+            var v = 0;
+            while (v < 256) {
+                var dst = v | ((255 - v) << 8) | (((v * 7) & 0xFF) << 16) | (((v * 13) & 0xFF) << 24);
+                if (rend_cursor_px(CursorK.CUR_RIM, c, dst) != rend_blend(dst, ae_cursor_rim_colour(), 17 * c)) { wrong = wrong + 1; }
+                if (rend_cursor_px(CursorK.CUR_BODY, c, dst) != rend_blend(dst, ae_cursor_body_colour(), 17 * c)) { wrong = wrong + 1; }
+                v = v + 1;
             }
-            y = y + 1;
+            c = c + 1;
         }
-        assert_eq(off, 0, "the shape stands with its hotspot on the pointer");
-        assert_eq(bhumi_fb_get(fb, 40, 40) != ground, shape != CursorShape.CUR_NONE,
-          "  and the pixel there is drawn, or none is");
-        shape = shape + 1;
+        assert_eq(wrong, 0, "every coverage of both layers over every byte");
+        t = t + 1;
     }
+    var th = ae_theme_select(0);
+    assert_eq(ae_cursor_body_colour(), ae_bhumi(rupa_theme_ink(th)), "on a dark theme the body is its ink");
+    assert_eq(ae_cursor_rim_colour(), ae_bhumi(rupa_theme_bg(th)), "  and the rim its background");
+    th = ae_theme_select(2);
+    assert_eq(ae_cursor_body_colour(), ae_bhumi(rupa_theme_ink(th)), "on a light one the body is its ink");
+    assert_eq(ae_cursor_rim_colour(), ae_bhumi(rupa_theme_widget(th)), "  and the rim the colour of a window");
 
-    # A GPU frame queues the bitmap's corner, and nothing for none.
+    # ⭐ EVERY SHAPE IN EVERY THEME, whole and over each corner, every pixel of the framebuffer. The pixel under the
+    # pointer is the hotspot's, and what lies beside the drawing is as it was.
+    var at: i64[8];
+    store64(&at, 31); store64(&at + 8, 29);
+    store64(&at + 16, 0); store64(&at + 24, 0);
+    store64(&at + 32, 63); store64(&at + 40, 63);
+    store64(&at + 48, 62); store64(&at + 56, 1);
+    t = 0;
+    while (t < 4) {
+        ae_theme_select(t);
+        var off = 0;
+        var kept = 0;
+        var none = 0;
+        var n = 0;
+        while (n < 9 * 4) {
+            cursor_set(n / 4);
+            cursor_style_set(0);
+            if (n / 4 == 8) { cursor_style_set(1); }          # 8 is no shape: the arrow, in the other style
+            var px = load64(&at + (n % 4) * 16);
+            var py = load64(&at + (n % 4) * 16 + 8);
+            input_ptr_set(px, py);
+            rend_cursor_lift();
+            var i = 0;
+            while (i < 64 * 64) { bhumi_fb_set(fb, i % 64, i / 64, t_cur_ground_r(i % 64, i / 64)); i = i + 1; }
+            render_cursor(fb);
+            off = off + t_cur_off_r(fb, px, py);
+            if (bhumi_fb_get(fb, px, py) == t_cur_ground_r(px, py)) { none = none + 1; }
+            # ⛔ Drawn again in the same frame it is the same pointer, and not a darker one.
+            render_cursor(fb);
+            off = off + t_cur_off_r(fb, px, py);
+            # And taken out it leaves nothing.
+            rend_cursor_lift();
+            i = 0;
+            while (i < 64 * 64) { if (bhumi_fb_get(fb, i % 64, i / 64) != t_cur_ground_r(i % 64, i / 64)) { kept = kept + 1; } i = i + 1; }
+            n = n + 1;
+        }
+        assert_eq(off, 0, "each shape stands with its hotspot on the pointer, blended over what was there");
+        assert_eq(none, 4, "  and the pixel there is drawn, but for the one shape that is none");
+        assert_eq(kept, 0, "  and when it is lifted the ground is what it was");
+        t = t + 1;
+    }
+    assert_eq(rend_cursor_lift(), 0, "there is none to lift then");
+
+    # ⛔ THE BLEND IS KEPT FOR TWO COLOURS, AND EITHER OF THEM CAN CHANGE ALONE. Drawn, and not its damage: a theme that has the
+    # rim's colour of the one before it, and then one that has the body's.
+    cursor_set(CursorShape.CUR_ARROW);
+    input_ptr_set(31, 29);
+    t = 0;
+    while (t < 3) {
+        if (t == 0) { rupa_theme_set_active(t_cur_theme_r(0x204060, 0xE0C0A0)); }
+        if (t == 1) { rupa_theme_set_active(t_cur_theme_r(0x204060, 0x30F050)); }
+        if (t == 2) { rupa_theme_set_active(t_cur_theme_r(0x7010B0, 0x30F050)); }
+        var q = 0;
+        while (q < 64 * 64) { bhumi_fb_set(fb, q % 64, q / 64, t_cur_ground_r(q % 64, q / 64)); q = q + 1; }
+        render_cursor(fb);
+        if (t == 0) { assert_eq(t_cur_off_r(fb, 31, 29), 0, "the pointer in a theme's two colours"); }
+        if (t == 1) { assert_eq(t_cur_off_r(fb, 31, 29), 0, "  in one with the same rim and another body"); }
+        if (t == 2) { assert_eq(t_cur_off_r(fb, 31, 29), 0, "  and in one with that body and another rim"); }
+        rend_cursor_lift();
+        t = t + 1;
+    }
+    ae_theme_select(0);
+    cursor_style_set(0);
+
+    test_group("render — the pointer on a GPU frame");
+    input_ptr_set(40, 40);
     ae_gpu_frame_ok = 1;
     ae_text_gpu_ok = 1;
     ae_cursor_gpu_ok = 1;
+    ae_chrome_gpu_ok = 1;
+    ae_gpu_alpha_chrome = 0;
     cursor_set(CursorShape.CUR_HAND);
     render_cursor(fb);
     assert_eq(ae_cursor_q_pending(), 1, "a GPU frame queues it");
-    assert_eq(ae_cursor_q_x(), 36, "  at the pointer less the hotspot");
-    assert_eq(ae_cursor_q_y(), 39, "  in both directions");
+    assert_eq(ae_cursor_q_x(), 32, "  at the pointer less the hotspot");
+    assert_eq(ae_cursor_q_y(), 38, "  in both directions");
+    assert_eq(rend_cursor_lift(), 0, "  and keeps no ground, for it drew on none");
+    # ⛔ WHERE NOTHING PAINTS ITS GROUND AGAIN IT SAYS SO, in every frame, and the band brings it.
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "standing still it damages nothing where the whole screen is painted again");
+    ae_gpu_alpha_chrome = 1;
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 32, 38, 24, 26, "with the chrome on the CPU its rows are damaged");
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 32, 38, 24, 26, "  in every frame");
+    cursor_set(CursorShape.CUR_NONE);
+    t_cur_frame_r(fb, d);
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  and none of them for one that is hidden");
+    cursor_set(CursorShape.CUR_HAND);
+    ae_gpu_alpha_chrome = 0;
+    t_cur_frame_r(fb, d);
+    rend_clear_bg_band_set(1);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 32, 38, 24, 26, "with --bandbg, which clears the band and no more, they are as well");
+    rend_clear_bg_band_set(0);
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  and without it not");
     cursor_set(CursorShape.CUR_NONE);
     render_cursor(fb);
     assert_eq(ae_cursor_q_pending(), 0, "none is not queued, nor is the one of the frame before left there");
@@ -1703,7 +1856,7 @@ fn t_grp_cursor_shape_r(): i64 {
     ae_gpu_frame_ok = 0;
     cursor_set(CursorShape.CUR_ARROW);
     input_ptr_set(0, 0);
-    return rend_cursor_mark_drawn(0, 0);
+    return rend_cursor_mark_drawn(0 - 2, 0 - 2);
 }
 
 fn t_grp_gone_cap_r(): i64 {
@@ -1799,7 +1952,7 @@ fn main() {
     # `render_cursor` (they predate the cursor entirely). Left unsettled, every "an idle desktop writes
     # NOTHING" assert reads 18 rows — which is a real property of an UNPAIRED damage/draw, not noise.
     input_ptr_set(0, 0);
-    rend_cursor_mark_drawn(0, 0);
+    rend_cursor_mark_drawn(0 - cursor_hot_x(), 0 - cursor_hot_y());
 
     # ⭐ 0.17.4: `rend_blend` IS the kernel's `#92` op 0x02 for one pixel — the opaque colour at a constant
     # coverage, ALL FOUR BYTES, so its alpha byte is the kernel's too. Expected words: the IEEE-f32 model of
@@ -2839,12 +2992,14 @@ fn main() {
     # AE-7: the cursor's DAMAGE rect must match the cursor's BITMAP
     # ================================================================
     # ⛔ WHEN THE CURSOR GREW FROM A GLYPH TO AN ARROW, THIS WAS THE SILENT HAZARD. The damage rect was
-    # `FONT_W + 2` x `FONT_H + 2` (10x18) — which happens to be *almost* the arrow's 10x20, so a stale rect
-    # would smear only the bottom two rows and only while moving. That is exactly the kind of defect that
-    # survives a screenshot and shows up as "the pointer leaves a trail" three burns later.
+    # `FONT_W + 2` x `FONT_H + 2` (10x18), almost the arrow of then, so a stale rect would have smeared only its bottom
+    # two rows and only while moving. That is exactly the kind of defect that survives a screenshot and shows up as "the
+    # pointer leaves a trail" three burns later.
     test_group("render — the cursor damages its own extent, and nothing when it is still");
     ae_ptr_x = 0; ae_ptr_y = 0;
-    rend_cursor_mark_drawn(0, 0);
+    var chx = cursor_hot_x();
+    var chy = cursor_hot_y();
+    rend_cursor_mark_drawn(0 - chx, 0 - chy);
     var cd = rend_dmg_new();
     # Still -> no damage at all. This is what keeps an idle desktop free under AE-0a.
     assert_eq(rend_cursor_damage(cd), 0, "a stationary cursor returns 0");
@@ -2853,16 +3008,16 @@ fn main() {
     input_ptr_set(100, 200);
     rend_cursor_damage(cd);
     assert_eq(rend_dmg_valid(cd), 1, "a moved cursor damages");
-    assert_eq(rend_dmg_x(cd), 0, "  union starts at the OLD position");
-    assert_eq(rend_dmg_y(cd), 0, "  union starts at the OLD position");
-    # old rect (0,0,w,h) + new rect (100,200,w,h) -> union is 100+w wide, 200+h tall.
+    assert_eq(rend_dmg_x(cd), 0 - chx, "  union starts at the OLD position");
+    assert_eq(rend_dmg_y(cd), 0 - chy, "  union starts at the OLD position");
+    # The old rect and the new one, 100 right of it and 200 down -> union is 100+w wide, 200+h tall.
     assert_eq(rend_dmg_w(cd), 100 + cursor_w(), "  union spans to the NEW rect's right edge");
     assert_eq(rend_dmg_h(cd), 200 + cursor_h(), "  union spans to the NEW rect's bottom edge");
     # ⭐ THE ASSERTION THAT CATCHES A FONT-SIZED RECT: the extent is the cursor's, not the glyph's.
-    assert_eq(cursor_w(), 10, "  and that extent is the bitmap's width");
-    assert_eq(cursor_h(), 20, "  and the bitmap's height (a FONT_H+2 rect would be 18 and smear)");
+    assert_eq(cursor_w(), PTR_W, "  and that extent is the drawing's width");
+    assert_eq(cursor_h(), PTR_H, "  and the drawing's height (a FONT_H+2 rect would be 18 and smear)");
     # A single un-moved settle then re-damages nothing, proving mark_drawn pairs with the damage.
-    rend_cursor_mark_drawn(100, 200);
+    rend_cursor_mark_drawn(100 - chx, 200 - chy);
     rend_dmg_clear(cd);
     assert_eq(rend_cursor_damage(cd), 0, "settled at the new position -> free again");
     assert_eq(rend_dmg_valid(cd), 0, "  and nothing damaged");
@@ -2888,8 +3043,8 @@ fn main() {
     ae_cursor_q_clear();
     render_cursor(curfb);
     assert_eq(ae_cursor_q_pending(), 1, "a healthy GPU frame QUEUES the cursor");
-    assert_eq(ae_cursor_q_x(), 4, "  at the pointer x");
-    assert_eq(ae_cursor_q_y(), 4, "  at the pointer y");
+    assert_eq(ae_cursor_q_x(), 4 - chx, "  at the pointer x, less the hotspot");
+    assert_eq(ae_cursor_q_y(), 4 - chy, "  and at its y");
     # ⭐ AND IT DREW NOTHING — which is exactly why a refusal used to lose the pointer entirely.
     assert_eq(bhumi_fb_get(curfb, 4, 4), 0, "  and drew NO pixel itself (the emit owes it)");
 
@@ -2906,43 +3061,23 @@ fn main() {
     ae_cursor_q_clear();
     render_cursor(curfb);
     assert_eq(ae_cursor_q_pending(), 0, "a retired path does NOT queue");
-    # ⛔⛔ PRE-FILL, OR THIS ENTIRE CHECK IS VACUOUS — and the first version of it was. The outline colour is
-    # `bhumi_xrgb(0,0,0)` = **0**, which is byte-identical to an untouched framebuffer: a `!= 0` count sees
-    # only the FILL (73 of 131 pixels), and `assert_eq(fb_get(tip), xrgb(0,0,0))` passes on a zeroed buffer
-    # whether or not anything was drawn. Painting a distinctive background first makes "black" an observable
-    # WRITE instead of an absence. [[feedback_instrument_discipline]] rule 2 — calibrate the null.
+    # ⛔⛔ PRE-FILL, OR THIS ENTIRE CHECK IS VACUOUS — and the first version of it was: an outline that was black looked
+    # the same as an untouched framebuffer. A ground of its own makes every pixel an observable WRITE instead of an
+    # absence. [[feedback_instrument_discipline]] rule 2 — calibrate the null.
     # ⚠ PAINTED WITH `bhumi_fb_set` DIRECTLY, not `fill_rect`: this test needs `ae_gpu_frame_ok == 1` (that
     # is the whole point — the LATCH, not the frame kind, must cause the fallback), and on a GPU frame
     # `fill_rect` enqueues for the shader instead of touching the buffer. Measured: it painted nothing and
     # the count read 200, i.e. the full bitmap box differing from a background that was never there.
-    var BG = bhumi_xrgb(9, 9, 9);
+    rend_cursor_lift();
     var by = 0;
-    while (by < 40) {
-        var bx = 0;
-        while (bx < 32) { bhumi_fb_set(curfb, bx, by, BG); bx = bx + 1; }
-        by = by + 1;
-    }
-    assert_eq(bhumi_fb_get(curfb, 4, 4), BG, "  precondition: the tip pixel starts as background");
+    while (by < 64 * 64) { bhumi_fb_set(curfb, by % 64, by / 64, t_cur_ground_r(by % 64, by / 64)); by = by + 1; }
+    assert_eq(bhumi_fb_get(curfb, 4, 4), t_cur_ground_r(4, 4), "  precondition: the tip pixel starts as the ground");
     assert_eq(ae_gpu_frame_ok, 1, "  precondition: this IS a GPU frame -- the latch is what redirects it");
     ae_cursor_q_clear();
     render_cursor(curfb);
-    # The tip is at the hotspot and it is outline (black); the body is white. Both are now REAL writes.
-    assert_eq(bhumi_fb_get(curfb, 4, 4), bhumi_xrgb(0, 0, 0), "the TIP is drawn on the CPU, in outline black");
-    assert_eq(bhumi_fb_get(curfb, 5, 6), bhumi_xrgb(255, 255, 255), "the BODY is drawn on the CPU, in fill white");
-    # Count what CHANGED from the background, so neither a one-pixel stub nor a fill-only draw can pass.
-    var drawn = 0;
-    var cy2 = 0;
-    while (cy2 < cursor_h()) {
-        var cx2 = 0;
-        while (cx2 < cursor_w()) {
-            if (bhumi_fb_get(curfb, 4 + cx2, 4 + cy2) != BG) { drawn = drawn + 1; }
-            cx2 = cx2 + 1;
-        }
-        cy2 = cy2 + 1;
-    }
-    assert_eq(drawn, t_layer_count_r(CursorK.CUR_FILL) + t_layer_count_r(CursorK.CUR_OUTLINE),
-      "every fill AND outline pixel of the arrow reached the framebuffer");
-    assert_eq(t_gt_r(t_layer_count_r(CursorK.CUR_OUTLINE), 0), 1, "  (and the outline count is non-zero)");
+    assert_neq(bhumi_fb_get(curfb, 4, 4), t_cur_ground_r(4, 4), "the TIP is drawn on the CPU");
+    assert_eq(t_cur_off_r(curfb, 4, 4), 0, "  and so is every other pixel of the pointer, blended, and no more than that");
+    rend_cursor_lift();
     # ⚠ Restore, or every later assertion inherits a retired cursor.
     ae_cursor_gpu_ok = 1;
     ae_gpu_frame_ok = 0;

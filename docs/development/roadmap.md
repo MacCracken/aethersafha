@@ -33,6 +33,8 @@
 Input and every line after it moved up one on 2026-12-26, when the shell took 0.19.x. Older text that says 0.19.x for
 input, or 0.23.x for the foreign-app lane, means the numbers before that.
 
+0.21.0 brought the new pointer ahead of its line's theme (operator, 2026-12-31).
+
 Reactive repairs interleave as patches on the current line. A pin bump happens only when the operator asks for it or
 the work needs it.
 
@@ -47,6 +49,7 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 |---|---|---|
 | D1 | **Burn the phase instrument**, reading the `cumulative us (client blit, #84 flip, input, yield, period)` line. It decides D2: blit points to damage rects, but only if a client copy costs far more than one wait a row (D16); flip to vblank pacing, yield to the clients, input to the drain. Iron measured 7–15 fps on 2026-08-22. ⚠ The clear's timer read 0 because a GPU frame only queues the fill there; D16 times it. | needs iron |
 | D16 | **Was the frame spent waiting, once per pixel row?** Through agnos 1.58.2, `#88` and a windowed `#87` waited for the GPU after every row. Both halves of the repair are built and neither is burned: 0.18.4 sends a full-width rect as one `#85` band and skips a body that an opaque client covers, and agnos 1.58.3 waits once for up to 256 rows. The evidence: with one terminal up throughout, 2026-08-22 took 150.4 ms for about 1,430 rows, 105 µs each, and agnos measured 108 µs a row by itself. Read fill time over fill packets on the `per GPU frame` line, after `/bin/gpucopy` exits 95 (burn card §1a). ⚠ Every timed window of that burn ran with `--bandbg`, so 0.18.3's own clear has no iron time. | needs iron |
+| D17 | **The pointer through `#92` op 0x02** (0.21.0; burn card §1e): two masks of a byte a pixel in the theme's colours, over both flip buffers, and what they cost. The op has run on iron, and so has a mask with a shape in it (`/bin/gpucov`), but no pointer. | needs iron |
 | D5 | **Theme repaint on the GPU path**, reported 2026-08-18 and not reproduced. QEMU covers only the CPU path. | unconfirmed |
 | D8 | **Does a Keychron media key move the cursor?** Declare one keypress in advance. (The `#86` slot ceiling this row also carried is closed: 16 on all three compositor runs of 2026-08-22.) | open |
 | D4 | **`ls` in puka lays out for puka's window.** The per-terminal window size is built: agnos `CH_WINSZ_SET` / `CH_WINSZ_GET` (1.57.17), set by puka 0.7.4 and read by kriya 1.9.5. The fault was seen on iron on 2026-08-22, and the repair has not run there. | needs iron |
@@ -56,6 +59,7 @@ about the GPU path; only iron does. Every item here has run on a host or not at 
 
 | # | Item | State |
 |---|---|---|
+| D18 | **Where the GPU refuses a run of text, the pointer goes under the windows.** The text and the chrome move to the CPU from the next frame on, and the pointer with them, but the frame stays the GPU's: `ae_gpu_frame_plan` asks for the pointer's own latch and not for the text's. Every client surface then lies over the pointer. Seen on 2026-12-31 with the kernel's GPU calls played on Linux; it was so before the new pointer. Either the plan asks for both, or the pointer stays on the card when only the text has left it. | open |
 | D7 | **A wedged compositor writes no log.** The `/klug.txt` spill covers a crash and a quit, but not a hang. | open |
 
 ### Cleanup

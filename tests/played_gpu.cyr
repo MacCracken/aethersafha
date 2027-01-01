@@ -1,0 +1,266 @@
+# src/gpu.cyr AS IT RUNS ON AGNOS WITH AN AMD GPU, and the kernel's calls that it makes, played in the same program: the
+# slots (`#86`, `#72`), the caps (`#89`), the fills, copies and blends (`#88`, `#87`, `#39`, `#90`, and ops 0x01, 0x02, 0x03
+# and 0x06 of `#92`), two back buffers, and the flip (`#84`). For the suites that ask what is on the screen after a frame.
+#
+# ⛔ INCLUDE THIS LAST, and src/gpu.cyr nowhere else. The define holds for every file that is included after it, and for none
+# before nor for the suite itself: gpu.cyr's agnos arms are compiled, and the rest of the program is the Linux one. ⚠ A file
+# that another one includes counts as after it, wherever that one stands, so the suite names those itself: src/children.cyr
+# and the others that have an arm for agnos.
+# ⚠ EACH CALL REFUSES WHAT AGNOS REFUSES, and clips nothing (agnos kernel/core/syscall.cyr, and § 3.4 of its
+# docs/development/agnos-userland-abi.md). The pixels are those of src/render.cyr's blends, which tests/render.tcyr holds to
+# the kernel's. ⛔ What a shader really does, and what it costs, only a card shows.
+# ⚠ `#85` is the one call that cannot be played: gpu.cyr makes it by its number, because the stdlib's wrapper leaves two of
+# its three arguments out. Here it has a number that Linux has no call for, which is a refusal, and what it was to fill goes
+# to `#88`, the same pixels.
+#define CYRIUS_TARGET_AGNOS
+
+enum PlayedCall { SYS_GPU_FILL = 400; }
+
+include "src/gpu.cyr"
+
+enum PlayedGpu {
+    PG_SLOTS = 16;
+    PG_SLOT_MAX = 33554432;
+    PG_GUTTER = 4;             # columns of a back buffer that no screen shows, as on archaemenid
+    PG_OPS = 0x1FF5F;          # what agnos 1.59.2 advertises
+}
+var pg_h = 0;
+var pg_pitch = 0;
+var pg_ops = 0;
+var pg_bb: i64[2];
+var pg_back = 0;               # the one that is drawn into
+var pg_shown = 0;              # the one that was flipped to last; 0 = none yet
+var pg_flips = 0;
+var pg_mem: i64[16];
+var pg_size: i64[16];
+# ⭐ ONE REFUSAL ON ORDER: the next record of op `pg_no_op` that reads the slot `pg_no_slot` is refused for the reason
+# `pg_no_why`; with op 0 it is the next write of `pg_no_why` bytes to that slot. `pg_no_skip` of them go through before it.
+# Once, and then nothing is.
+var pg_no_slot = 0;
+var pg_no_op = 0;
+var pg_no_why = 0;
+var pg_no_skip = 0;
+
+fn pg_refuse(slot, op, why, skip): i64 {
+    pg_no_slot = slot;
+    pg_no_op = op;
+    pg_no_why = why;
+    pg_no_skip = skip;
+    return 0;
+}
+fn pg_refused(slot, op, why): i64 {
+    if ((pg_no_slot == 0) || (slot != pg_no_slot) || (op != pg_no_op)) { return 0; }
+    if ((op == 0) && (why != pg_no_why)) { return 0; }
+    if (pg_no_skip > 0) { pg_no_skip = pg_no_skip - 1; return 0; }
+    pg_no_slot = 0;
+    return 1;
+}
+
+# Where pixel (x, y) of the buffer that is drawn into is, and whether the rect `wh` at `dstxy` lies in it.
+fn pg_at(x, y): i64 { return load64(&pg_bb + pg_back * 8) + y * pg_pitch + x * 4; }
+fn pg_inside(wh, dstxy): i64 {
+    var w = wh & 0xFFFF;
+    var h = (wh >> 16) & 0xFFFF;
+    if ((w < 1) || (h < 1)) { return 0; }
+    if (((dstxy & 0xFFFF) + w) * 4 > pg_pitch) { return 0; }
+    return ((dstxy >> 16) & 0xFFFF) + h <= pg_h;
+}
+# A slot's memory, or 0 when it has none or fewer than `need` bytes.
+fn pg_slot(id, need): i64 {
+    if ((id < 1) || (id > PG_SLOTS)) { return 0; }
+    if (load64(&pg_size + (id - 1) * 8) < need) { return 0; }
+    return load64(&pg_mem + (id - 1) * 8);
+}
+
+fn sys_shm_create_gpu(size): i64 {
+    if ((size < 1) || (size > PG_SLOT_MAX)) { return 0 - 1; }
+    var i = 0;
+    while (i < PG_SLOTS) {
+        if (load64(&pg_mem + i * 8) == 0) {
+            var mem = alloc(size);
+            if (mem == 0) { return 0 - 1; }
+            memset(mem, 0, size);
+            store64(&pg_mem + i * 8, mem);
+            store64(&pg_size + i * 8, size);
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn sys_shm_write(id, src, size): i64 {
+    var mem = pg_slot(id, size);
+    if ((mem == 0) || (size < 1)) { return 0 - 1; }
+    if (pg_refused(id, 0, size) == 1) { return 0 - 1; }
+    memcpy(mem, src, size);
+    return 0;
+}
+fn sys_gpu_caps(buf, len): i64 {
+    if (len < 32) { return 0 - 1; }
+    store32(buf, 0x1F);                        # present, armed, carveout, shader, batched
+    store32(buf + 4, pg_pitch);
+    store32(buf + 8, pg_pitch / 4);
+    store32(buf + 12, pg_h);
+    store32(buf + 16, PG_SLOTS);
+    store32(buf + 20, PG_SLOTS);
+    store32(buf + 24, PG_SLOT_MAX);
+    store32(buf + 28, pg_ops);
+    return 0;
+}
+
+fn sys_gpu_fill_rect(color, wh, dstxy): i64 {
+    if (pg_inside(wh, dstxy) == 0) { return 0 - 1; }
+    var w = wh & 0xFFFF;
+    var r = 0;
+    while (r < wh >> 16) {
+        var p = pg_at(dstxy & 0xFFFF, (dstxy >> 16) + r);
+        var c = 0;
+        while (c < w) { store32(p + c * 4, color); c = c + 1; }
+        r = r + 1;
+    }
+    return 0;
+}
+fn sys_gpu_blit_shm(id, wh, dstxy): i64 {
+    var w = wh & 0xFFFF;
+    var h = (wh >> 16) & 0xFFFF;
+    var src = pg_slot(id, w * 4 * h);
+    if ((src == 0) || (pg_inside(wh, dstxy) == 0)) { return 0 - 1; }
+    var r = 0;
+    while (r < h) { memcpy(pg_at(dstxy & 0xFFFF, (dstxy >> 16) + r), src + r * w * 4, w * 4); r = r + 1; }
+    return 0;
+}
+# ⚠ Only with the bit that leaves the flip to `#84`: gpu.cyr has no other use of it.
+fn sys_blit(src, w, h, dstxy): i64 {
+    var xy = dstxy & 0xFFFFFFFF;
+    if ((dstxy >> 32) != (AE_BLIT_DEFER >> 32)) { return 0 - 1; }
+    if (pg_inside((h << 16) | w, xy) == 0) { return 0 - 1; }
+    var r = 0;
+    while (r < h) { memcpy(pg_at(xy & 0xFFFF, (xy >> 16) + r), src + r * w * 4, w * 4); r = r + 1; }
+    return 0;
+}
+fn sys_gpu_readback_shm(id, wh, srcxy): i64 {
+    var w = wh & 0xFFFF;
+    var h = (wh >> 16) & 0xFFFF;
+    var dst = pg_slot(id, w * 4 * h);
+    if ((dst == 0) || (pg_inside(wh, srcxy) == 0)) { return 0 - 1; }
+    var r = 0;
+    while (r < h) { memcpy(dst + r * w * 4, pg_at(srcxy & 0xFFFF, (srcxy >> 16) + r), w * 4); r = r + 1; }
+    return 0;
+}
+fn sys_gpu_present(): i64 {
+    pg_shown = load64(&pg_bb + pg_back * 8);
+    pg_back = 1 - pg_back;
+    pg_flips = pg_flips + 1;
+    return 1;
+}
+
+# One record of `#92`. -> 0, or the reason as the kernel packs it, which for the only record is its index 0.
+fn sys_gpu_shader_op(d, len): i64 {
+    if (len != 64) { return 0 - 11; }
+    var op = load32(d);
+    if (((op != 1) && (op != 2) && (op != 3) && (op != 6)) || (((pg_ops >> op) & 1) == 0)) { return 0 - 2; }
+    # ⛔ Every dword that an op does not define has to be zero.
+    var mine = (1 << 0) | (1 << 4) | (1 << 5);
+    var from = 2;
+    if ((op == 2) || (op == 3)) { from = 3; }
+    mine = mine | (1 << from);
+    if (op != 1) { mine = mine | (1 << 9); }
+    var i = 0;
+    while (i < 16) {
+        if ((((mine >> i) & 1) == 0) && (load32(d + i * 4) != 0)) { return 0 - 12; }
+        i = i + 1;
+    }
+    var wh = load32(d + 16);
+    var w = wh & 0xFFFF;
+    var h = wh >> 16;
+    var xy = load32(d + 20);
+    var word = load32(d + 36);
+    if ((w < 1) || (h < 1)) { return 0 - 6; }
+    if (pg_inside(wh, xy) == 0) { return 0 - 5; }
+    var need = w * 4 * h;
+    if (op == 2) { need = w * h; }
+    if (op == 3) { need = ((w + 7) / 8) * h; }
+    var id = load32(d + from * 4);
+    if (pg_slot(id, 0) == 0) { return 0 - 3; }
+    var s = pg_slot(id, need);
+    if (s == 0) { return 0 - 4; }
+    var why = pg_no_why;
+    if (pg_refused(id, op, 0) == 1) { return 0 - why; }
+    if (op == 2) { return pg_blend_cov(s, w, h, xy, word); }
+    var r = 0;
+    while (r < h) {
+        var p = pg_at(xy & 0xFFFF, (xy >> 16) + r);
+        var c = 0;
+        while (c < w) {
+            if (op == 1) { store32(p, rend_px_premul(load32(s + (r * w + c) * 4), load32(p))); }
+            elif (op == 6) { store32(p, rend_blend_alpha_px(load32(s + (r * w + c) * 4), load32(p), word)); }
+            elif ((load8(s + r * ((w + 7) / 8) + c / 8) & (0x80 >> (c & 7))) != 0) { store32(p, word); }
+            p = p + 4;
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+# Op 0x02: `word` over what is there, by how much of each pixel the mask covers. ⚠ The colour's own alpha byte counts, as in
+# the shader. One coverage after the other, because a blend has tables for one.
+fn pg_blend_cov(mask, w, h, xy, word): i64 {
+    var there[256];
+    memset(&there, 0, 256);
+    var i = 0;
+    while (i < w * h) { store8(&there + load8(mask + i), 1); i = i + 1; }
+    var cov = 1;                                # 0 leaves the ground as it is
+    while (cov < 256) {
+        i = 0;
+        while ((load8(&there + cov) == 1) && (i < w * h)) {
+            if (load8(mask + i) == cov) {
+                var p = pg_at((xy & 0xFFFF) + i % w, (xy >> 16) + i / w);
+                store32(p, rend_blend_alpha_px(word, load32(p), cov));
+            }
+            i = i + 1;
+        }
+        cov = cov + 1;
+    }
+    return 0;
+}
+
+# ⭐ A BOOT: a `w` x `h` screen, a card that advertises `ops` with its slots empty and both back buffers black, and gpu.cyr as
+# it is when the desktop starts. ⚠ `ops` 0 is a machine without a card, where every frame is the CPU's.
+fn pg_boot(w, h, ops): i64 {
+    pg_h = h;
+    pg_pitch = (w + PG_GUTTER) * 4;
+    pg_ops = ops;
+    pg_back = 0;
+    pg_shown = 0;
+    pg_flips = 0;
+    pg_refuse(0, 0, 0, 0);
+    store64(&pg_bb, alloc(pg_pitch * h));
+    store64(&pg_bb + 8, alloc(pg_pitch * h));
+    memset(load64(&pg_bb), 0, pg_pitch * h);
+    memset(load64(&pg_bb + 8), 0, pg_pitch * h);
+    memset(&pg_mem, 0, PG_SLOTS * 8);
+    memset(&pg_size, 0, PG_SLOTS * 8);
+    ae_gpu_probed = 0;
+    ae_gpu_mode = 0;
+    ae_gpu_blend = 0;
+    ae_gpu_glyph_op = 0;
+    ae_gpu_batched = 0;
+    ae_gpu_frame_ok = 0;
+    ae_gpu_wp_slot = 0;
+    ae_gpu_wp_fail = 0;
+    ae_gpu_pan_slot = 0;
+    ae_gpu_pan_ser = 0;
+    ae_gpu_pan_fail = 0;
+    ae_gpu_cov_slot = 0;
+    ae_gpu_cov_alpha = 0 - 1;
+    ae_gpu_cov_fail = 0;
+    ae_gpu_glyph_slot = 0;
+    ae_gpu_text_fail = 0;
+    ae_text_gpu_ok = 1;
+    ae_chrome_gpu_ok = 1;
+    ae_cursor_gpu_ok = 1;
+    ae_band_gpu_ok = 1;
+    if (ops == 0) { ae_gpu_probed = 1; return 0; }
+    return ae_gpu_probe();
+}

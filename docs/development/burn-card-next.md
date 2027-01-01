@@ -127,15 +127,34 @@ not been seen.
 3. **Super and a click on puka, quickly.** The launcher must not open.
 4. Say how the tap feels at this frame rate, and whether the F-row needs Fn.
 
-## 1e. A TITLE AND ANOTHER POINTER — what QEMU cannot show
-⚠ Needs a program built on setu 0.13.0 or later that has both, such as voyager 0.0.2. The pointer's shapes go through `#92` op 0x03
-like the arrow, as masks 7 and 12 pixels wide with a hotspot that is not their corner, and no QEMU has run that.
+## 1e. A TITLE, AND THE POINTER — what QEMU cannot show
+⚠ The title and a program's own pointer need a program built on setu 0.13.0 or later that has both, such as voyager 0.0.2.
+⭐ **Since 0.21.0 the pointer goes through another op.** It was two masks through `#92` op 0x03, one bit a pixel. It is two through op
+0x02 BLEND_COV now, a byte a pixel and 624 bytes each, in the theme's colours. No GPU has drawn it. Op 0x02 itself has run on iron, for
+see-through title bars, with a mask of one value; a mask with a shape in it only in `/bin/gpucov`, which exits 95.
 
-1. Open it. Its title bar reads `<name>: <title>`, also when it is maximized and the title is long: up to 64 letters in one run. ⛔ A title bar with no text
+1. **The log first:** `aethersafha: the pointer is on the shader cores, blended (two #92 op 0x02 masks)`.
+   - `with steps (two #92 op 0x03 masks)` ⇒ the kernel did not advertise op 0x02. The edge has steps then, and that is no fault of the desktop's.
+   - ⛔ `#92 op 0x02 refused a cursor mask` ⇒ the whole desktop is on the CPU from there on. Write down the line, and `gpucov`'s exit code.
+2. **Look at it closely, over the background, a title bar, puka's black and the panel.** Near-white with a dark rim on a dark theme, near-black with a
+   light rim on a light one, and smooth. ⛔ Washed out, or brighter than white ⇒ the colour went in without its alpha. ⛔ Leaning or in
+   stripes ⇒ the mask's rows are not where the shader reads them.
+3. **Leave it alone for 10 s on the bare background of a light theme** (Ctrl+F3 twice), and then over a window's edge. ⛔ A rim that gets harder while
+   nobody touches it is drawn over itself: one of the two flip buffers was not painted under it. If it flickers, it is one of them alone.
+   Once more with `run /bin/aethersafha --opacity 128`.
+4. **Push it into all four corners.** It runs off the screen and comes back whole, and the log has no refusal.
+5. **Over the left, right and lower edge of a window and both lower corners** it is a double arrow that goes the way the edge does. Hold one and pull
+   far away: it stays so until you let go. Move a window by its title bar: the arrow.
+6. **Another arrow:** write `pointer = "mark"` into `/.aethersafha/config.cyml`, from puka or with settle 0.2.0. It changes within two seconds, and
+   nobody has to move it.
+7. **Its cost.** Two dispatches a frame as before, with 624 pixels each where the arrow had at most 200. They are inside `present`, and have no time of their own.
+   So compare `present` with a run over a program that hides the pointer, if there is one; else with the last burn's, the same windows and the
+   same size. ⛔ More than a few hundred us more ⇒ say so here: the masks are the same in every frame and need not be staged again.
+8. The title: the bar reads `<name>: <title>`, also when it is maximized and the title is long: up to 64 letters in one run. ⛔ A title bar with no text
    at all ⇒ the run was refused; the log has a line for it.
-2. Move the pointer slowly onto a link and off it, then onto a text field, then out over the title bar. Hand, arrow, text cursor, arrow, each whole and
-   with a closed outline. **Let it stand still where the shape changes**: nothing of the old one may stay or flicker. One that flickers is one flip buffer.
-3. Load another page. The entry on the panel changes its text, in place, and no entry beside it moves.
+9. Move the pointer slowly onto a link and off it, then onto a text field, then out over the title bar. Hand, arrow, text cursor, arrow, each whole.
+   **Let it stand still where the shape changes**: nothing of the old one may stay or flicker. One that flickers is one flip buffer.
+10. Load another page. The entry on the panel changes its text, in place, and no entry beside it moves.
 
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).

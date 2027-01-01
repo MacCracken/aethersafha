@@ -49,6 +49,8 @@ fn stg__do(): i64 {
     if (vin_desk_ok(d, VinDesk.VIN_THEME) == 1) {
         if (vin_desk_theme(d) != ae_theme_index()) { ae_theme_select(vin_desk_theme(d)); }
     }
+    # How the arrow looks. The next frame draws it, and damages what it takes the place of (`rend_cursor_damage`).
+    if (vin_desk_ok(d, VinDesk.VIN_POINTER) == 1) { cursor_style_set(vin_desk_pointer(d)); }
     var off = vin_desk_offset(d);
     if ((vin_desk_ok(d, VinDesk.VIN_OFFSET) == 1) && (off != stg_off)) {
         stg_off = off;

@@ -4,6 +4,48 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.0] - 2027-01-01 — a new pointer
+
+### Added
+
+- **A new pointer, with smooth edges and in the theme's colours.** The body is the theme's ink. The rim around it is the background on a dark theme, and on a light one the lighter colour of a window. Another theme
+  changes it with everything else, also under a mouse that nobody touches. It was a white arrow with a black outline and hard edges.
+- **A choice of two arrows:** `pointer = "arrow"` in `~/.aethersafha/config.cyml`, or `"mark"`, which is drawn after the A of AGNOS's mark ([guide](docs/guides/settings.md)). It shows within a second or two
+  while the desktop runs, and a wrong line changes nothing and is named, like the other settings. The hand, the text cursor and the shapes over an edge are the same with both. settle 0.2.0 has it in its window.
+- **Over an edge that can be dragged the pointer shows which way it goes:** left and right, up and down, or aslant at the two lower corners. It is there exactly where a press takes hold of the edge, and it stays for
+  as long as the edge is held, wherever the mouse goes. Moving a window by its title bar keeps the arrow.
+- A program that asks for the arrow gets the chosen one, and no program can ask for a shape that belongs to an edge ([contract](docs/architecture/001-setu-client-contract.md) § 3b).
+
+### Changed
+
+- **On a graphics card the pointer goes through `#92` op 0x02**, which blends a colour by how much of each pixel a mask covers: one mask for the rim and one for the body, 624 bytes each. A kernel that does not
+  advertise that op gets two masks of one bit a pixel through op 0x03, as before, and an edge with steps. A refused mask still costs one frame of the pointer and a line in the log, and from then on the CPU draws
+  the whole desktop. A batch that fails costs that whole frame.
+  ⚠ No graphics card has drawn it yet.
+- **A frame that the CPU draws keeps what the pointer covers and puts it back before the next one.** A blended pointer that is drawn twice over the same pixels gets a harder edge each time, and no frame paints everything
+  again. Where the card composites with the chrome on the CPU, the pointer's rows are damaged in every frame for the same reason.
+- vinyasa 0.1.0 → 0.2.0.
+
+### Performance
+
+- **The panel is drawn anew in less than a millisecond, where its mark alone took 76.** That is each time a number on it changes, so about once a second, and nothing else moved meanwhile, the pointer included. The smooth mark made the
+  blend's table of 65,536 entries anew at nearly each of its runs; now it makes its fourteen colours once and fills with them. 76 ms → 0.42 ms on the development host, in all four themes, with the same pixels. It was so since the mark came, in 0.19.6.
+- Drawing the pointer on the CPU takes 28 µs a frame, putting the ground back included; the old one took 33 µs (the best mean of 15 × 2,000 on the development host, which was busy).
+
+### Tests
+
+- `tests/pointer_frames.tcyr`, a new suite, draws 190 frames twice, without a pointer and with one, and compares every pixel of every frame: idle ones, moved and covered windows, other themes, styles and shapes, the four corners. It does so for
+  the CPU and for a graphics card in four ways: everything on the card, `--bandbg`, the chrome on the CPU, and a kernel without op 0x02. Then the card refuses a mask, or fails a batch, and the suite holds what that costs. The card's frames are
+  `src/gpu.cyr`'s own, and the kernel's calls behind it are played, with two back buffers and the flip (`tests/played_gpu.cyr`). ⚠ It says nothing of what a shader really does, or of its cost.
+- `tests/route.tcyr` presses on every third pixel of every third row, with five windows open, and asks whether the pointer had said so.
+- The suites are 51 with 8,449 assertions, 264 more than at 0.20.0. Faults put in on purpose, one at a time, each make a suite fail: 65, and 29 more in the card's frames, the blend and the routing when the new suite was written.
+- CI builds the three benches as well. None of its steps had done so, and one that no longer compiles shows nowhere else.
+- `scripts/qemu-input.py` reads the pointers out of `src/pointers.cyr` and the colours out of rupa, so it has no second copy of either. `settings` has the new line, right, wrong and taken out, each in another theme and compared
+  pixel by pixel. `drag` has the shapes over the five edges, and the arrow after two seconds on the bare background. It waits for the pointer, and sends it again when it did not come. All fourteen scenarios pass. A desktop that
+  draws the pointer over itself fails the last of those and nothing else, and 0.20.0 fails every check of the pointer.
+- On AGNOS 1.59.2 in QEMU `super-key-test.py`, `launcher-panel-test.py`, `leave-panel-test.py` and `settle-test.py` pass with this desktop, and with settle 0.2.0 the other arrow is on the screen there, every pixel as it should be.
+  ⚠ While the machine was busy `settle-test.py` failed in some runs, and in the one of 0.20.0 as well: the file had another theme or offset than the keys were to choose, as if a key had counted twice.
+
 ## [0.20.0] - 2026-12-31 — Super, keys with Ctrl, titles and cursors
 
 ### Added

@@ -1172,58 +1172,95 @@ fn deco_hit(win, px, py): i64 {
     return Deco.DECO_BODY;
 }
 
-# ⭐⭐ THE CURSOR (`AE-7`) — drawn through `draw_text`, and that choice is load-bearing.
+# ============================================================================================
+# ⭐⭐ THE POINTER (`AE-7`)
+# ============================================================================================
+# ⛔ IT CANNOT GO THROUGH `fill_rect`. On an agnos GPU frame everything that is queued as chrome goes down UNDER the
+# client surfaces, so a pointer drawn as chrome disappears the moment it crosses an app. It has a place of its own at the
+# end of the frame: `ae_gpu_emit_cursor` on the graphics card, and `render_cursor_cpu` after everything else otherwise.
 #
-# ⛔ IT CANNOT GO THROUGH `fill_rect`. On an agnos GPU frame the chrome rect queue is emitted BEFORE the
-# client surfaces and the `#39` blit is skipped entirely, so anything drawn as chrome lands UNDER every
-# client window — a cursor that disappears the moment it crosses an app. `draw_text`'s queue is drained
-# AFTER the client blits (that ordering exists for exactly this reason), so a glyph composites on top
-# with no new GPU path and no change to the frame plan.
+# ⭐ IT IS TWO LAYERS, EACH BLENDED BY HOW MUCH OF A PIXEL IT COVERS: the rim, and the body over it. Shapes, hotspots,
+# clipping and packing live in `src/cursor.cyr`, which is pure. The blend is the one that chrome and client surfaces
+# have, `#92` op 0x02, and the CPU arm below computes the same words (tests/render.tcyr).
 #
-# ⭐⭐ A REAL ARROW NOW, NOT A GLYPH. The first cut drew the character `+` — deliberately, to reuse the
-# iron-proven `#92` op 0x03 path instead of debugging a second overlay kind alongside the pointer itself.
-# That cut is spent: `+` has no direction and no visible hotspot, and the operator's verdict on seeing it
-# was exactly right — it is a *pixel*, not a cursor.
-# ⭐ The arrow needs no new kernel path either, because op 0x03 paints an arbitrary 1bpp mask in a colour
-# and is not font-specific: the cursor is TWO masks through the same op, outline in black then fill in
-# white. Shape, clipping and packing live in `src/cursor.cyr`, which is pure and unit-tested.
+# ⛔⛔ A BLENDED POINTER GOES DOWN EXACTLY ONCE OVER FRESH GROUND. Drawn twice over the same pixels its edges get harder
+# with every frame, and no frame paints everything again: what is under the pointer is new where a window lies, and is
+# what the last frame left where the background is outside the damage band. So:
+#   a CPU frame    keeps the ground that the pointer covers, and puts it back before the next frame draws anything
+#                  (`rend_cursor_lift`). The framebuffer is then what it would be without a pointer.
+#   a GPU frame    draws into a back buffer, of which there are two. With the background and the chrome on the graphics
+#                  card both are painted whole in every frame. Where they are not, the pointer's rows are damaged in
+#                  every frame, so that the band covers them (`rend_cursor_ground_stays`).
 
-# ⚠ THE CURSOR MOVES EVERY FRAME IT MOVES AT ALL, so it damages every frame — and its OLD position must
-# be damaged too or it smears a trail. That is the same `union(cur, prev)` requirement a moving window
-# has, and the same trap as the CLOSED window whose rect left the live list: the damage model only
-# knows about things it is told about, and the cursor is not in the window vector.
-# What was drawn last: the shape, where its bitmap's corner was, and its size. ⚠ -1 FOR THE SHAPE means that nothing is
-# drawn that we know of. The corner cannot say it: it is the pointer less the hotspot, and -1 is a place like any other.
-var ae_cursor_ps = 0 - 1;
+# ⚠ WHERE IT MOVES, IT DAMAGES ITS OLD PLACE TOO, or it leaves a trail of itself. That is the same `union(cur, prev)`
+# requirement a moving window has: the damage model only knows about things it is told about, and the pointer is not in
+# the window vector.
+# What was drawn last: the drawing, where its corner was, its size and its two colours. ⚠ -2 FOR THE DRAWING means that
+# nothing is drawn that we know of; -1 is the pointer that is hidden (CUR_ART_NONE). The corner cannot say it: it is the
+# pointer less the hotspot, and -1 is a place like any other.
+var ae_cursor_pa = 0 - 2;
 var ae_cursor_px = 0;
 var ae_cursor_py = 0;
 var ae_cursor_pw = 0;
 var ae_cursor_ph = 0;
+var ae_cursor_prim = 0;
+var ae_cursor_pbody = 0;
+
+# ⭐ THE COLOURS ARE THE THEME'S: the body its ink, as all text, and the rim its background, which on a light theme is the
+# lighter one of a window instead. Never the accent, which says where the keys go (ADR 0005). The two are at least
+# 14.9:1 apart in each of the four themes, so whatever the ground is, one of them stands out on it.
+fn ae_cursor_body_colour(): i64 { return ae_bhumi(rupa_theme_ink(rupa_theme_active())); }
+fn ae_cursor_rim_colour(): i64 {
+    var t = rupa_theme_active();
+    if (rupa_theme_is_dark(t) == 1) { return ae_bhumi(rupa_theme_bg(t)); }
+    return ae_bhumi(rupa_theme_widget(t));
+}
+
+# Does the pointer go to the graphics card in this frame? ⛔ THE SAME LATCH THE TEXT PATH USES, and it must be: if `#92`
+# op 0x03 has been retired then `ae_chrome_on_gpu()` brings the `#39` blit back, which is the only thing that makes
+# CPU-drawn pixels reach the screen. Queueing for a GPU emit that will not happen loses the pointer silently; drawing on
+# the CPU while the blit is skipped loses it just as silently. These flags have to agree.
+fn rend_cursor_on_gpu(): i64 {
+    if ((ae_gpu_frame_ok == 1) && (ae_text_gpu_ok == 1) && (ae_cursor_gpu_ok == 1)) { return 1; }
+    return 0;
+}
+
+# 1 = nothing paints the ground under a GPU pointer again unless it is damaged. ⛔ A back buffer keeps what was in it:
+# with the chrome on the CPU the `#39` blit brings the band and no more, and `--bandbg` clears the band and no more. The
+# pointer would be blended over itself there, every second frame in the same buffer.
+fn rend_cursor_ground_stays(): i64 {
+    if (rend_cursor_on_gpu() == 0) { return 0; }
+    if (ae_chrome_on_gpu() == 0) { return 1; }
+    return rend_clear_bg_band();
+}
+
+# Is what stands on the screen what this frame would draw, with the drawing's corner at (`x`, `y`)?
+fn rend_cursor_is_drawn(x, y): i64 {
+    if ((cursor_art() != ae_cursor_pa) || (x != ae_cursor_px) || (y != ae_cursor_py)) { return 0; }
+    if (ae_cursor_rim_colour() != ae_cursor_prim) { return 0; }
+    return ae_cursor_body_colour() == ae_cursor_pbody;
+}
 
 # Fold the cursor's current AND previous rects into this frame's damage. Called by the damage pass.
 fn rend_cursor_damage(dmg): i64 {
     if (dmg == 0) { return 0; }
     var x = input_ptr_x() - cursor_hot_x();
     var y = input_ptr_y() - cursor_hot_y();
-    # ⛔ ONLY WHEN IT MOVED OR CHANGED. The first cut damaged both rects unconditionally, which made an IDLE desktop
-    # write 18 rows every frame forever — and "an idle desktop writes NOTHING" is the entire value of the
-    # `AE-0a` band. Four asserts caught it immediately. A stationary cursor is already correct in both
-    # flip buffers, so it needs no damage at all.
-    if ((cursor_shape() == ae_cursor_ps) && (x == ae_cursor_px) && (y == ae_cursor_py)) { return 0; }
-    # ⚠ THE BITMAP'S OWN EXTENT, not the font's. This was `FONT_W + 2` x `FONT_H + 2` when the cursor was a
-    # `+` glyph; a 10x20 bitmap damaged with a 10x18 rect leaves its bottom two rows smeared behind it.
-    var cw = cursor_w();
-    var ch = cursor_h();
+    # ⛔ ONLY WHEN IT MOVED OR LOOKS DIFFERENT: another shape, another style of the arrow, or another theme. The first cut
+    # damaged both rects unconditionally, which made an IDLE desktop write 18 rows every frame forever — and "an idle
+    # desktop writes NOTHING" is the entire value of the `AE-0a` band. ⚠ But for the frames whose ground is not painted
+    # again by itself, where a pointer that stands still has its rows damaged too.
+    if ((rend_cursor_is_drawn(x, y) == 1) && (rend_cursor_ground_stays() == 0)) { return 0; }
     # ⚠ BOTH rects, exactly like a moved window: the OLD one so the vacated pixels are repainted, the NEW
-    # one so the glyph lands. Being in `cur` this frame puts it in `prev` next frame, which is the two
+    # one so the pointer lands. Being in `cur` this frame puts it in `prev` next frame, which is the two
     # frames of coverage `#84`'s buffer flip requires.
-    # ⛔ THE OLD ONE AT THE SIZE THAT WAS DRAWN, not at this shape's: a hand that turns into a text cursor under a
-    # pointer that stands still would leave its edge behind. ⚠ And one without a size, which is none, is nowhere:
-    # hidden, it can move and damages nothing.
-    if ((ae_cursor_ps >= 0) && (ae_cursor_pw > 0)) {
+    # ⛔ THE OLD ONE WHERE AND AS LARGE AS IT WAS DRAWN, not with this shape's hotspot: a hand that turns into a text
+    # cursor under a pointer that stands still would leave its edge behind. ⚠ And one without a size, which is none, is
+    # nowhere: hidden, it can move and damages nothing.
+    if ((ae_cursor_pa >= 0) && (ae_cursor_pw > 0)) {
         rend_dmg_add(dmg, ae_cursor_px, ae_cursor_py, ae_cursor_pw, ae_cursor_ph);
     }
-    if (cw > 0) { rend_dmg_add(dmg, x, y, cw, ch); }
+    if (cursor_w() > 0) { rend_dmg_add(dmg, x, y, cursor_w(), cursor_h()); }
     return 0;
 }
 
@@ -1236,25 +1273,21 @@ fn rend_cursor_damage(dmg): i64 {
 # `rend_cursor_damage` then sees no movement and damages nothing — a stationary pointer stays invisible
 # until it happens to move. Clearing the record forces the next frame to treat it as moved.
 fn rend_cursor_unmark(): i64 {
-    ae_cursor_ps = 0 - 1;
+    ae_cursor_pa = 0 - 2;
     return 0;
 }
 
-# `x`, `y` is the bitmap's corner, and the shape is the one that is set.
+# `x`, `y` is the drawing's corner; the shape, the style and the theme are the ones that are set.
 fn rend_cursor_mark_drawn(x, y): i64 {
-    ae_cursor_ps = cursor_shape();
+    ae_cursor_pa = cursor_art();
     ae_cursor_px = x;
     ae_cursor_py = y;
     ae_cursor_pw = cursor_w();
     ae_cursor_ph = cursor_h();
+    ae_cursor_prim = ae_cursor_rim_colour();
+    ae_cursor_pbody = ae_cursor_body_colour();
     return 0;
 }
-
-# ⭐ THE CURSOR'S COLOURS ARE NOT THEMED, AND THAT IS THE POINT. A themed cursor disappears against any
-# surface near the theme colour — which is exactly how the `+` failed. White-on-black is the two-tone
-# every real cursor uses because it is legible on *every* background, light or dark.
-fn ae_cursor_fill_colour(): i64 { return bhumi_xrgb(255, 255, 255); }
-fn ae_cursor_line_colour(): i64 { return bhumi_xrgb(0, 0, 0); }
 
 # ⭐ A ONE-ENTRY QUEUE, DRAINED BY gpu.cyr AFTER THE TEXT RUNS — which is what puts the cursor ON TOP of
 # everything, chrome and client surfaces alike. It is deliberately NOT part of the text queue: that queue
@@ -1281,52 +1314,137 @@ fn ae_cursor_q_x(): i64 { return ae_cur_qx; }
 fn ae_cursor_q_y(): i64 { return ae_cur_qy; }
 fn ae_cursor_q_clear(): i64 { ae_cur_q = 0; return 0; }
 
-# Per-pixel cursor, for a frame the GPU is not compositing. Outline first, then fill over it — drawing fill
-# first would let the outline pass overwrite the interior's edge pixels.
-# ⚠ No clipping needed here: `bhumi_fb_set` bounds-checks every write, so a cursor hanging off the edge
-# simply loses those pixels. That is the CPU path's advantage over `#92`, which refuses instead.
-fn render_cursor_cpu(fb, x, y): i64 {
-    var line = ae_cursor_line_colour();
-    var fill = ae_cursor_fill_colour();
+# ⭐ THE BLEND OF ONE LAYER, MADE ONCE FOR A PAIR OF COLOURS. `rend_blend` builds 256 entries for a coverage, and the edge
+# of one pointer has all fourteen. Of those entries only five are ever asked for: the weight of what is there, and the
+# colour's share in each of the four bytes. So they are kept for every coverage of both layers, until a theme changes.
+var ae_cur_k[160];           # 2 layers x 16 coverages x 5 words
+var ae_cur_k_rim = 0 - 1;    # the colours that it is for; -1 = none yet
+var ae_cur_k_body = 0 - 1;
+fn rend_cursor_tables(): i64 {
+    var rim = ae_cursor_rim_colour();
+    var body = ae_cursor_body_colour();
+    if ((rim == ae_cur_k_rim) && (body == ae_cur_k_body)) { return 0; }
+    var c = 0;
+    while (c < 16) {
+        rend_blend_tables(cursor_cov8(c));
+        var layer = CursorK.CUR_RIM;
+        while (layer <= CursorK.CUR_BODY) {
+            # ⚠ The colour is made opaque here, as gpu.cyr makes it at the emit (see `rend_blend`).
+            var col = rim | 0xFF000000;
+            if (layer == CursorK.CUR_BODY) { col = body | 0xFF000000; }
+            var k = &ae_cur_k + (layer * 16 + c) * 40;
+            store64(k, load64(&ae_bl_ia + 255 * 8));
+            var i = 0;
+            while (i < 4) {
+                store64(k + 8 + i * 8, load64(&ae_bl_s2 + ((col >> (i * 8)) & 0xFF) * 8));
+                i = i + 1;
+            }
+            layer = layer + 1;
+        }
+        c = c + 1;
+    }
+    ae_cur_k_rim = rim;
+    ae_cur_k_body = body;
+    return 1;
+}
+
+# One pixel of `layer` at the coverage `c` (0..15) over `dst`: what `#92` op 0x02 makes of it, all four bytes. ⚠ Only
+# after `rend_cursor_tables`.
+fn rend_cursor_px(layer, c, dst): i64 {
+    if (c == 0) { return dst; }
+    var k = &ae_cur_k + (layer * 16 + c) * 40;
+    var ia = load64(k);
+    var out = 0;
+    var i = 0;
+    while (i < 4) {
+        out = out | (rend_u8_of(((dst >> (i * 8)) & 0xFF) * ia + load64(k + 8 + i * 8)) << (i * 8));
+        i = i + 1;
+    }
+    return out;
+}
+
+# The ground under the pointer that stands in a userland framebuffer, its rows one behind the other.
+var ae_cur_under[312];       # ⚠ module scope: 2,496 bytes = PTR_W * PTR_H pixels of 4
+var ae_cur_under_at: i64[4]; # the part of it that is on the screen: x, y, w, h
+var ae_cur_under_fb = 0;     # the framebuffer it was taken from; 0 = no pointer stands in one
+
+# Take the pointer out of the framebuffer: what was under it goes back. ⛔ AT THE TOP OF EVERY FRAME, a GPU one as well,
+# before anything is drawn: a window under the pointer is drawn over what is there, and the background outside of the
+# band is not drawn at all. -> 1 when there was one.
+fn rend_cursor_lift(): i64 {
+    var fb = ae_cur_under_fb;
+    if (fb == 0) { return 0; }
+    ae_cur_under_fb = 0;
+    var w = load64(&ae_cur_under_at + 16);
+    var h = load64(&ae_cur_under_at + 24);
+    var bpp = bhumi_fb_bpp(fb);
+    var row = bhumi_fb_pixels(fb) + load64(&ae_cur_under_at + 8) * bhumi_fb_pitch(fb) + load64(&ae_cur_under_at) * bpp;
+    var s = &ae_cur_under;
     var r = 0;
-    while (r < cursor_h()) {
+    while (r < h) {
         var c = 0;
-        while (c < cursor_w()) {
-            if (cursor_outline_at(c, r) == 1) { bhumi_fb_set(fb, x + c, y + r, line); }
-            if (cursor_fill_at(c, r) == 1) { bhumi_fb_set(fb, x + c, y + r, fill); }
+        while (c < w) {
+            store32(row + c * bpp, load32(s));
+            s = s + 4;
+            c = c + 1;
+        }
+        row = row + bhumi_fb_pitch(fb);
+        r = r + 1;
+    }
+    return 1;
+}
+
+# The pointer into the userland framebuffer, for a frame the GPU is not compositing, with its corner at (`x`, `y`). It
+# keeps the ground that it covers for `rend_cursor_lift`.
+fn render_cursor_cpu(fb, x, y): i64 {
+    # ⚠ Drawn twice in one frame it would keep itself as the ground, and stay for good.
+    rend_cursor_lift();
+    if (cursor_visible_rect(x, y, bhumi_fb_width(fb), bhumi_fb_height(fb), &ae_cur_under_at) == 0) { return 0; }
+    rend_cursor_tables();
+    var vx = load64(&ae_cur_under_at);
+    var vy = load64(&ae_cur_under_at + 8);
+    var vw = load64(&ae_cur_under_at + 16);
+    var vh = load64(&ae_cur_under_at + 24);
+    var bpp = bhumi_fb_bpp(fb);
+    var s = &ae_cur_under;
+    var rims = cursor_digits(CursorK.CUR_RIM);
+    var bodies = cursor_digits(CursorK.CUR_BODY);
+    var r = 0;
+    while (r < vh) {
+        var p = bhumi_fb_pixels(fb) + (vy + r) * bhumi_fb_pitch(fb) + vx * bpp;
+        var at = (vy + r - y) * PTR_W + vx - x;
+        var c = 0;
+        while (c < vw) {
+            var g = load32(p);
+            store32(s, g);
+            var rim = cursor_digit(rims + at + c);
+            # Where the rim covers nothing, the body does not either.
+            if (rim != 0) {
+                var v = rend_cursor_px(CursorK.CUR_RIM, rim, g);
+                store32(p, rend_cursor_px(CursorK.CUR_BODY, cursor_digit(bodies + at + c), v));
+            }
+            p = p + bpp;
+            s = s + 4;
             c = c + 1;
         }
         r = r + 1;
     }
-    return 0;
+    ae_cur_under_fb = fb;
+    return 1;
 }
 
 fn render_cursor(fb): i64 {
     var x = input_ptr_x() - cursor_hot_x();
     var y = input_ptr_y() - cursor_hot_y();
-    if (cursor_w() == 0) {
-        # No pointer is drawn, and that is noted as what stands on the screen.
-        ae_cur_q = 0;
-        return rend_cursor_mark_drawn(x, y);
+    # Hidden, no pointer is drawn, and that is noted as what stands on the screen.
+    if (cursor_w() == 0) { ae_cur_q = 0; }
+    elif (rend_cursor_on_gpu() == 1) {
+        ae_cur_q = 1;
+        ae_cur_qx = x;
+        ae_cur_qy = y;
     }
-    # ⛔ THE SAME LATCH THE TEXT PATH USES, and it must be: if `#92` op 0x03 has been retired then
-    # `ae_chrome_on_gpu()` brings the `#39` blit back, which is the only thing that makes CPU-drawn pixels
-    # reach the screen. Queueing for a GPU emit that will not happen loses the cursor silently; drawing on
-    # the CPU while the blit is skipped loses it just as silently. These two flags have to agree.
-    if (ae_gpu_frame_ok == 1) {
-        if (ae_text_gpu_ok == 1) {
-            if (ae_cursor_gpu_ok == 1) {
-                ae_cur_q = 1;
-                ae_cur_qx = x;
-                ae_cur_qy = y;
-                rend_cursor_mark_drawn(x, y);
-                return 0;
-            }
-        }
-    }
-    render_cursor_cpu(fb, x, y);
-    rend_cursor_mark_drawn(x, y);
-    return 0;
+    else { render_cursor_cpu(fb, x, y); }
+    return rend_cursor_mark_drawn(x, y);
 }
 
 # rend_title_caption(dst, title, box_w): the caption a title box `box_w` px wide shows, written to `dst`
@@ -1734,6 +1852,8 @@ fn rend_frame_damage(comp, fb, bg): i64 {
     var wv = comp_windows(comp);
     var wn = vec_len(wv);
     var wi = 0;
+    # ⛔ THE POINTER COMES OUT FIRST, for the same reason the roll below is here: once per frame, before anything is drawn.
+    rend_cursor_lift();
     # ⛔ THE ROLL HAPPENS HERE, NOT AT A CALL SITE. `prev` must become last frame's `cur` exactly once
     # per frame, and doing it in the caller means every caller — the frame loop AND the selftest — has
     # to remember. One that forgot would silently union against a stale band, which is conservative

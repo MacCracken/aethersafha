@@ -319,6 +319,21 @@ fn route__is_kept(win): i64 {
     return 1;
 }
 
+# The window that the gesture has hold of, or 0 when it is over.
+# Re-resolved by id: a window that is gone ends it.
+# ⛔ AND IF SOMEBODY ELSE MOVED, SIZED, MAXIMIZED OR PUT AWAY THE WINDOW since the last step, what they did stands.
+# A step's rect is worked out from the press, so Ctrl+F5 in a resize was undone by the next motion, with WS_MAXIMIZED
+# left on the old rect.
+fn route__gesture_win(comp): i64 {
+    if (ae_ptr_drag_id == 0) { return 0; }
+    var idx = comp_find_by_id(comp, ae_ptr_drag_id);
+    if (idx < 0) { return 0; }
+    var win = comp_get(comp, idx);
+    if (win == 0) { return 0; }
+    if (route__is_kept(win) == 0) { return 0; }
+    return win;
+}
+
 fn route_begin(win, grip, px, py): i64 {
     ae_ptr_drag_id = win_id(win);
     ae_ptr_grip = grip;
@@ -362,17 +377,37 @@ fn route_client_at(comp, px, py): i64 {
     return win;
 }
 
-# @public — the shape that the pointer has now, a CursorShape: the one that a program asked for, over its own content,
-# and the arrow everywhere else.
+# The shape for an edge that can be dragged, by its grip: the way the edge goes. The arrow for any other part.
+fn route_grip_shape(grip): i64 {
+    if ((grip == Deco.DECO_RESIZE_L) || (grip == Deco.DECO_RESIZE_R)) { return CursorShape.CUR_WIDE; }
+    if (grip == Deco.DECO_RESIZE_B) { return CursorShape.CUR_HIGH; }
+    if (grip == Deco.DECO_RESIZE_BR) { return CursorShape.CUR_FALL; }
+    if (grip == Deco.DECO_RESIZE_BL) { return CursorShape.CUR_RISE; }
+    return CursorShape.CUR_ARROW;
+}
+
+# @public — the shape that the pointer has now, a CursorShape: over an edge that can be dragged the way it goes, over a
+# program's own content the one that it asked for, and the arrow everywhere else.
+# ⭐ AN EDGE SHOWS IT EXACTLY WHERE A PRESS WOULD TAKE HOLD OF IT: the same two questions as in `route_left_press`, which
+# window that is and which part of it. So not under the panel, and not while the left button is down already. ⚠ While an
+# edge is dragged the pointer keeps its shape wherever it goes, also where the window does not follow it any more.
 # ⛔ NO PROGRAM HAS A SAY OVER THE DESKTOP'S OWN PARTS: a title bar, a grip, the panel, the launcher, the Leave panel,
 # and every gesture. Nor after its end, or one that crashed with the pointer hidden would keep it.
 # ⚠ While the left button is down the window that has the press keeps its shape wherever the pointer goes, as when a
 # text is marked past the edge. ⛔ But it hides the pointer over its own content and nowhere else.
 fn route_cursor(comp): i64 {
-    if ((desk_has_keys() == 1) || (ae_ptr_drag_id != 0)) { return CursorShape.CUR_ARROW; }
+    if (desk_has_keys() == 1) { return CursorShape.CUR_ARROW; }
+    if (route__gesture_win(comp) != 0) { return route_grip_shape(ae_ptr_grip); }
     var px = input_ptr_x();
     var py = input_ptr_y();
     var over = route_client_at(comp, px, py);
+    if ((route_buttons_down() & input_btn_mask(0)) == 0) {
+        var at = route_window_at(comp, px, py);
+        if (at != 0) {
+            var hit = deco_hit(at, px, py);
+            if (win_grip_is_resize(hit) == 1) { return route_grip_shape(hit); }
+        }
+    }
     if (over != 0) { if (deco_hit(over, px, py) != Deco.DECO_BODY) { over = 0; } }
     var win = over;
     if (route_grab_id(0) != 0) {
@@ -473,15 +508,8 @@ fn route_motion(comp, dx, dy, sw, sh): i64 {
 
 # One motion of the current gesture: put the window where the anchor and the pointer say.
 fn route_gesture_step(comp, sw, sh): i64 {
-    # Re-resolve by id: if it is gone, the gesture is over.
-    var idx = comp_find_by_id(comp, ae_ptr_drag_id);
-    if (idx < 0) { return route__gesture_lost(); }
-    var win = comp_get(comp, idx);
+    var win = route__gesture_win(comp);
     if (win == 0) { return route__gesture_lost(); }
-    # ⛔ AND IF SOMEBODY ELSE MOVED, SIZED, MAXIMIZED OR PUT AWAY THE WINDOW since the last step, what they did stands.
-    # The rect below is worked out from the press, so Ctrl+F5 in a resize was undone by the next motion, with
-    # WS_MAXIMIZED left on the old rect.
-    if (route__is_kept(win) == 0) { return route__gesture_lost(); }
     var tdx = input_ptr_x() - ae_ptr_press_x;
     var tdy = input_ptr_y() - ae_ptr_press_y;
     # ⚠ The usable height: a window's chrome sits ABOVE its content rect, so the bottom clamp reserves it.

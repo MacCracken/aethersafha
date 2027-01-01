@@ -22,6 +22,7 @@ include "lib/bhumi.cyr"
 include "src/geom.cyr"
 include "src/window.cyr"
 include "src/compositor.cyr"
+include "src/cursor.cyr"
 include "src/render.cyr"
 
 fn bench_noop(): i64 { return 0; }

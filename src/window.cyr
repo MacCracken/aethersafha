@@ -468,7 +468,8 @@ fn win_set_clipboard(p, v): i64 { store64(p + W_CLIPBOARD, v); return 0; }
 # @public — SETU_SURF_CHORDS opt-in (see W_CHORDS).
 fn win_chords(p): i64 { return load64(p + W_CHORDS); }
 fn win_set_chords(p, v): i64 { store64(p + W_CHORDS, v); return 0; }
-# @public — the pointer's shape over its content (see W_CURSOR). ⚠ A number that is no shape is the arrow.
+# @public — the pointer's shape over its content (see W_CURSOR). ⚠ A number that is none of setu's four is the arrow:
+# the shapes behind them (CursorShape) say that an edge can be dragged, and that is for the desktop to say.
 fn win_cursor(p): i64 { return load64(p + W_CURSOR); }
 fn win_set_cursor(p, v): i64 {
     if ((v < 0) || (v > 3)) { v = 0; }

@@ -353,6 +353,59 @@ fn gf_selftest_grown(): i64 {
       AE_ST_SURF_W + AE_ST_GROW, AE_ST_SURF_H + AE_ST_GROW, rend_body_color());
 }
 
+# ⭐ WHAT THE POINTER'S EMIT SENDS. The emit itself is compiled for agnos, and pointer_frames.tcyr plays a card for it; which
+# op it takes, what is in the mask and the colour are worked out in functions that run here.
+fn t_grp_pointer_masks_g(): i64 {
+    test_group("gpu — the pointer: which op, its two masks and their colours");
+    var mask0 = ae_gpu_op_mask;
+    var blend0 = ae_gpu_blend;
+    var fail0 = ae_gpu_cov_fail;
+    ae_gpu_blend = 1;
+    ae_gpu_cov_fail = 0;
+    ae_gpu_op_mask = 0x1FF5F;                 # agnos 1.59.2
+    assert_eq(ae_gpu_cov_op(), 1, "op 0x02 is there on a kernel that says so");
+    assert_eq(ae_gpu_cov_ok(), 1, "  for the chrome too");
+    ae_gpu_cov_fail = 1;
+    assert_eq(ae_gpu_cov_ok(), 0, "the chrome's own mask could not be had");
+    assert_eq(ae_gpu_cov_op(), 1, "  which says nothing of the pointer's");
+    ae_gpu_cov_fail = 0;
+    ae_gpu_op_mask = 0x1FF5B;
+    assert_eq(ae_gpu_cov_op() + ae_gpu_cov_ok(), 0, "a kernel that does not advertise it");
+    ae_gpu_op_mask = 0x1FF5F;
+    ae_gpu_blend = 0;
+    assert_eq(ae_gpu_cov_op() + ae_gpu_cov_ok(), 0, "  or runs no shader in this boot");
+    ae_gpu_op_mask = mask0;
+    ae_gpu_blend = blend0;
+    ae_gpu_cov_fail = fail0;
+
+    # ⛔ THE SLOT IS THE TEXT'S. A larger drawing, or a shorter run of text, has to be seen here before the emit sees it.
+    assert_eq(cursor_max_bytes() <= ae_text_bytes(AE_TEXT_CHARS), 1, "the largest mask fits the slot that it is staged in");
+    var vis: i64[4];
+    var buf = alloc(1200);
+    cursor_set(CursorShape.CUR_ARROW);
+    cursor_style_set(0);
+    assert_eq(cursor_visible_rect(50, 50, 800, 600, &vis), 1, "the arrow, whole");
+    assert_eq(ae_gpu_cursor_mask(buf, 1, CursorK.CUR_BODY, 50, 50, &vis), PTR_W * PTR_H, "for op 0x02 a byte a pixel");
+    assert_eq(load8(buf + 5 * PTR_W + 3), 255, "  255 where it is covered whole");
+    assert_eq(load8(buf + 2 * PTR_W + 2), 17 * cursor_cov_at(CursorK.CUR_BODY, 2, 2), "  and less at its tip");
+    assert_eq(ae_gpu_cursor_mask(buf, 0, CursorK.CUR_BODY, 50, 50, &vis), 3 * PTR_H, "for op 0x03 a bit");
+    assert_eq(load8(buf + 5 * 3) & 0x10, 0x10, "  the fourth pixel of a row is bit 4");
+
+    var t = 0;
+    while (t < ae_theme_count()) {
+        ae_theme_select(t);
+        assert_eq(ae_gpu_cursor_colour(1, CursorK.CUR_BODY), ae_cursor_body_colour() | 0xFF000000, "⛔ op 0x02's colour has its alpha at 255");
+        assert_eq(ae_gpu_cursor_colour(1, CursorK.CUR_RIM), ae_cursor_rim_colour() | 0xFF000000, "  the rim's as well");
+        assert_eq(ae_gpu_cursor_colour(0, CursorK.CUR_BODY), ae_cursor_body_colour(), "op 0x03 has the theme's word");
+        assert_eq(ae_gpu_cursor_colour(0, CursorK.CUR_RIM), ae_cursor_rim_colour(), "  for both");
+        assert_neq(ae_cursor_body_colour(), ae_bhumi(rupa_theme_accent(ae_theme_at(t))), "and neither is the accent");
+        assert_neq(ae_cursor_rim_colour(), ae_bhumi(rupa_theme_accent(ae_theme_at(t))), "  which says where the keys go");
+        t = t + 1;
+    }
+    ae_theme_select(0);
+    return 0;
+}
+
 fn main() {
     alloc_init();
     kashi_font_init();
@@ -897,6 +950,7 @@ fn main() {
       "a rect past the screen, which the queue cannot make, still fits itself");
     assert_eq(ae_gpu_cov_size(0, 2560 * 1440, 33554432), 0, "an empty rect is refused");
     assert_eq(ae_gpu_cov_size(2097153, 2560 * 1440, 2097152), 0, "a rect past one slot is refused, not truncated");
+    t_grp_pointer_masks_g();
 
     # ⛔ A BUFFER'S ROWS ARE ITS OWN, NOT THE WINDOW'S (R-07). A window dragged narrower than the buffer behind it
     # keeps the client's row stride until the client re-attaches.

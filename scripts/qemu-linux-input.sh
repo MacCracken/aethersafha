@@ -13,13 +13,15 @@
 #   ./scripts/qemu-linux-input.sh focus      # focus notices, minimize and restore
 #   ./scripts/qemu-linux-input.sh hostile    # a client attaching at stride 4
 #   ./scripts/qemu-linux-input.sh sigint     # SIGINT from PID 1 runs the Ctrl+Q teardown; clients stay stoppable
-#   ./scripts/qemu-linux-input.sh drag       # a USB mouse drags a window by its titlebar, then by its left edge, then Ctrl+F5 in it
+#   ./scripts/qemu-linux-input.sh drag       # a USB mouse drags a window by its titlebar, then by its left edge, then Ctrl+F5 in it; the
+#                                            # pointer over each edge
 #   ./scripts/qemu-linux-input.sh silent     # clients that connect and stop talking; the desktop runs on (D12)
 #   ./scripts/qemu-linux-input.sh gone       # a client presents and exits; its title bar says so, a live one's does not
 #   ./scripts/qemu-linux-input.sh panel      # a maximized window under the panel: its buttons show, the panel's clicks stay its own
 #   ./scripts/qemu-linux-input.sh leave      # Ctrl+Q asks, Esc goes back, "Leave" and a click quit; clients are told each time
 #   ./scripts/qemu-linux-input.sh launcher   # the mark, and a program, a window and an action found by typing
-#   ./scripts/qemu-linux-input.sh settings   # the theme is there after a restart, and the settings file is followed while it runs
+#   ./scripts/qemu-linux-input.sh settings   # the theme is there after a restart, and the settings file is followed while it runs, the
+#                                            # pointer's line as well
 #   ./scripts/qemu-linux-input.sh clipboard  # Ctrl+C in one client, Ctrl+Tab, Ctrl+V in the other; Ctrl+Z reaches nobody
 #   ./scripts/qemu-linux-input.sh super      # a tap of Super and the launcher; Super+Up, H, Tab and Q; no other key with it is a client's
 #   ./scripts/qemu-linux-input.sh chords     # Ctrl+L, D and W reach a client that asks; its title and its pointer are on the screen
