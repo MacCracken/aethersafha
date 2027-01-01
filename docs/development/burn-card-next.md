@@ -113,6 +113,30 @@ frame is the GPU's now; it used to send the whole desktop to the CPU. ⚠ Outwar
      below, is a rest that was not filled. Say whether it stood still or flickered: one that flickers is one flip buffer.
    - Read `client copy packets` and `fill packets`: a window that is larger than its surface has its body filled, a packet a row.
 
+## 1d. THE SUPER KEY — declare it in advance: one tap
+⚠ Only on agnos 1.59.2 or later and with a desktop built on bhumi 1.5.3 or later. Before them no Super arrives, and this proves
+nothing. In QEMU all of it works; what a real keyboard sends for the key, and in which position of its Mac / Windows switch, has
+not been seen.
+
+1. Desktop up, one puka open. **Tap Super once.** The launcher opens one frame after the key comes up. Tap it again: it shuts.
+   - The log has `aethersafha: key usage seen:` and then **227** for the left key, **231** for the right one. ⛔ Neither ⇒ the keyboard
+     sent something else or nothing. Write down where its switch stands, move it, and tap once more.
+   - 227 is there and nothing opened ⇒ its release was lost. The keyboard seems dead then; one more tap of the same key clears it.
+2. **Super+Up** twice, **Super+H**, **Super+Tab** until puka is back. Then type a word fast and go straight on to Super+Tab: the last
+   letter must not repeat.
+3. **Super and a click on puka, quickly.** The launcher must not open.
+4. Say how the tap feels at this frame rate, and whether the F-row needs Fn.
+
+## 1e. A TITLE AND ANOTHER POINTER — what QEMU cannot show
+⚠ Needs a program built on setu 0.13.0 or later that has both, such as voyager 0.0.2. The pointer's shapes go through `#92` op 0x03
+like the arrow, as masks 7 and 12 pixels wide with a hotspot that is not their corner, and no QEMU has run that.
+
+1. Open it. Its title bar reads `<name>: <title>`, also when it is maximized and the title is long: up to 64 letters in one run. ⛔ A title bar with no text
+   at all ⇒ the run was refused; the log has a line for it.
+2. Move the pointer slowly onto a link and off it, then onto a text field, then out over the title bar. Hand, arrow, text cursor, arrow, each whole and
+   with a closed outline. **Let it stand still where the shape changes**: nothing of the old one may stay or flicker. One that flickers is one flip buffer.
+3. Load another page. The entry on the panel changes its text, in place, and no entry beside it moves.
+
 ## 2. Regressions to confirm still fixed
 - `ls` in puka returns content (the `#97` PTY-descendant fix).
 - Panel: **mem** shows a real %, **cpu** and **disk** show `--%` — never a fabricated 0%.

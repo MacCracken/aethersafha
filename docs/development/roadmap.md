@@ -3,7 +3,7 @@
 > What ships next, in what order, and against which gates. **Only open work lives here:** when an item ships it
 > leaves this file, and its story is in the [`CHANGELOG`](../../CHANGELOG.md). Live state is in [`state.md`](state.md),
 > and the Rust original's API map is [`002-rust-public-api-map.md`](../architecture/002-rust-public-api-map.md).
-> Item numbers (D2, SK1) stay stable, because source comments and ADRs cite them. `CL-`, `R-`, `STATE-` and `SVC-`
+> Item numbers (D2, SK2) stay stable, because source comments and ADRs cite them. `CL-`, `R-`, `STATE-` and `SVC-`
 > numbers are findings in [`../audit/2026-11-06-audit.md`](../audit/2026-11-06-audit.md).
 
 ## v1.0 criteria
@@ -90,20 +90,18 @@ this is new design: the panel, the launcher, the welcome card, Ctrl+Tab and wher
 
 ### The Super key replaces Ctrl as the chrome modifier (planned; operator, 2026-10-09)
 
-Every chrome key today is a Ctrl chord (`input_map`, `src/input.cyr`; the claimed set is in
-[`001-setu-client-contract.md`](../architecture/001-setu-client-contract.md) §3). Any other key pressed while Ctrl is
-held is swallowed, because the wire carries no modifier state. So no client sees a Ctrl chord but
-Ctrl+C, X, V and A when it asked for the clipboard (0.18.6), and a terminal cannot receive the others. Rust had no compositor shortcuts at all: every key went to the focused surface with its modifier
-mask. This is therefore desktop work, not parity. bhumi already emits Super as HID usages 0xE3 / 0xE7 on both targets.
-That is verified in QEMU for Linux (evdev 125 / 126); on agnos it comes from the boot report's modifier byte and has not
-yet been seen on iron.
+Every chrome key is a chord with Ctrl or Super (`input_map`, `src/input.cyr`; the claimed set is in
+[`001-setu-client-contract.md`](../architecture/001-setu-client-contract.md) §3). Any other key pressed with Super is nobody's. With
+Ctrl it is the focused window's if that one asked for such keys (`SETU_SURF_CHORDS`), and each key then says what is held. So a terminal can
+have every Ctrl chord but the eleven that the desktop claims. Rust had no compositor shortcuts at all: every key went to the focused surface with its modifier
+mask. This is therefore desktop work, not parity. Super comes as the HID usages 0xE3 / 0xE7: on Linux from evdev 125 / 126, on
+agnos from two bits of the boot report's modifier byte, which the kernel sends on since 1.59.2 and bhumi reads since 1.5.3.
+Both are verified in QEMU, and no real keyboard has been tried.
 
 | Step | What | Owner | Gate |
 |---|---|---|---|
-| SK1 | Super becomes a second chrome modifier: `input_mod_track` folds 0xE3 / 0xE7, and every chrome action answers Super as well as Ctrl. Settle the binding table first: keep the F-keys or move to Super + letters and arrows, and decide whether a bare Super tap opens the launcher. Verified with `scripts/qemu-linux-input.sh`. | here | none |
-| SK2 | Modifier state on key events (ADR 0002 lists it as owed). puka turns Ctrl + letter into a control code, and dhancha exposes the mask. | setu, puka, dhancha | can run beside SK1 |
-| SK3 | The flip: the compositor stops claiming Ctrl, Ctrl chords reach clients with their modifiers, and Super is the only chrome modifier. The claimed set in the client contract changes for the third time, and `scripts/qemu-linux-input.sh` gains Super chords (QMP qcode `meta_l`) plus a check that a Ctrl chord reaches the focused client. | here and the clients | SK1 and SK2 |
-| SK4 | On iron, the Keychron's GUI key through agnos's HID boot path: one keypress, declared in advance on a burn, like D8. | burn | before SK3 reaches iron |
+| SK3 | The flip: the compositor stops claiming Ctrl, and Super is the only chrome modifier. Then Ctrl with Tab, Q and F2 to F10 are a window's too, if it asked for the keys with Ctrl. A client that did not ask gets none it does not get now, so nothing of its breaks. The claimed set in the client contract changes for the fourth time. Here that is what `act_of_chord` and `route_chord_is_windows` answer for Ctrl alone, and the launcher's rows, which name Ctrl. | here | Super seen on a real keyboard (SK4) |
+| SK4 | On iron, the Keychron's Super key through agnos's HID boot path: one tap, declared in advance on a burn, like D8 (burn card §1d). Which bit the key sets, and whether its Mac / Windows switch moves it, is its firmware's. It needs agnos 1.59.2 and a desktop on bhumi 1.5.3. | burn | before SK3 reaches iron |
 
 ### Who may take focus
 
@@ -120,17 +118,17 @@ yet been seen on iron.
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
-| D2 | **Present-protocol damage.** setu has no damage concept, and every live surface is re-read or re-blitted every frame whether or not it committed. A maximized 2560×1408 terminal moves about 28.8 MB per frame. This needs COMMIT as an opt-in change signal, plus dirty rects. It also settles the toolkit boundary's C4a. | setu, then here | after D1 |
+| D2 | **Present-protocol damage.** setu has no damage concept, and every live surface is re-read or re-blitted every frame whether or not it committed. ⛔ A title that a client changed is damage as well, and nobody counts it: the title bar is right today because such a window is repainted whole (`win_say`, `src/window.cyr`). A maximized 2560×1408 terminal moves about 28.8 MB per frame. This needs COMMIT as an opt-in change signal, plus dirty rects. It also settles the toolkit boundary's C4a. | setu, then here | after D1 |
 | P1 | **Band or skip the Linux present.** Every CPU frame falls to a full-frame `bhumi_backend_present`. Measured by proxy at 2,140 µs against 13 µs for 19 rows, so after 0.18.2 present costs more than render. Needs a bhumi band export, and the panel, notifications, focus and titles must join the band. | bhumi, then here | D2's damage model |
 | P2 | **A Linux frame clock.** The only pacing is the agnos yield, so the Linux loop spins one core whatever a frame costs, and a faster frame only spins faster. | here | none |
-| P3 | **Skip an unchanged window.** Measured 561 → 24 µs on an idle frame, but focus, title and z-order changes are not in the damage model, so it would draw stale. Do it after P2, or it only spins faster. | here | P2 and D2 |
+| P3 | **Skip an unchanged window.** Measured 561 → 24 µs on an idle frame, but focus, title and z-order changes are not in the damage model, so it would draw stale: a title now changes with every page of a browser. Do it after P2, or it only spins faster. | here | P2 and D2 |
 | P4 | **Mixed GPU and CPU frames (LC-4).** The plan is all-or-nothing, so one client on a slot the GPU cannot read keeps every window on the CPU while it is on screen. That beats the permanent demotion it replaced, but the cost falls on the other clients. A window dragged narrower than its buffer does the same until its client answers, because `#87` and `#92` take no stride; one that is enlarged no longer does. | here | after D1 |
 
 ## 0.22.x — protocol depth and client identity
 
 | # | Item | Owner | Gate |
 |---|---|---|---|
-| D9 | **Protocol depth owed by ADR 0002:** title and app_id, fullscreen and other client state requests, size hints, dialogs, popups, drag-and-drop, IME, output info and scale, pointer leave and horizontal scroll, and a version handshake. ✅ The clipboard is done (0.18.6). | setu, then here | SK2 |
+| D9 | **Protocol depth owed by ADR 0002:** fullscreen and other client state requests, size hints, dialogs, popups, drag-and-drop, IME, output info and scale, pointer leave and horizontal scroll. ✅ Done: the clipboard (0.18.6), and since 0.20.0 a title, and in the place of a version handshake the question what the desktop can. | setu, then here | none |
 | D6 | **crab has no maximize view.** | crab | open |
 | I2 | **A buffer id is not bound to the client naming it (CL-10).** One client can show another's pixels in its own window, on screen only. On Linux compare the file's owner with `SO_PEERCRED`; agnos needs a kernel grant. | here, agnos | open |
 | I3 | **The default rendezvous is `/tmp/setu-display.sock` (CL-11),** with no mode or peer check, so another uid can squat it. Move the default under `$XDG_RUNTIME_DIR`, mode 0600, and refuse a foreign node loudly. | setu, then here and every client | open |

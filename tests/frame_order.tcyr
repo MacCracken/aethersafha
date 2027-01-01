@@ -160,6 +160,42 @@ fn main(): i64 {
     assert_eq(fo_times("ae_conn_close(mine)", spawn, failed), 0, "  ...before the desktop's end is touched");
     assert_eq(fo_times("ae_conn_close(mine)", failed, placed), 1,
       "where the program did not start that end is closed too");
+    # What a tap of Super is, tests/route.tcyr holds. When it is done only the loop knows.
+    test_group("frame order — a tap of Super");
+    var routed = fo_find("route_key(comp, ev)", loop);
+    var asked = fo_find("route_tap(&events, i + 1, n)", loop);
+    var shut = fo_find("RouteTap.RT_SHUT", loop);
+    var in_leave = fo_find("lv_key(", loop);
+    var in_list = fo_find("lnch_key(", loop);
+    var forward = fo_find("setu_srv_forward_key_held(", loop);
+    var open = fo_find("RouteTap.RT_OPEN", loop);
+    assert_eq(fo_lt(routed, asked), 1, "it is asked about with the rest of the batch, after the key was routed");
+    assert_eq(fo_lt(asked, shut), 1, "the one that shuts the launcher");
+    assert_eq(fo_lt(shut, in_leave), 1, "  ...is done before either panel takes the key");
+    assert_eq(fo_lt(shut, in_list), 1, "  ...the launcher as well");
+    assert_eq(fo_lt(forward, open), 1, "the one that opens it comes after the window has had the release of Super");
+    assert_eq(fo_lt(open, plan), 1, "  ...and within the loop over the keys");
+    # ⛔ The bitmap of the eight keys. `held` has Super at bit 1, and there that is the left Shift.
+    assert_eq(fo_find("setu_srv_forward_key_held(comp, ev, route_mods())", loop), forward,
+      "a window is told what is held from the modifier keys themselves");
+    # ⛔ A batch can open the launcher and shut it again, or go to another window and back. Asked once a frame, the
+    # window that had the keyboard before and has it after would hear of none of it, and hold a key for good whose
+    # release went elsewhere in between.
+    test_group("frame order — who has the keyboard is told between two events");
+    var batch = fo_find("while (i < n)", loop);
+    var told = fo_find("prev_focus = setu_srv_keys_sync(comp, prev_focus, desk_has_keys());", batch);
+    var next = fo_find("var ev = load64(&events + i * 8);", batch);
+    assert_eq(fo_lt(batch, told), 1, "it is told in the loop over the events");
+    assert_eq(fo_lt(told, next), 1, "  ...before the next one is looked at, a key or the mouse");
+    assert_eq(fo_times("continue;", batch, told), 0, "  ...and nothing goes past it");
+    assert_eq(fo_times("setu_srv_keys_sync(", plan, present), 1, "and once more in every frame, for the last one");
+    # A title and a pointer that came in this frame are on the screen in it.
+    test_group("frame order — the pointer's shape");
+    var shape = fo_find("cursor_set(route_cursor(comp))", loop);
+    assert_eq(fo_lt(serve, shape), 1, "it is asked when the clients have been served");
+    assert_eq(fo_lt(leave, shape), 1, "  ...and every window that goes has gone");
+    assert_eq(fo_lt(shape, plan), 1, "  ...and before the plan");
+    assert_eq(fo_times("cursor_set(", loop, fo_len), 1, "  ...and nowhere else");
     test_group("frame order — the fill counters and their switch are wired");
     assert_eq(fo_lt(fo_find("rend_fill_by_row_set(", 0), loop), 1, "--rowfill is applied before the loop");
     assert_gt(fo_find("ft_gpu_commit(", present), 0, "each frame's counts are closed after its present");

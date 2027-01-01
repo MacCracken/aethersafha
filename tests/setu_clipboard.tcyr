@@ -154,30 +154,38 @@ fn main() {
     cb_frames(5);
     assert_eq(cb_offers, before, "the one that did not is not");
 
+    # The last argument is the bitmap of the modifier keys: 1 is LCtrl.
     test_group("setu clipboard — Ctrl with a key of the clipboard, on the wire");
     cb_focus(0);
     cb_frames(2);
-    assert_eq(setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 1), 1, "Ctrl+C goes to the client");
+    assert_eq(setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0x06), 1), 1, "Ctrl+C goes to the client");
     cb_frame();
     assert_eq(cb_key, 0x06, "by its usage");
     assert_eq(cb_state, SETU_KEY_DOWN | SETU_KEY_CTRL, "pressed, with Ctrl");
-    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(0, 0x06), 1);
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(0, 0x06), 1);
     cb_frame();
     assert_eq(cb_state, SETU_KEY_CTRL, "let go, with Ctrl");
-    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 0);
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0x06), 0xFF);
+    cb_frame();
+    assert_eq(cb_state, SETU_KEY_DOWN | SETU_KEY_CTRL,
+      "⛔ and Ctrl is all it is told: Shift, Alt and Super it did not ask for");
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0x06), 0xEE);
+    cb_frame();
+    assert_eq(cb_state, SETU_KEY_DOWN, "  ...nor is it told of them without Ctrl");
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0x06), 0);
     cb_frame();
     assert_eq(cb_state, SETU_KEY_DOWN, "without Ctrl it is a key like any other");
-    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0xE1), 1);
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0xE1), 1);
     cb_frame();
     assert_eq(cb_state, SETU_KEY_DOWN, "and Shift beside Ctrl is Shift");
-    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(0, 0x07), 1);
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(0, 0x07), 1);
     cb_frame();
     assert_eq(cb_key, 0x07, "a letter that went down before Ctrl is let go");
     assert_eq(cb_state, 0, "  up, and with no Ctrl: it is no key of the clipboard's");
     cb_focus(2);
     cb_frame();
     cb_key = 0;
-    setu_srv_forward_key_ctrl(cb_comp, bhumi_key_event(1, 0x06), 1);
+    setu_srv_forward_key_held(cb_comp, bhumi_key_event(1, 0x06), 1);
     cb_frame();
     assert_eq(cb_state, 0, "a client that did not ask gets what it always got");
 

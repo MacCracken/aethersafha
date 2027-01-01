@@ -113,56 +113,99 @@ fn route_out_val(i): i64  { return route_out_field(i, RO_VAL); }
 # ============================================================================================
 # KEYS — the held-modifier latch lives here, and only here
 # ============================================================================================
-# ⭐⭐ THE HELD-MODIFIER BITMAP (0.16.25) — the compositor's chrome keys are Ctrl chords, and this is the
-# Ctrl. Folded by `input_mod_track` from the modifier usages' own press/release events. See the ⛔⛔ on
-# `input_map`.
+# ⭐⭐ THE HELD-MODIFIER BITMAP (0.16.25) — the compositor's chrome keys are chords with Ctrl or Super, and this
+# says which is held. Folded by `input_mod_track` from the modifier usages' own press/release events. See the
+# ⛔⛔ on `input_map`.
 var ae_mods = 0;
 
-# @public — is the chrome modifier held? Either Ctrl, today.
-# ⭐ THE ONE PLACE THE SUPER KEY GOES (roadmap SK1): `input_mod_track` already folds all eight modifier
-# usages, 0xE3 / 0xE7 included, so answering Super here is what makes every chrome decision answer it.
-fn route_chrome_mod(): i64 { return input_mod_ctrl(ae_mods); }
+# @public — which chrome modifiers are held, as ChromeMod bits: 0 none, 1 Ctrl, 2 Super, 3 both.
+fn route_chrome_mod(): i64 { return input_mod_chrome(ae_mods); }
 fn route_mods(): i64 { return ae_mods; }
 
-# ⭐ THE KEYS WHOSE PRESS A WINDOW GOT, one bit for each usage. ⛔ THEIR RELEASE IS A WINDOW'S TOO, also when Ctrl is
-# held by then: a client repeats a key until it hears that it is up, so somebody who typed fast and went on to a chord
-# left the last letter running.
+# ⭐ THE KEYS WHOSE PRESS A WINDOW GOT, one bit for each usage. ⛔ THEIR RELEASE IS A WINDOW'S TOO, also when Ctrl or
+# Super is held by then: a client repeats a key until it hears that it is up, so somebody who typed fast and went on to
+# a chord left the last letter running.
 # ⚠ A press that is a chord leaves the bit as it is. With the bit set it is that same key repeating, or its release was
 # lost below here, and either way a window believes that it is down.
 var ae_key_sent[4];        # module scope: 4 x u64 = 256 bits
 
+# ⭐ A TAP OF SUPER OPENS THE LAUNCHER, AND ANOTHER ONE SHUTS IT. What a tap is, input.cyr says (`input_tap_track`);
+# this is what it does. ⚠ Here it is only said, and the frame loop does it: opening reads the installed programs'
+# files, and a window has to have the release of Super before the launcher takes the keys from it.
+enum RouteTap {
+    RT_NONE = 0;
+    RT_OPEN = 1;
+    RT_SHUT = 2;
+}
+var ae_tap_key = 0;        # the Super key that is on its way to a tap, by usage; 0 = none
+var ae_tap = 0;            # RouteTap: what the event that `route_key` was given last does
+
+# @public — what the event that `route_key` was given last does as a tap of Super. The events `from` to `n` are the
+# rest of its batch: with a click or the wheel among them it does nothing (`input_tap_undone`).
+fn route_tap(events, from, n): i64 {
+    if (ae_tap == RouteTap.RT_NONE) { return ae_tap; }
+    if (input_tap_undone(events, from, n) == 1) { return RouteTap.RT_NONE; }
+    return ae_tap;
+}
+
+# ⚠ None while the Leave panel is up: it has every key, and may be waiting to restart the machine. ⛔ And none while a
+# button is down, which is a drag. The keys come ahead of the pointer in a batch, so its events alone do not say that
+# in time.
+fn route__tap(ev): i64 {
+    var done = input_tapped(ae_tap_key, ev);
+    ae_tap_key = input_tap_track(ae_tap_key, ae_mods, ev);
+    if (route_buttons_down() != 0) { ae_tap_key = 0; }
+    if ((done == 0) || (lv_is_open() == 1)) { return RouteTap.RT_NONE; }
+    if (lnch_is_open() == 1) { return RouteTap.RT_SHUT; }
+    return RouteTap.RT_OPEN;
+}
+
+# Is the key that goes down with Ctrl the window's? One that asked for the chords (SETU_SURF_CHORDS) gets every key that
+# the desktop has no act for, and any other one the clipboard's four, if it asked for those. ⛔ `act_of_key` AND NOT
+# `act_of_chord`: the keys that the desktop has with Super alone, Up and H, are the window's with Ctrl. ⚠ Only a press
+# is asked about here. Its release goes where the press went (`ae_key_sent`).
+fn route_chord_is_windows(win, usage): i64 {
+    if (win == 0) { return 0; }
+    if (win_chords(win) == 1) { return act_of_key(usage) < 0; }
+    return win_takes_chord(win, usage);
+}
+
 # route_key(comp, ev): route one KEY event (Rust: route_input's KeyPress arm, compositor.rs:568-578).
 # -> its kind, and one outcome. The latch is folded FIRST, on every key event, before anything decides
-# what the key means: a Ctrl press is what makes the next key a chord.
-#   RA_CHORD           the chrome modifier is held and this is not a modifier key — the compositor's
+# what the key means: a Ctrl or Super press is what makes the next key a chord.
+#   RA_CHORD           a chrome modifier is held and this is not a modifier key — the compositor's
 #                      (`input_map` / `input_chrome_key` say what it does), and never a client's
 #   RA_KEY_TO_FOCUSED  the focused window's
 #   RA_NONE            nothing holds focus
 # ⛔⛔ A CHORD IS SWALLOWED WHOLE: not the press of a claimed key, not its release, not an unclaimed Ctrl+X.
-# The wire carries no modifier state, so a forwarded `r` under Ctrl would be a bare `r` to the client:
-# RENAME, in crab. The modifier keys' OWN edges are not chords (`input_is_modifier`), which is how a client
-# learns Shift. ⚠ Nor is the release of a key that went down BEFORE Ctrl (`ae_key_sent`). It goes to the window that has
-# the focus now: one that lost it meanwhile was told so, and let go of every key then.
-# ⭐ ONE EXCEPTION, AND THE CLIENT HAS TO ASK FOR IT: Ctrl with C, X, V and A reaches a window that was created with
-# SETU_SURF_CLIPBOARD, as RA_KEY_TO_FOCUSED. There the key does carry that Ctrl is held (SETU_KEY_CTRL), so it is
-# not a bare letter to anybody. Every other window, and every other chord, is as it was.
+# A window that did not ask for chords is not told that Ctrl is held, so a forwarded `r` under Ctrl would be a bare `r`
+# to it: RENAME, in crab. The modifier keys' OWN edges are not chords (`input_is_modifier`), which is how a client
+# learns Shift, and Super's are a window's too. ⚠ Nor is the release of a key that went down BEFORE the modifier
+# (`ae_key_sent`). It goes to the window that has the focus now: one that lost it meanwhile was told so, and let go of
+# every key then.
+# ⭐ THE EXCEPTION, AND THE CLIENT HAS TO ASK FOR IT: with Ctrl and nothing else held, `route_chord_is_windows` says
+# which keys are the window's, as RA_KEY_TO_FOCUSED. There the key does carry that Ctrl is held (SETU_KEY_CTRL), so it
+# is not a bare letter to anybody. ⛔ No key that goes down while Super is held is a window's, whatever it asked for.
 # ⚠ Rust had no compositor keys: every press went to the focused window with its modifier mask. The chord
 # set is desktop work (roadmap § "The Super key replaces Ctrl"), not parity.
 fn route_key(comp, ev): i64 {
     route_out_clear();
     ae_mods = input_mod_track(ae_mods, ev);
-    # ⭐ LETTING GO OF Ctrl IS WHAT ENDS A WALK OF Ctrl+Tab: the next one starts from the window that has the focus now.
-    if (route_chrome_mod() == 0) { comp_walk_end(comp); }
+    # ⭐ LETTING GO OF BOTH Ctrl AND Super IS WHAT ENDS A WALK OF Ctrl+Tab: the next one starts from the window that has
+    # the focus now.
+    var held = route_chrome_mod();
+    if (held == 0) { comp_walk_end(comp); }
+    ae_tap = route__tap(ev);
     if (bhumi_ev_is_key(ev) == 0) { return RouteAct.RA_NONE; }
     var usage = bhumi_key_usage(ev);
     var pressed = bhumi_key_pressed(ev);
     var win = comp_focused_window(comp);
     var is_clients = 0;
-    if (win != 0) { is_clients = win_takes_chord(win, usage); }
+    if ((pressed == 1) && (held == ChromeMod.CM_CTRL)) { is_clients = route_chord_is_windows(win, usage); }
     var sent = &ae_key_sent + (usage >> 6) * 8;
     var bit = 1 << (usage & 63);
     var owed = (pressed == 0) & ((load64(sent) & bit) != 0);
-    if (route_chrome_mod() == 1) {
+    if (held != 0) {
         if (input_is_modifier(ev) == 0 && is_clients == 0 && owed == 0) {
             route_out_push(RouteAct.RA_CHORD, 0, usage, ae_mods, 0, pressed);
             return RouteAct.RA_CHORD;
@@ -186,6 +229,9 @@ fn route_key(comp, ev): i64 {
 # written long before anything called them; they were waiting for a pointer. The setu protocol likewise
 # already carried PTR_MOVE (kind 9) and PTR_BTN (kind 10). Nothing here is a new mechanism.
 var ae_ptr_btn = 0;        # believed-down button BITMAP (kernel bit order), one bit per button — see input_btn_carry
+# @public — that bitmap, 0 when every button is up. ⚠ A function, because the key half above reads it and a variable
+# cannot be read ahead of its declaration.
+fn route_buttons_down(): i64 { return ae_ptr_btn; }
 # ⛔⛔ THE WINDOW **ID**, NEVER A RAW Window POINTER. A drag outlives the thing it drags: F4, a close-button
 # click, or the client simply exiting all run `comp_close_window`, which unlinks the Window from the
 # compositor's vector — and a stored pointer then addresses an object that is no longer in the scene. Every
@@ -316,6 +362,30 @@ fn route_client_at(comp, px, py): i64 {
     return win;
 }
 
+# @public — the shape that the pointer has now, a CursorShape: the one that a program asked for, over its own content,
+# and the arrow everywhere else.
+# ⛔ NO PROGRAM HAS A SAY OVER THE DESKTOP'S OWN PARTS: a title bar, a grip, the panel, the launcher, the Leave panel,
+# and every gesture. Nor after its end, or one that crashed with the pointer hidden would keep it.
+# ⚠ While the left button is down the window that has the press keeps its shape wherever the pointer goes, as when a
+# text is marked past the edge. ⛔ But it hides the pointer over its own content and nowhere else.
+fn route_cursor(comp): i64 {
+    if ((desk_has_keys() == 1) || (ae_ptr_drag_id != 0)) { return CursorShape.CUR_ARROW; }
+    var px = input_ptr_x();
+    var py = input_ptr_y();
+    var over = route_client_at(comp, px, py);
+    if (over != 0) { if (deco_hit(over, px, py) != Deco.DECO_BODY) { over = 0; } }
+    var win = over;
+    if (route_grab_id(0) != 0) {
+        win = 0;
+        var idx = comp_find_by_id(comp, route_grab_id(0));
+        if (idx >= 0) { win = comp_get(comp, idx); }
+    }
+    if (win == 0) { return CursorShape.CUR_ARROW; }
+    if (win_gone(win) > 0) { return CursorShape.CUR_ARROW; }
+    if ((win_cursor(win) == CursorShape.CUR_NONE) && (win != over)) { return CursorShape.CUR_ARROW; }
+    return win_cursor(win);
+}
+
 # A press of button index `bit` for whichever client's content is under the pointer: RA_CLIENT_CLICK, and the
 # grab, or RA_NONE.
 fn route_client_press(comp, bit): i64 {
@@ -365,6 +435,7 @@ fn route_client_release(comp, bit): i64 {
 # `bhumi_ev_is_key`, and so does `route_key`.
 fn route_pointer(comp, ev, sw, sh): i64 {
     route_out_clear();
+    ae_tap_key = input_tap_track(ae_tap_key, ae_mods, ev);
     var k = bhumi_ev_kind(ev);
     if (k == BhumiEvKind.BHUMI_EV_MOTION) { route_motion(comp, bhumi_motion_dx(ev), bhumi_motion_dy(ev), sw, sh); }
     if (k == BhumiEvKind.BHUMI_EV_SCROLL) { route_scroll(comp, bhumi_scroll_delta(ev)); }

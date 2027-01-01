@@ -40,7 +40,7 @@ stdlib = [
 [deps.bhumi]
 git = "https://github.com/MacCracken/bhumi.git"
 # path = "../bhumi"
-tag = "1.5.2"
+tag = "1.5.3"
 modules = ["dist/bhumi.cyr"]
 
 # Desktop theme tokens (the MUDRA / SHANTA palettes); src/theme.cyr packs them for the framebuffer.
@@ -81,18 +81,19 @@ git = "https://github.com/MacCracken/chitra.git"
 tag = "1.4.2"
 modules = ["dist/chitra.cyr"]
 
-# Display-plane contract with clients: message types and the wire codec. The transport (Unix socket,
-# shared buffers, the agnos channel band) lives in this repo, not in setu.
+# A settings file: read, and one line of it put in the place of another (src/settings.cyr, src/places.cyr).
 [deps.vinyasa]
 git = "https://github.com/MacCracken/vinyasa.git"
 # path = "../vinyasa"
 tag = "0.1.0"
 modules = ["dist/vinyasa.cyr"]
 
+# The display protocol with the clients: the message types, the wire codec and the transport (the Unix socket, the agnos
+# channel band, the shared buffers), and the client's end of it. What a message does to a window is src/setu_dispatch.cyr's.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
 # path = "../setu"
-tag = "0.12.0"
+tag = "0.13.0"
 modules = ["dist/setu.cyr"]
 
 # The clipboard: the desktop's end keeps what is copied, and says which keys are its (src/setu_dispatch.cyr, route.cyr).

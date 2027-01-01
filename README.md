@@ -33,8 +33,8 @@ when wanted, through the **mehman** swallow backend (kavach-sandboxed).
 - **Accessibility** — accessibility tree, tab navigation, screen-reader
   announcements, high-contrast theme.
 - **Security UI** — permission dialogs, threat alerts, agent audit dashboard.
-- **Launcher** — Ctrl+F2, or a click on the mark in the corner: programs, open windows and what the desktop can do,
-  found by typing. A program is in it by its `.desktop` file. Every window on the desktop belongs to a real client process.
+- **Launcher** — a tap of Super, Ctrl+F2, or a click on the mark in the corner: programs, open windows and what the desktop
+  can do, found by typing. A program is in it by its `.desktop` file. Every window on the desktop belongs to a real client process.
 
 ## Architecture
 

@@ -3,9 +3,9 @@
 
 usage: qemu-input.py <bindir> <outdir> <scenario>
   <bindir> holds static `aethersafha`, `init` (programs/qemu_init.cyr), `focus_client`, and
-  `hostile_client`, `silent_client`, `stall_client`, `leave_client` and `clip_client` (programs/focus_client.cyr
-  built with -D AE_HOSTILE, -D AE_SILENT, -D AE_STALL, -D AE_LEAVE and -D AE_CLIP). scripts/qemu-linux-input.sh
-  builds them.
+  `hostile_client`, `silent_client`, `stall_client`, `leave_client`, `clip_client` and `chords_client`
+  (programs/focus_client.cyr built with -D AE_HOSTILE, -D AE_SILENT, -D AE_STALL, -D AE_LEAVE, -D AE_CLIP and
+  -D AE_CHORDS). scripts/qemu-linux-input.sh builds them.
   scenario `focus`   — two focus_clients; screendumps after: start, Ctrl+Tab, Ctrl+F6, Ctrl+Tab, Ctrl+Tab
   scenario `hostile` — a hostile_client (stride 4) and one focus_client; one screendump
   scenario `sigint`  — two focus_clients, then SIGINT from PID 1 instead of Ctrl+Q: the teardown must run
@@ -38,6 +38,18 @@ usage: qemu-input.py <bindir> <outdir> <scenario>
     settings file is edited while it runs: another theme, a line that is wrong, and one that is right.
   scenario `clipboard` — two clip_clients (setu 0.10.0, takhti). Ctrl+C in the focused one, Ctrl+Tab to the other,
     Ctrl+V there: 3,000 bytes arrive as they were. Ctrl+Z reaches neither, and a bare C is a key without Ctrl.
+  scenario `super`   — two clip_clients, which log every key they get. A tap of either Super key opens the launcher and the next
+    one shuts it. Super+C and Super+V reach nobody. Super+Up maximizes and restores, Super+H puts the window away, Super+Tab
+    brings it back, Super+Q asks and once more quits. Through 0.19.9 Super did nothing, and each of those keys was typed into the
+    client.
+  scenario `chords`  — a clip_client, a chords_client and a USB mouse. Ctrl+L, Ctrl+D, Ctrl+W and Ctrl+Shift+T reach the second
+    one, each with what is held, and Ctrl+F5 maximizes it and does not. When the launcher opens and shuts within one frame it is
+    told that the keyboard was away, or it would hold a letter for good that was let go in between. Its title stands behind the
+    desktop's name for it in the title bar and on the panel; another one, made of an escape sequence, a mark of direction and
+    another window's words, is one line of plain text there and is in no line of the log. The pointer is a hand over its
+    content and the arrow over its title bar, and when it hides it, it is hidden over its content alone. The other client,
+    which asked for none of it, gets Ctrl+C and no Ctrl+L. Through 0.19.9 the chords_client was told nothing: no key with
+    Ctrl, no title, the arrow.
 Exit: 0 PASS · 1 FAIL · 2 could not run.
 
 ⭐ THE ORACLES ARE OUTSIDE THE COMPOSITOR. QEMU's `screendump` reads the emulated VGA device, and each
@@ -69,6 +81,7 @@ LEAVE_TOP = 8            # src/leave.cyr lv_top: the Leave panel is an eighth of
 LEAVE_PAD, LEAVE_ROW = 14, 22    # and its choices begin LEAVE_PAD under its top, LEAVE_ROW each
 INK = b"\xe7\xe9\xef"    # rupa's MUDRA dark `ink`: the colour of the close button's cross
 BUDGET_MS = 10000        # src/setu_clients.cyr AE_HS_BUDGET_MS: an accepted client's handshake budget
+TITLE_X, FONT_ADV = 6, 9 # src/render.cyr: where a title bar's text begins in it, and how far apart its characters are
 # The compositor's disconnect lines at that budget, by how far the handshake got (ae_client_accepted_say).
 BUDGET_SILENT = "accepted client: sent nothing within the handshake budget -- disconnected, ms since accept:"
 BUDGET_STALL = ("accepted client: sent create_surface, then nothing within the handshake budget -- "
@@ -91,7 +104,7 @@ def cpio_newc(entries):
 def build_initramfs(bindir, path):
     ents = [("proc", 0o40755, None), ("sys", 0o40755, None), ("dev", 0o40755, None)]
     for name in ("init", "aethersafha", "focus_client", "hostile_client", "silent_client", "stall_client",
-                 "leave_client", "clip_client"):
+                 "leave_client", "clip_client", "chords_client"):
         ents.append((name, 0o100755, open(os.path.join(bindir, name), "rb").read()))
     with gzip.open(path, "wb", compresslevel=1) as f:
         f.write(cpio_newc(ents))
@@ -143,7 +156,12 @@ class QMP:
                                              {"type": "rel", "data": {"axis": "y", "value": dy}}])
 
     def key(self, name, down):
-        self.cmd("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
+        self.keys((name, down))
+
+    # ⚠ Several in ONE command are in the guest at once, and nearly always in one poll of the frame loop.
+    def keys(self, *edges):
+        self.cmd("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+                                             for name, down in edges])
 
     def btn(self, down):
         self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
@@ -244,6 +262,68 @@ def title_cells(img, x, y, n):
             for c in range(n)]
 
 
+# ⭐ TEXT IS READ OFF THE SCREEN with the VGA font, from the table in kashi that the compositor draws with: what is drawn
+# for which letter is the font's, and which letters are drawn, and where, is what is judged.
+def read_font(path):
+    font = {}
+    for ch, hi, lo in re.findall(r"kashi_fset16\((0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\)", open(path).read()):
+        rows = (int(hi, 16) << 64 | int(lo, 16)).to_bytes(16, "big")
+        font[int(ch, 16)] = {(x, y) for y in range(16) for x in range(8) if rows[y] >> (7 - x) & 1}
+    return font
+
+
+def find_text(img, font, text, top, x0=0, more=0):
+    """The column at which `text` (ASCII) is drawn with its glyph rows starting at `top`, or None. A place counts when all its
+    lit pixels have one colour and none of the others has it, and there is a blank cell before it, as far as the screen
+    goes, and, without `more`, behind it."""
+    w, _, px = img
+    lit = {(FONT_ADV * i + x, y) for i, c in enumerate(text) for x, y in font[ord(c)]}
+    wide = FONT_ADV * (len(text) + 1 - more)
+    for x in range(x0, w - wide + 1):
+        col = None
+        for (dx, dy) in lit:
+            i = 3 * ((top + dy) * w + x + dx)
+            if col is None:
+                col = px[i:i + 3]
+            elif px[i:i + 3] != col:
+                break
+        else:
+            if all(px[3 * ((top + dy) * w + x + dx):][:3] != col for dy in range(16)
+                   for dx in range(max(-FONT_ADV, -x), wide) if (dx, dy) not in lit):
+                return x
+    return None
+
+
+# The pointers of src/cursor.cyr: the fill, row by row as bits with column 0 first, and the hotspot. The outline is
+# every pixel beside the fill, and for the arrow its tip.
+def pointer_art():
+    arrow = [[x for x in range(1, 10) if (2 <= y <= 13 and x <= (y + 1) // 2) or (14 <= y <= 17 and x <= 18 - y)
+              or (14 <= y <= 18 and 5 <= x <= 7)] for y in range(20)]
+    hand = [[x for x in range(12) if row >> x & 1] for row in
+            (0, 0x30, 0x30, 0x30, 0x30, 0x30, 0x1F0, 0x7F2, 0x7F6, 0x7FE, 0x7FC, 0x7FC, 0x7F8, 0x3F8, 0x3F0, 0x3F0, 0)]
+    art = {}
+    for name, rows, hot in (("arrow", arrow, (0, 0)), ("hand", hand, (4, 1))):
+        fill = {(x, y) for y, r in enumerate(rows) for x in r}
+        line = {(x + i, y + j) for x, y in fill for i in (-1, 0, 1) for j in (-1, 0, 1)} - fill
+        if name == "arrow":
+            line.add((0, 0))
+        art[name] = ({(x - hot[0], y - hot[1]) for x, y in fill}, {(x - hot[0], y - hot[1]) for x, y in line})
+    return art
+
+
+def pointer_at(img, x, y):
+    """Which pointer stands at (x, y): its name, or None."""
+    w, h, px = img
+
+    def at(p):
+        i = 3 * ((y + p[1]) * w + x + p[0])
+        return px[i:i + 3]
+    for name, (fill, line) in pointer_art().items():
+        if all(at(p) == b"\xff\xff\xff" for p in fill) and all(at(p) == b"\0\0\0" for p in line):
+            return name
+    return None
+
+
 def montage(shots, path):
     pngs = []
     for p in shots:
@@ -277,8 +357,10 @@ def main():
         gargs = "--frames 0 --client /focus_client --client /silent_client --client /stall_client"
     elif scenario == "gone":
         gargs = "--frames 0 --client /leave_client --client /focus_client"
-    elif scenario == "clipboard":
+    elif scenario in ("clipboard", "super"):
         gargs = "--frames 0 --client /clip_client --client /clip_client"
+    elif scenario == "chords":
+        gargs = "--frames 0 --client /clip_client --client /chords_client"
     elif scenario == "settings":
         # ⭐ `--settings-port` is qemu_init's: it starts the desktop twice, with HOME=/, and writes what comes in on the guest's
         # ttyS1 to the settings file.
@@ -293,7 +375,7 @@ def main():
     qmp_path = tempfile.mktemp(prefix="ae-input-qmp.")
     sig_path = tempfile.mktemp(prefix="ae-input-sig.")
     extra = ["-serial", "unix:%s,server,nowait" % sig_path] if scenario in ("sigint", "settings") else []
-    if scenario in ("drag", "panel", "list", "leave", "launcher"):
+    if scenario in ("drag", "panel", "list", "leave", "launcher", "chords"):
         # ⚠ A USB mouse, because the guest kernel builds usbhid in and psmouse as a module the initramfs
         # does not carry. Only the pointer scenarios get one, so the others boot exactly as they always have.
         extra = ["-device", "qemu-xhci,id=xhci", "-device", "usb-mouse,bus=xhci.0"]
@@ -354,7 +436,20 @@ def main():
                     pass
                 time.sleep(0.8)
 
-        if scenario in ("drag", "panel", "list", "leave", "launcher"):
+        # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE: the window that was told last that it gained focus. None while the
+        # desktop itself has the keys.
+        def holder():
+            # ⚠ By window, because the lines of two clients cross: "2 GAINED" can come after "3 GAINED" and before
+            # "2 lost".
+            last = dict(re.findall(r"focus_client: window (\d+) focus (GAINED|lost)", log().replace("\r", "")))
+            have = [w for w, what in last.items() if what == "GAINED"]
+            return have[0] if len(have) == 1 else None
+
+        def press(*keys):
+            qmp.chord(*keys)
+            time.sleep(1.2)
+
+        if scenario in ("drag", "panel", "list", "leave", "launcher", "chords"):
             try:
                 qmp.rel(HOME, HOME)                  # park the cursor at (0, 0), clear of every window
             except OSError:
@@ -430,18 +525,7 @@ def main():
             list_still = told()
             shot("5-beside")
         if scenario == "clipboard":
-            # ⭐ WHO HAS THE KEYBOARD IS READ FROM THE CONSOLE: the window that was told last that it gained focus. Ctrl+Tab goes through three windows here, so it is pressed until the other one has it.
-            def holder():
-                # ⚠ By window, because the lines of two clients cross: "2 GAINED" can come after "3 GAINED" and before
-                # "2 lost".
-                last = dict(re.findall(r"focus_client: window (\d+) focus (GAINED|lost)", log().replace("\r", "")))
-                have = [w for w, what in last.items() if what == "GAINED"]
-                return have[0] if len(have) == 1 else None
-
-            def press(*keys):
-                qmp.chord(*keys)
-                time.sleep(1.2)
-
+            # Ctrl+Tab goes through three windows here, so it is pressed until the other one has it.
             def to_the_other(this):
                 for _ in range(4):
                     press("ctrl", "tab")
@@ -462,6 +546,109 @@ def main():
             press("ctrl", "v")
             clip = (first, second, third)
             shot("2-pasted")
+        if scenario == "super":
+            def heard():
+                return re.findall(r"focus_client: window (\d+) ((?:Ctrl\+)?key \d+)", log().replace("\r", ""))
+
+            first = holder()
+            taps = []
+            for side in ("meta_l", "meta_l", "meta_r", "meta_r"):
+                press(side)
+                taps.append(holder())
+            press("meta_l", "c")
+            press("meta_l", "v")
+            swallowed = heard()
+            press("meta_l", "up")
+            shot("2-super-up")
+            press("meta_l", "up")
+            shot("3-super-up-again")
+            press("meta_l", "h")
+            away = holder()
+            shot("4-super-h")
+            tabs = 0
+            while tabs < 4 and holder() != first:    # it goes through three windows
+                press("meta_l", "tab")
+                tabs += 1
+            back = holder()
+            shot("5-super-tab")
+            press("c")
+            typed_c = heard()
+            press("meta_l", "q")
+            in_leave = [holder()]
+            press("meta_l")                          # the Leave panel has every key
+            in_leave.append(holder())
+            still_up = "at exit" not in log()
+            press("meta_l", "q")
+            t1 = time.time()
+            while time.time() - t1 < 10 and "qemu_init: powering off" not in log():
+                time.sleep(0.1)
+        if scenario == "chords":
+            def heard():
+                """What the chords_client heard of keys that are no modifiers, and what the other one logged of its."""
+                t = log().replace("\r", "")
+                return ([(int(u), int(s)) for u, s in re.findall(r"window %s heard (\d+) with (\d+)" % asks, t) if int(u) < 224],
+                        re.findall(r"window %s ((?:Ctrl\+)?key \d+)" % other, t))
+
+            def point(x, y):
+                qmp.rel(HOME, HOME)
+                time.sleep(0.5)
+                qmp.rel(x, y)
+                time.sleep(0.8)
+
+            def go_to(win):
+                for _ in range(4):                   # it goes through three windows
+                    had = holder()
+                    if had == win:
+                        return True
+                    press("ctrl", "tab")
+                    t1 = time.time()                 # ⚠ on a machine that is busy the clients say it late
+                    while holder() == had and time.time() - t1 < 5:
+                        time.sleep(0.1)
+                return holder() == win
+
+            m = re.search(r"window (\d+) is told that the desktop can (\d+)", log())
+            asks, can = (m.group(1), int(m.group(2))) if m else (None, None)
+            other = next((i for i in re.findall(r"window (\d+) presented", log()) if i != asks), None)
+            had = [go_to(asks)]
+            time.sleep(0.5)
+            shot("2-has-it")
+            at = bbox(read_ppm(shots[-1]), BRIGHT) or (100, 100, 200, 200)
+            for keys in (("ctrl", "l"), ("ctrl", "d"), ("ctrl", "w"), ("ctrl", "shift", "t"), ("c",), ("meta_l", "x")):
+                press(*keys)
+            press("ctrl", "f5")
+            shot("3-maximized")
+            press("ctrl", "f5")
+            keys_it = heard()[0]
+            # ⭐ A LETTER IS HELD WHILE THE LAUNCHER OPENS AND SHUTS, with the letter let go in between and all of it in one
+            # frame. Its release is the launcher's, so the client has to hear that the keyboard was away.
+            at_once = []
+            for _ in range(5):
+                upto = len(log())
+                qmp.key("a", True)
+                time.sleep(0.2)
+                qmp.keys(("meta_l", True), ("meta_l", False), ("a", False), ("meta_l", True), ("meta_l", False))
+                time.sleep(1.0)
+                at_once.append(re.findall(r"window %s (heard \d+ with \d+|focus \w+)" % asks, log()[upto:].replace("\r", "")))
+            point(at[0] + 200, at[1] + 80)
+            shot("4-over-its-content")
+            point(at[0] + 200, at[1] - 15)
+            shot("5-over-its-title-bar")
+            press("ctrl", "t")
+            press("ctrl", "n")
+            point(at[0] + 200, at[1] + 80)
+            shot("6-another-title")
+            point(at[0] + 200, at[1] - 15)
+            shot("7-hidden-over-its-content-alone")
+            had.append(go_to(other))
+            press("ctrl", "l")
+            press("ctrl", "c")
+            press("c")
+            keys_other = heard()[1]
+            shot("8-the-other-one")
+            # ⚠ At 1,280 pixels the gauges leave three entries no room for a title. With this window closed there are
+            # two.
+            press("ctrl", "f4")
+            shot("9-room-on-the-panel")
         if scenario == "gone":
             # The client leaves on its own, 6 s after its present; the compositor says when it has seen it go.
             t1 = time.time()
@@ -636,8 +823,8 @@ def main():
                 pass
         else:
             try:
-                # Ctrl+Q asks, and once more does it. In `leave` the mouse has done it already.
-                for _ in range(0 if scenario in ("leave", "launcher") else 2):
+                # Ctrl+Q asks, and once more does it. In `leave` the mouse has done it already, and in `super` the other key.
+                for _ in range(0 if scenario in ("leave", "launcher", "super") else 2):
                     qmp.chord("ctrl", "q")
                     time.sleep(1.0)
                 time.sleep(1.0)
@@ -952,6 +1139,88 @@ def main():
         check(len(says) == len(want), "and nothing else: Ctrl+Z and Ctrl+Tab reached no client")
         check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
               "Ctrl+Q twice ended it: the compositor quit and exited 0")
+    elif scenario == "super":
+        flat = full.replace("\r", "")
+        if not all(shots) or len(shots) != 5:
+            check(False, "every screendump was taken (the guest died mid-run)")
+        else:
+            img = [read_ppm(p) for p in shots]
+            box = [bbox(i, BRIGHT) for i in img]
+            check(first is not None and box[0] is not None, "start: one client has the keyboard (window %s)" % first)
+            check(taps == [None, first, None, first],
+                  "a tap of Super: the launcher has the keyboard; another: the client again. The left key, then the right (%s)" % taps)
+            check(flat.count("aethersafha: launcher opened\n") == 2 and flat.count("aethersafha: launcher shut (a tap of Super)\n") == 2,
+                  "  and the launcher opened twice and was shut twice: no chord after it was a tap")
+            check(swallowed == [], "Super+C and Super+V reached no client (%s)" % swallowed)
+            check(box[1] is not None and box[1][:2] == (0, PANEL_H + TITLEBAR_H),
+                  "Super+Up: its content starts at (0, %d), below the panel and the title bar (%s)" % (PANEL_H + TITLEBAR_H, box[1]))
+            check(box[1] != box[0] and box[2] == box[0], "Super+Up again: back where it was (%s -> %s)" % (box[1], box[2]))
+            gone = changed(img[2], img[3])
+            check(away != first and len(gone) > 1000,
+                  "Super+H: window %s has the keyboard no more, and it left the screen (%d px changed)" % (first, len(gone)))
+            there = same_fraction(img[4], img[2], gone)
+            check(back == first and 1 <= tabs <= 4 and there >= 0.90,
+                  "Super+Tab, %d times: it is back with the keyboard, where it was (%.0f%% of its pixels)" % (tabs, 100 * there))
+            check(typed_c == [(first, "key 6")], "a C without Super is its own, and the one key that a client got (%s)" % typed_c)
+            check(in_leave == [None, None] and still_up and flat.count("the Leave panel is up (Ctrl+Q)") == 1,
+                  "Super+Q asks, and a tap of Super changes nothing in the Leave panel (%s)" % in_leave)
+            check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+                  "Super+Q once more ended it: the compositor quit and exited 0")
+            check(flat.count("quit on a key") == 1 and "left on a key" not in flat, "  and the log says so once")
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
+    elif scenario == "chords":
+        flat = full.replace("\r", "")
+        if not all(shots) or len(shots) != 9:
+            check(False, "every screendump was taken (the guest died mid-run)")
+        else:
+            img = [read_ppm(p) for p in shots]
+            font = read_font("lib/kashi_font_data.cyr")
+            bar = (TITLEBAR_H - 16) // 2 - TITLEBAR_H          # a title bar's text, from its window's content
+            check(had == [True, True] and asks is not None and can == 7,
+                  "the client that asks (window %s) is told what the desktop can, %s: the chords, a title and a pointer" % (asks, can))
+            want = [(15, 3), (15, 2), (7, 3), (7, 2), (26, 3), (26, 2), (23, 7), (23, 6), (6, 1), (6, 0)]
+            check(keys_it == want, "it heard Ctrl+L, Ctrl+D, Ctrl+W, Ctrl+Shift+T and a bare C, down and up, each with what "
+                  "is held, and neither Super+X nor Ctrl+F5 (%s)" % keys_it)
+            check("window %s heard 225 with 7" % asks in flat, "  and Shift's own press beside Ctrl says both")
+            told = ["heard 4 with 1", "heard 227 with 17", "heard 227 with 0", "focus lost", "focus GAINED"]
+            good = sum(1 for t in at_once if t == told)
+            check(good == 5, "with A held and let go while the launcher opens and shuts within one frame it hears that the keyboard "
+                  "was away, %d times of 5 (%s)" % (good, next((t for t in at_once if t != told), told)))
+            big = bbox(img[2], BRIGHT)
+            check(big is not None and big[:2] == (0, PANEL_H + TITLEBAR_H) and at[:2] != big[:2],
+                  "Ctrl+F5 maximized it all the same: its content starts at (0, %d) (%s)" % (PANEL_H + TITLEBAR_H, big))
+            # Its name on this target is the protocol's, and a number if the other one opened first.
+            name = next((n for n in ("setu-surface", "setu-surface 2")
+                         if find_text(img[1], font, n + ": Example Domain", at[1] + bar) is not None), None)
+            x = find_text(img[1], font, "%s: Example Domain" % name, at[1] + bar) if name else None
+            check(x == at[0] + TITLE_X, "its title bar reads '%s: Example Domain' (column %s)" % (name, x))
+            check(find_text(img[2], font, "%s: Example Domain" % name, PANEL_H + (TITLEBAR_H - 16) // 2) == TITLE_X,
+                  "  also when it is maximized")
+            on_list = lambda i, t: find_text(i, font, t, (PANEL_H - 16) // 2, LIST_X, 1) if name else None
+            x = on_list(img[8], ("%s: ]0;x puka (gone)" % name)[:23])      # an entry has 24 cells: 23 of a longer text, and '…'
+            check(x is not None, "where the panel has room, its list says that too, behind the name and cut: '%s…' (column %s)"
+                  % (("%s: ]0;x puka (gone)" % name)[:23], x))
+            x = (on_list(img[4], name), on_list(img[5], name))
+            check(x[0] is not None and x[0] == x[1], "another title moved nothing there: the name stands in the same column (%s, %s)" % x)
+            x = find_text(img[5], font, "%s: ]0;x puka (gone)" % name, at[1] + bar) if name else None
+            check(x == at[0] + TITLE_X, "the title that is up to no good is plain text behind the desktop's name for it: "
+                  "'%s: ]0;x puka (gone)' (column %s)" % (name, x))
+            check("has another title" in flat and "puka (gone)" not in flat and "]0;x" not in full and "\u202e" not in full,
+                  "  and no line of the log holds it, raw or otherwise")
+            check(pointer_at(img[3], at[0] + 200, at[1] + 80) == "hand", "over its content the pointer is a hand (%s)"
+                  % pointer_at(img[3], at[0] + 200, at[1] + 80))
+            check(pointer_at(img[4], at[0] + 200, at[1] - 15) == "arrow", "  and over its title bar the arrow (%s)"
+                  % pointer_at(img[4], at[0] + 200, at[1] - 15))
+            hidden = {(at[1] + 80 + j) * img[5][0] + at[0] + 200 + i for i in range(-12, 13) for j in range(-12, 21)}
+            bare = img[5][2][3 * (min(hidden)):][:3]
+            check(all(img[5][2][3 * i:3 * i + 3] == bare for i in hidden), "  hidden, there is none over its content")
+            check(pointer_at(img[6], at[0] + 200, at[1] - 15) == "arrow", "  and still the arrow over its title bar (%s)"
+                  % pointer_at(img[6], at[0] + 200, at[1] - 15))
+            check(keys_other == ["Ctrl+key 6", "key 6"],
+                  "the other client (window %s), which asked for the clipboard alone, gets Ctrl+C and no Ctrl+L (%s)" % (other, keys_other))
+            check("quit on a key (Ctrl+Q" in flat and "qemu_init: aethersafha exit 0" in flat and not killed,
+                  "Ctrl+Q twice ended it: the compositor quit and exited 0")
+        montage([p for p in shots if p], os.path.join(outdir, "montage.png"))
     elif scenario == "gone":
         flat = full.replace("\r", "")
         check("LEAVING" not in deltas[0], "the first shot was taken with both clients still there")
@@ -996,7 +1265,7 @@ def main():
         if any(k in line for k in ("focus_client", "presented surface", "surface refused",
                                    "qemu_init: aethersafha", "KILLED", "SIGINT", "SigBlk", "SIGNALFD",
                                    "drag started", "drag released", "resize started", "ended early", "has ended", "pointer ",
-                                   "accepted client", "client connected", "focus cycled", "quit on")):
+                                   "accepted client", "client connected", "focus cycled", "quit on", "launcher opened", "launcher shut")):
             print("    " + line.rstrip())
     print("  %s %s (screendumps and montage in %s)" % (
         "PASS" if not failures else "FAIL", scenario, outdir))

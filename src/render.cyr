@@ -1192,30 +1192,38 @@ fn deco_hit(win, px, py): i64 {
 # be damaged too or it smears a trail. That is the same `union(cur, prev)` requirement a moving window
 # has, and the same trap as the CLOSED window whose rect left the live list: the damage model only
 # knows about things it is told about, and the cursor is not in the window vector.
-var ae_cursor_px = 0 - 1;      # previous frame's cursor position (-1 = never drawn)
-var ae_cursor_py = 0 - 1;
+# What was drawn last: the shape, where its bitmap's corner was, and its size. ⚠ -1 FOR THE SHAPE means that nothing is
+# drawn that we know of. The corner cannot say it: it is the pointer less the hotspot, and -1 is a place like any other.
+var ae_cursor_ps = 0 - 1;
+var ae_cursor_px = 0;
+var ae_cursor_py = 0;
+var ae_cursor_pw = 0;
+var ae_cursor_ph = 0;
 
 # Fold the cursor's current AND previous rects into this frame's damage. Called by the damage pass.
 fn rend_cursor_damage(dmg): i64 {
     if (dmg == 0) { return 0; }
-    var x = input_ptr_x();
-    var y = input_ptr_y();
-    # ⛔ ONLY WHEN IT MOVED. The first cut damaged both rects unconditionally, which made an IDLE desktop
+    var x = input_ptr_x() - cursor_hot_x();
+    var y = input_ptr_y() - cursor_hot_y();
+    # ⛔ ONLY WHEN IT MOVED OR CHANGED. The first cut damaged both rects unconditionally, which made an IDLE desktop
     # write 18 rows every frame forever — and "an idle desktop writes NOTHING" is the entire value of the
     # `AE-0a` band. Four asserts caught it immediately. A stationary cursor is already correct in both
     # flip buffers, so it needs no damage at all.
-    if (x == ae_cursor_px) {
-        if (y == ae_cursor_py) { return 0; }
-    }
-    # ⚠ THE ARROW'S OWN EXTENT, not the font's. This was `FONT_W + 2` x `FONT_H + 2` when the cursor was a
+    if ((cursor_shape() == ae_cursor_ps) && (x == ae_cursor_px) && (y == ae_cursor_py)) { return 0; }
+    # ⚠ THE BITMAP'S OWN EXTENT, not the font's. This was `FONT_W + 2` x `FONT_H + 2` when the cursor was a
     # `+` glyph; a 10x20 bitmap damaged with a 10x18 rect leaves its bottom two rows smeared behind it.
     var cw = cursor_w();
     var ch = cursor_h();
     # ⚠ BOTH rects, exactly like a moved window: the OLD one so the vacated pixels are repainted, the NEW
     # one so the glyph lands. Being in `cur` this frame puts it in `prev` next frame, which is the two
     # frames of coverage `#84`'s buffer flip requires.
-    if (ae_cursor_px >= 0) { rend_dmg_add(dmg, ae_cursor_px, ae_cursor_py, cw, ch); }
-    rend_dmg_add(dmg, x, y, cw, ch);
+    # ⛔ THE OLD ONE AT THE SIZE THAT WAS DRAWN, not at this shape's: a hand that turns into a text cursor under a
+    # pointer that stands still would leave its edge behind. ⚠ And one without a size, which is none, is nowhere:
+    # hidden, it can move and damages nothing.
+    if ((ae_cursor_ps >= 0) && (ae_cursor_pw > 0)) {
+        rend_dmg_add(dmg, ae_cursor_px, ae_cursor_py, ae_cursor_pw, ae_cursor_ph);
+    }
+    if (cw > 0) { rend_dmg_add(dmg, x, y, cw, ch); }
     return 0;
 }
 
@@ -1228,14 +1236,17 @@ fn rend_cursor_damage(dmg): i64 {
 # `rend_cursor_damage` then sees no movement and damages nothing — a stationary pointer stays invisible
 # until it happens to move. Clearing the record forces the next frame to treat it as moved.
 fn rend_cursor_unmark(): i64 {
-    ae_cursor_px = 0 - 1;
-    ae_cursor_py = 0 - 1;
+    ae_cursor_ps = 0 - 1;
     return 0;
 }
 
+# `x`, `y` is the bitmap's corner, and the shape is the one that is set.
 fn rend_cursor_mark_drawn(x, y): i64 {
+    ae_cursor_ps = cursor_shape();
     ae_cursor_px = x;
     ae_cursor_py = y;
+    ae_cursor_pw = cursor_w();
+    ae_cursor_ph = cursor_h();
     return 0;
 }
 
@@ -1270,7 +1281,7 @@ fn ae_cursor_q_x(): i64 { return ae_cur_qx; }
 fn ae_cursor_q_y(): i64 { return ae_cur_qy; }
 fn ae_cursor_q_clear(): i64 { ae_cur_q = 0; return 0; }
 
-# Per-pixel arrow, for a frame the GPU is not compositing. Outline first, then fill over it — drawing fill
+# Per-pixel cursor, for a frame the GPU is not compositing. Outline first, then fill over it — drawing fill
 # first would let the outline pass overwrite the interior's edge pixels.
 # ⚠ No clipping needed here: `bhumi_fb_set` bounds-checks every write, so a cursor hanging off the edge
 # simply loses those pixels. That is the CPU path's advantage over `#92`, which refuses instead.
@@ -1291,8 +1302,13 @@ fn render_cursor_cpu(fb, x, y): i64 {
 }
 
 fn render_cursor(fb): i64 {
-    var x = input_ptr_x();
-    var y = input_ptr_y();
+    var x = input_ptr_x() - cursor_hot_x();
+    var y = input_ptr_y() - cursor_hot_y();
+    if (cursor_w() == 0) {
+        # No pointer is drawn, and that is noted as what stands on the screen.
+        ae_cur_q = 0;
+        return rend_cursor_mark_drawn(x, y);
+    }
     # ⛔ THE SAME LATCH THE TEXT PATH USES, and it must be: if `#92` op 0x03 has been retired then
     # `ae_chrome_on_gpu()` brings the `#39` blit back, which is the only thing that makes CPU-drawn pixels
     # reach the screen. Queueing for a GPU emit that will not happen loses the cursor silently; drawing on
@@ -1422,6 +1438,44 @@ fn rend_name_into(dst, win): i64 {
     return dst;
 }
 
+# What the program of `win` says of it, as it can be drawn: a scalar that no glyph draws is U+FFFD. Into `dst`
+# (AE_SAID_CAP_B bytes). -> bytes
+# ⛔ SEEN, OR IT IS A GAP. Other text here leaves the cell of such a scalar blank. In a title, thirty of them would be
+# thirty blanks with something else behind them, which is what `win_said_clean` folds blanks for.
+fn rend_said_into(dst, win): i64 {
+    ae_font_ensure();                               # the map reads the font's tables — see `ae_text_cell`
+    var s = win_said(win);
+    var i = 0;
+    var at = 0;
+    loop {
+        var r = utf8_next(s + i);
+        if (utf8_next_len(r) == 0) { break; }
+        i = i + utf8_next_len(r);
+        var cp = utf8_next_cp(r);
+        if (ae_text_cell(cp) == 0) { cp = UTF8_REPL; }
+        at = at + utf8_encode(dst + at, cp);
+    }
+    store8(dst + at, 0);
+    return at;
+}
+
+# What its title bar says: what it is called, and behind a colon what its program says of it ("voyager 2: Example
+# Domain"). `box_w` = the px it has (`deco_title_w`). Into `dst` (AE_CAPTION_CAP_B bytes). -> `dst`
+# ⛔ THE DESKTOP'S WORDS COME FIRST AND ARE NEVER CUT FOR THE PROGRAM'S. That alone is why no window can pass for another
+# one (window.cyr, `win_say`). So where the box has no AE_SAID_LEAST cells left for the program's, they are not there,
+# as in the panel's list: the '…' for them would stand where the number does, and "voyager 2" read "voyager…".
+fn rend_caption_into(dst, win, box_w): i64 {
+    rend_name_into(dst, win);
+    if (win_says(win) == 0) { return dst; }
+    var cells = box_w / FONT_ADV;                   # as `rend_title_caption` counts them where it cuts
+    if (cells > AE_TEXT_CHARS) { cells = AE_TEXT_CHARS; }
+    if (cells - utf8_count(dst) - 2 < AE_SAID_LEAST) { return dst; }
+    var n = strlen(dst);
+    memcpy(dst + n, ": ", 2);
+    rend_said_into(dst + n + 2, win);
+    return dst;
+}
+
 # render_title(fb, win, color): draw the window's caption in its titlebar. -> width drawn, px.
 #
 # ⭐ A WINDOW WHOSE CLIENT HAS GONE SAYS SO (ADR 0003). Same run, same colour, same grid as a live title, so a CPU frame
@@ -1439,11 +1493,13 @@ fn rend_name_into(dst, win): i64 {
 # lose rows without per-run stride surgery — and neither the mover nor the spawn cascade puts one there.
 fn render_title(fb, win, color): i64 {
     var cap[AE_TEXT_CAP_B];                         # function-local => AE_TEXT_CAP_B BYTES
-    var named[AE_NAME_CAP_B];
+    var named[AE_CAPTION_CAP_B];
     var tx = deco_title_x(win);
     var n = 0;
     var title = win_title(win);
-    if (win_nth(win) > 1) { title = rend_name_into(&named, win); }
+    if ((win_nth(win) > 1) || (win_says(win) == 1)) {
+        title = rend_caption_into(&named, win, deco_title_w(win));
+    }
     if (win_gone(win) > 0) {
         var bw = deco_title_w(win);
         var vis = bhumi_fb_width(fb) - tx - 1;      # -1: only a cell WHOLLY on the framebuffer is drawn, gap and all
@@ -2038,6 +2094,10 @@ enum AeText {
     AE_GONE_CELLS    = 7;        # " (gone)", the end of a caption whose window has lost its client
     # Bytes of what a window is called: AE_TEXT_CHARS cells of its title, and room for what stands around it.
     AE_NAME_CAP_B    = 304;
+    # Bytes of what its program says of it, as it is drawn: 3 for a '�' in the place of 2 at most, and the NUL.
+    AE_SAID_CAP_B    = 200;
+    AE_CAPTION_CAP_B = 512;      # a name, ": " and that
+    AE_SAID_LEAST    = 3;        # the cells it has behind the ": ", in a title bar and on the panel, or it is not shown
 }
 var ae_text_n = 0;
 var ae_text_x[48];

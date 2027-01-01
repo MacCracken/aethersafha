@@ -1,8 +1,9 @@
 # launcher.cyr — run or find: one list of the programs, the open windows and what the desktop itself can do (acts.cyr),
 # narrowed by typing, and picked with the keys or the mouse (SH3).
 #
-# Ctrl+F2 or a click on the mark in the corner opens it. Typing narrows it; Up, Down and the wheel move the bar, Enter or a
-# click does the row, Tab writes the row's name into the field, Esc or a click beside it goes back.
+# Ctrl+F2, a tap of Super or a click on the mark in the corner opens it. Typing narrows it; Up, Down and the wheel move
+# the bar, Enter or a click does the row, Tab writes the row's name into the field, Esc, another tap of Super or a
+# click beside it goes back.
 #
 # ⭐ ONE RULE FOR WHAT IS FOUND AND WHERE IT STANDS (`lnch_rank`), best first:
 #   5  its name is what was typed          "puka" finds puka
@@ -411,9 +412,11 @@ fn lnch__typed(comp): i64 {
     return LnchKey.LNCH_K_CONSUMED;
 }
 
-# A key while it is up, presses and releases both: none of them is a window's. `shift` and `ctrl` = they are held.
+# A key while it is up, presses and releases both: none of them is a window's. `shift` = it is held, and `held` is
+# which of the chrome modifiers are (`input_mod_chrome`). ⚠ A tap of Super never comes here: the frame loop shuts it
+# then.
 # ⚠ Round at both ends: a list that stops at its last row reads as a key that was not taken.
-fn lnch_key(comp, usage, pressed, shift, ctrl): i64 {
+fn lnch_key(comp, usage, pressed, shift, held): i64 {
     if (lnch_open == 0) { return LnchKey.LNCH_K_NONE; }
     if (pressed == 0) {
         if (usage == lnch_held) { lnch_held = 0; }
@@ -421,7 +424,7 @@ fn lnch_key(comp, usage, pressed, shift, ctrl): i64 {
     }
     if (usage == lnch_held) { return LnchKey.LNCH_K_CONSUMED; }
     if (lnch_items == 0) { lnch_build(comp); }
-    if (ctrl == 1) {
+    if (held != 0) {
         # ⭐ Its own key once more starts over, and does not shut it: agnos's checks press it until they see it up, and a person who
         # is not sure whether it was taken does the same.
         if (act_of_key(usage) == Act.ACT_LAUNCHER) { lnch_open_by(usage); }

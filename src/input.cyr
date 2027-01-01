@@ -51,17 +51,28 @@ enum HidUsage {
     HID_ENTER = 0x28; # launch the highlighted entry
     HID_DOWN  = 0x51; # next entry
     HID_UP    = 0x52; # previous entry
-    # ⭐⭐ THE CHROME MODIFIER (0.16.25). Every window-management key above is claimed ONLY while Ctrl
-    # is held; bare, they belong to the focused client. Ctrl reaches this compositor as its own
+    # ⭐⭐ THE CHROME MODIFIERS (0.16.25). Every window-management key above is claimed ONLY while Ctrl or
+    # Super is held; bare, they belong to the focused client. Both reach this compositor as their own
     # press/release events — the kernel diffs the boot report's modifier byte into Set-1 make/break
-    # and bhumi maps them to usages 0xE0 (LCtrl) and 0xE4 (RCtrl); on agnos RCtrl is emitted as 0x1D
-    # like LCtrl, so it arrives as 0xE0 too. `input_mod_track` folds them into a held bitmap.
+    # and bhumi maps them to usages 0xE0 (LCtrl), 0xE4 (RCtrl), 0xE3 and 0xE7 (Super); on agnos RCtrl is
+    # emitted as 0x1D like LCtrl, so it arrives as 0xE0 too. `input_mod_track` folds them into a held bitmap.
+    # ⚠ Super arrives on agnos from agnos 1.59.2 and bhumi 1.5.3 on. Before, the kernel had no code for it.
     HID_Q     = 0x14; # Ctrl+Q quits the desktop — the bare Esc that used to is the client's now
+    HID_H     = 0x0B; # Super+H puts the focused window away (act_of_super)
     HID_LCTRL = 0xE0; # modifier usages are 0xE0 + bit: LCtrl LShift LAlt LGui RCtrl RShift RAlt RGui
+    HID_LGUI  = 0xE3; # Super is what the HID tables call GUI
     HID_RCTRL = 0xE4;
+    HID_RGUI  = 0xE7;
 }
 
-# What each of the Ctrl keys does is in one table with the launcher's rows for it.
+# Which of the two chrome modifiers is held, as bits (`input_mod_chrome`): 0 is neither, 3 is both.
+# ⛔ ASK WHETHER IT IS 0, NEVER WHETHER IT IS 1: that leaves Super out, and nothing says so.
+enum ChromeMod {
+    CM_CTRL  = 1;
+    CM_SUPER = 2;
+}
+
+# What each of these keys does is in one table with the launcher's rows for it.
 include "src/acts.cyr"
 
 # How far one move keystroke slides a window, in pixels.
@@ -107,11 +118,12 @@ fn ae_usage_first_sight(u): i64 {
 
 # @public — the held-modifier bitmap after `ev`: bit i is modifier usage 0xE0 + i, set on its press,
 # cleared on its release; any other event leaves it. Pure, so the suite can drive a sequence.
-# ⚠ A LATCH, NOT A FIELD. The wire carries no modifier state (bhumi's event is press + usage; setu's
-# `mods` is the press/release edge), so the compositor remembers what it has seen. A modifier release
+# ⚠ A LATCH, NOT A FIELD. bhumi's event is press + usage and says nothing of modifiers, so the compositor
+# remembers what it has seen, and tells its clients from that (`route_mods`). A modifier release
 # lost to the kernel's 256-byte scancode ring would leave Ctrl believed-held until its next edge —
 # the ring diffs the report's LEVEL, so a level change always produces exactly one edge, and only an
-# overflow can drop it. Accepted and named; a stuck chord is one Ctrl tap to clear.
+# overflow can drop it. Accepted and named; a stuck chord is one tap of that key to clear. ⚠ For Super that is a tap,
+# so the launcher opens with it.
 fn input_mod_track(mods, ev): i64 {
     if (bhumi_ev_is_key(ev) == 0) { return mods; }
     var u = bhumi_key_usage(ev);
@@ -128,6 +140,56 @@ fn input_mod_ctrl(mods): i64 {
     return 0;
 }
 
+# @public — is either Super held, per the bitmap? 1 = yes.
+fn input_mod_super(mods): i64 { return (mods & 0x88) != 0; }
+
+# @public — the chrome modifiers that are held, as ChromeMod bits.
+fn input_mod_chrome(mods): i64 { return input_mod_ctrl(mods) | (input_mod_super(mods) << 1); }
+
+# ⭐ A TAP OF SUPER: pressed by itself and let go of with nothing between. Three pure functions; route.cyr keeps the
+# state.
+#
+# @public — input_tap_track(tap, mods, ev): `tap` is the Super key that is on its way to a tap, by usage, 0 = none, and
+# `mods` the bitmap AFTER `ev`. -> the same after `ev`.
+# The press of any other key, a button or the wheel ends it: those are what a person does with Super held. ⚠ The
+# pointer's motion does not, nor the release of a key that was down before: a hand rests on the mouse, and who types
+# fast lets go of the last letter after Super is down. ⚠ And there is no time limit: it would need a clock, and fail
+# whoever presses slowly.
+fn input_tap_track(tap, mods, ev): i64 {
+    if (bhumi_ev_is_key(ev) == 0) {
+        if (bhumi_ev_kind(ev) == BhumiEvKind.BHUMI_EV_MOTION) { return tap; }
+        return 0;
+    }
+    var u = bhumi_key_usage(ev);
+    if (bhumi_key_pressed(ev) == 0) {
+        if (u == tap) { return 0; }
+        return tap;
+    }
+    # Its own bit and no other: with Shift, Ctrl or the second Super key held it is half of a chord.
+    if ((u == HidUsage.HID_LGUI) && (mods == 0x08)) { return u; }
+    if ((u == HidUsage.HID_RGUI) && (mods == 0x80)) { return u; }
+    return 0;
+}
+
+# @public — is `ev` the release that makes `tap` one? Ask before `input_tap_track` takes the same event.
+fn input_tapped(tap, ev): i64 {
+    if ((tap == 0) || (bhumi_ev_is_key(ev) == 0)) { return 0; }
+    return (bhumi_key_pressed(ev) == 0) & (bhumi_key_usage(ev) == tap);
+}
+
+# @public — is there a button or the wheel among the events `from` to `n` of a batch? Then the release before them was
+# no tap.
+# ⛔ A BATCH HAS ITS KEYS AHEAD OF THE POINTER, whatever came first. At 7 to 15 frames a second it holds about 100 ms,
+# so an ordinary Super+click arrives as Super up and then the click, which is the wrong way round.
+fn input_tap_undone(events, from, n): i64 {
+    while (from < n) {
+        var k = bhumi_ev_kind(load64(events + from * 8));
+        if ((k == BhumiEvKind.BHUMI_EV_BUTTON) || (k == BhumiEvKind.BHUMI_EV_SCROLL)) { return 1; }
+        from = from + 1;
+    }
+    return 0;
+}
+
 # @public — is `ev` a modifier key's own press/release (usage 0xE0..0xE7)? 1 = yes.
 # ⚠ These are FORWARDED to the client even while a chord is being swallowed: a client that wants Shift
 # state has no other way to learn it, and a stray modifier edge is a no-op to every client shipped.
@@ -139,21 +201,23 @@ fn input_is_modifier(ev): i64 {
     return 1;
 }
 
-# input_map(ev, ctrl): pure key→action mapping for a pressed key (IA_NONE otherwise).
+# input_map(ev, held): pure key→action mapping for a pressed key (IA_NONE otherwise).
 #
 # ⛔⛔ BARE KEYS ARE THE CLIENT'S (0.16.25). Until this cut Esc, Tab and F4–F10 were claimed bare and
 # consumed unforwarded — so a client's Esc could not cancel anything, its Tab could not move focus,
 # its F10 could not open a menu, and Esc ENDED THE DESKTOP. Measured on QEMU by crab (filing
 # `docs/development/issues/archived/2026-09-13-claimed-keys-never-reach-a-client.md`): crab acted on zero of
 # them. That was the right shape for a compositor with no way to tell a chord from a key, and the
-# wrong one the day a client bound any of them. `ctrl` is the latch from `input_mod_track`; with it
-# clear this function answers IA_NONE for everything, and the frame loop forwards. The table is acts.cyr's:
+# wrong one the day a client bound any of them. `held` is `input_mod_chrome` of the latch; with it 0
+# this function answers IA_NONE for everything, and the frame loop forwards. The table is acts.cyr's, and Super does
+# for it what Ctrl does:
 #   Ctrl+Q        quit the desktop      (bare Esc, before)
 #   Ctrl+Tab      focus the window you were in before; again with Ctrl held, the one before that (bare Tab, before)
 #   Ctrl+F4..F10  close · maximize · minimize · move ←→↑↓  (bare F4..F10, before)
+#   Super+Up · Super+H   maximize · minimize, with Super alone
 # ⚠ Ctrl+F2 (launcher) and Ctrl+F3 (theme) are NOT in this table: they are desktop chrome, not window
 # operations, so `input_chrome_key` maps them and the frame loop reads it before `input_handle`.
-fn input_map(ev, ctrl): i64 {
+fn input_map(ev, held): i64 {
     # ⛔⛔ KIND FIRST. The event batch is MIXED since bhumi 1.1.4 — pointer events share the array — and
     # every read below is `ev & 0xFF`, so an unchecked motion event is interpreted as a keystroke. The
     # numbers are not harmless: `bhumi_key_usage` is the LOW BYTE of dx and `bhumi_key_pressed` is BIT 8
@@ -163,8 +227,7 @@ fn input_map(ev, ctrl): i64 {
     # line, and it is here rather than only there because this function is the one a unit test can reach.
     if (bhumi_ev_is_key(ev) == 0) { return InputAction.IA_NONE; }
     if (bhumi_key_pressed(ev) == 0) { return InputAction.IA_NONE; }
-    if (ctrl == 0) { return InputAction.IA_NONE; }
-    var a = act_of_key(bhumi_key_usage(ev));
+    var a = act_of_chord(bhumi_key_usage(ev), held);
     if (a < 0) { return InputAction.IA_NONE; }
     return act_input(a);
 }
@@ -178,21 +241,20 @@ enum ChromeKey {
     CHROME_THEME    = 2;   # Ctrl+F3 — cycle the desktop theme
 }
 
-# input_chrome_key(ev, ctrl): pure key→chrome mapping for a pressed key (CHROME_NONE otherwise).
+# input_chrome_key(ev, held): pure key→chrome mapping for a pressed key (CHROME_NONE otherwise).
 #
-# ⛔⛔ Ctrl CHORDS SINCE 0.16.26, and bare F2/F3 are the client's. 0.16.25 moved every window key onto
+# ⛔⛔ CHORDS SINCE 0.16.26, and bare F2/F3 are the client's. 0.16.25 moved every window key onto
 # Ctrl and left these two bare as an open question; thoth's AGNOS window plan listed them as claimed
 # keys a client could never receive (`docs/development/issues/archived/2026-09-17-a-setu-client-outside-
 # the-registry-cannot-start.md`). The operator's ruling closed it the way 0.16.25 closed the rest.
 # Until then they were matched inline in the frame loop, where no test reached them.
 # ⚠ Same guards as `input_map`, in the same order and for the same reasons: kind first (a motion's low
 # byte reads as a usage), press only (the loop acted on both edges once, and three F3 presses made six
-# theme switches), and then Ctrl. The loop's chord swallow takes the release.
-fn input_chrome_key(ev, ctrl): i64 {
+# theme switches), and then the modifier. The loop's chord swallow takes the release.
+fn input_chrome_key(ev, held): i64 {
     if (bhumi_ev_is_key(ev) == 0) { return ChromeKey.CHROME_NONE; }
     if (bhumi_key_pressed(ev) == 0) { return ChromeKey.CHROME_NONE; }
-    if (ctrl == 0) { return ChromeKey.CHROME_NONE; }
-    var a = act_of_key(bhumi_key_usage(ev));
+    var a = act_of_chord(bhumi_key_usage(ev), held);
     if (a == Act.ACT_LAUNCHER) { return ChromeKey.CHROME_LAUNCHER; }
     if (a == Act.ACT_THEME) { return ChromeKey.CHROME_THEME; }
     return ChromeKey.CHROME_NONE;
@@ -450,7 +512,7 @@ fn input_apply(comp, action, bound_w, bound_h): i64 {
     return 0;
 }
 
-# input_handle(comp, ev, bound_w, bound_h): map + apply one event; returns the action so the main
+# input_handle(comp, ev, bound_w, bound_h, held): map + apply one event; returns the action so the main
 # loop can observe IA_QUIT — and, just as importantly, so it can tell that the key was CLAIMED.
 #
 # ⛔ EVERY NON-`IA_NONE` ACTION IS A CONSUMED KEY. Before 2026-08-08 the main loop threw this return
@@ -458,8 +520,8 @@ fn input_apply(comp, action, bound_w, bound_h): i64 {
 # focused client — one keypress closing a window and typing into it. Worse, TAB was applied here
 # (`IA_FOCUS_LAST`) and then cycled focus a SECOND time in the loop's own TAB branch, so a single
 # TAB advanced focus by two. Both were invisible on iron because nothing logs a double action.
-fn input_handle(comp, ev, bound_w, bound_h, ctrl): i64 {
-    var action = input_map(ev, ctrl);
+fn input_handle(comp, ev, bound_w, bound_h, held): i64 {
+    var action = input_map(ev, held);
     # ⚠ The KEY path, tagged as such — this is the other half of A2. Both sources now record, so
     # `input_last_src()` is never stale from a previous action of the opposite kind.
     input_apply_from(comp, action, bound_w, bound_h, IA_SRC_KEY);

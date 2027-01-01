@@ -198,7 +198,7 @@ var ae_inp_down = 0;
 var ae_inp_tab = 0;
 # ⚠ The held-modifier bitmap (`ae_mods`) lives in src/route.cyr since 0.17.4, beside the key routing that
 # reads it: `route_key` folds it and `route_chrome_mod` answers from it.
-var ae_inp_chord = 0;      # one-shot: a Ctrl chord claimed nothing and was swallowed
+var ae_inp_chord = 0;      # one-shot: a chord claimed nothing and was swallowed
 var ae_inp_fwd = 0;
 var ae_inp_nofwd = 0;   # BITMASK of focus indices already reported — NOT a boot-scoped latch (see the site)
 var ae_inp_move = 0;
@@ -1062,6 +1062,10 @@ fn main(): i64 {
         if (n != BHUMI_SEAT_DENIED) {
             var i = 0;
             while (i < n) {
+                # ⛔ WHO HAS THE KEYBOARD IS TOLD BETWEEN TWO EVENTS, not once a frame. One batch can hold the key that
+                # opens the launcher and the one that shuts it, or Ctrl+Tab there and back. At the end of the frame the
+                # window has it again as before, and would never hear that a key it holds was let go elsewhere.
+                prev_focus = setu_srv_keys_sync(comp, prev_focus, desk_has_keys());
                 var ev = load64(&events + i * 8);
                 # ⛔⛔ CLASSIFY BEFORE READING. Since bhumi 1.1.4 this batch carries POINTER events
                 # alongside keys, and every key accessor below is `ev & 0xFF` — so an unrouted motion
@@ -1080,16 +1084,17 @@ fn main(): i64 {
                     }
                 }
                 # ⭐ THE MODIFIER LATCH IS FOLDED FIRST, on every key event, before anything
-                # decides what the key means — a Ctrl press is what makes the next key a chord.
-                # `route_key` folds it and says where the key goes (src/route.cyr); `ctrl` is the
-                # chrome modifier every chrome decision below reads.
+                # decides what the key means — a Ctrl or Super press is what makes the next key a chord.
+                # `route_key` folds it and says where the key goes (src/route.cyr); `held` says which
+                # chrome modifiers are held, and every chrome decision below reads it. ⛔ 0 or not 0, never 1.
                 var kroute = route_key(comp, ev);
-                var ctrl = route_chrome_mod();
+                var held = route_chrome_mod();
                 # ⭐ NAME THE KEY THAT QUIT, because on the 2026-08-02 burn the desktop
                 # rendered and then exited immediately and nothing said why. IA_QUIT has exactly
-                # one source (HID_ESC), so either an Esc really arrived or the Set-1 decode
-                # produced one — and those want opposite fixes. Printing the usage and the frame
-                # separates them on the next boot instead of costing a burn to guess.
+                # one source (Q with Ctrl or Super; through 0.16.24 a bare Esc), so either that key
+                # really arrived or the Set-1 decode produced one — and those want opposite fixes.
+                # Printing the usage and the frame separates them on the next boot instead of costing
+                # a burn to guess.
                 # ⚠ kbscan#42 is a RAW drain: the compositor sees every scancode buffered since
                 # boot, including everything typed at the agnsh prompt to launch it.
                 # ⛔ CAPTURE THE ACTION. Throwing it away and only testing it for IA_QUIT is what
@@ -1100,11 +1105,11 @@ fn main(): i64 {
                 # window pushed to the floor lands off-screen and the GPU refuses the rect.
                 # ⭐⭐ THE LAUNCHER GETS THE KEY FIRST, AND ONLY WHEN IT IS OPEN. `lnch_key` answers
                 # LNCH_K_NONE for every key while closed, so this costs one compare on the normal
-                # path and cannot shadow an existing binding — including Esc, which is the
-                # compositor's QUIT and must keep working when the panel is down.
+                # path and cannot shadow an existing binding, nor keep Esc from the window, whose
+                # key that is when the panel is down.
                 # ⛔ IT MUST PRECEDE `input_handle`, or a key would be acted on TWICE: Esc would
-                # close the panel AND quit the desktop, Tab would move the selection AND cycle the
-                # windows behind it. That double-apply is the shape that already bit this loop once
+                # close the panel AND reach the window behind it, Ctrl+Tab would walk the windows
+                # under an open panel. That double-apply is the shape that already bit this loop once
                 # (TAB cycling focus twice, F4/F5/F6 applied here and forwarded to the client).
                 # ⛔⛔ PRESS ONLY. `input_handle` drops releases at its own door
                 # (`input.cyr:105`), but these three chrome handlers run BEFORE it and so bypassed
@@ -1115,11 +1120,21 @@ fn main(): i64 {
                 # FULL_KEYS consumer that never sees a release has a stuck key. So this gates the
                 # chrome, not the event.
                 var pressed = bhumi_key_pressed(ev);
+                # ⭐ A SECOND TAP OF SUPER SHUTS THE LAUNCHER. No window gets this release, because none got the press.
+                # The tap that opens it is at the end of this loop.
+                var tap = route_tap(&events, i + 1, n);
+                if (tap == RouteTap.RT_SHUT) {
+                    lnch_close();
+                    println("aethersafha: launcher shut (a tap of Super)");
+                    i = i + 1;
+                    continue;
+                }
                 # ⭐ THE LEAVE PANEL HAS EVERY KEY WHILE IT IS UP, both edges: the one that opened it has to be let go
                 # before it does anything there (leave.cyr).
                 if (lv_is_open() == 1) {
-                    lv_key(bhumi_key_usage(ev), pressed, ctrl);
-                    if (lv_is_going() == 1) {
+                    # ⚠ The key that chose is named, and not those that come behind it in the same batch: its own release is one.
+                    var chose = lv_key(bhumi_key_usage(ev), pressed, held);
+                    if ((chose == 1) && (lv_is_going() == 1)) {
                         if (bhumi_key_usage(ev) == HidUsage.HID_Q) { println("aethersafha: quit on a key (Ctrl+Q, in the Leave panel)"); }
                         else { println("aethersafha: left on a key (Enter, in the Leave panel)"); }
                     }
@@ -1129,7 +1144,7 @@ fn main(): i64 {
                 # ⚠ CONSUMED MEANS CONSUMED, both edges: while the launcher is up a key is a letter of what is looked for, and a
                 # window that saw it would have it typed into it.
                 if (lnch_is_open() == 1) {
-                    var lk = lnch_key(comp, bhumi_key_usage(ev), pressed, (route_mods() & 0x22) != 0, ctrl);
+                    var lk = lnch_key(comp, bhumi_key_usage(ev), pressed, (route_mods() & 0x22) != 0, held);
                     if (lk == LnchKey.LNCH_K_RUN) { ae_run_chosen(comp, bhumi_key_usage(ev)); }
                     i = i + 1;
                     continue;
@@ -1137,9 +1152,9 @@ fn main(): i64 {
 
                 # ⛔⛔ Ctrl+F3 AND Ctrl+F2 — CHORDS SINCE 0.16.26, and bare F2/F3 go to the client.
                 # They were the last two keys claimed bare, matched inline here where no test could
-                # reach them; `input_chrome_key` maps them now, press only and Ctrl only, and the
-                # chord swallow below takes their releases like every other chord's.
-                var ck = input_chrome_key(ev, ctrl);
+                # reach them; `input_chrome_key` maps them now, press only and with Ctrl or Super only,
+                # and the chord swallow below takes their releases like every other chord's.
+                var ck = input_chrome_key(ev, held);
                 if (ck == ChromeKey.CHROME_THEME) {
                     ae_do_act(comp, Act.ACT_THEME, bhumi_key_usage(ev));
                     i = i + 1;
@@ -1153,7 +1168,7 @@ fn main(): i64 {
                     i = i + 1;
                     continue;
                 }
-                var act = input_handle(comp, ev, ae_geom_w, ae_geom_h - TITLEBAR_H, ctrl);
+                var act = input_handle(comp, ev, ae_geom_w, ae_geom_h - TITLEBAR_H, held);
                 if (act == InputAction.IA_QUIT) {
                     # ⛔ A PROBE RUN IGNORES THE QUIT KEY. --clients exists to answer a question
                     # deterministically, and the previous build let a single Esc at frame 191 end
@@ -1187,7 +1202,7 @@ fn main(): i64 {
                 # ⚠ CLAIMED KEYS ARE CONSUMED, NOT FORWARDED. A focus key that also reached the
                 # client would type a literal tab into the window you just switched away from,
                 # and a move key would scroll a file list while its window slid out from under it.
-                # ⭐ AND AS OF 0.16.25 A CLAIMED KEY IS A Ctrl CHORD, so the bare key IS forwarded —
+                # ⭐ AND AS OF 0.16.25 A CLAIMED KEY IS A CHORD, so the bare key IS forwarded —
                 # the ⛔⛔ below this block swallows the chord's other edges.
                 var kdone = 0;
                 if (bhumi_key_pressed(ev) == 1) {
@@ -1238,21 +1253,21 @@ fn main(): i64 {
                         }
                     }
                 }
-                # ⛔⛔ A CHORD IS SWALLOWED WHOLE (0.16.25): while Ctrl is held, NO non-modifier key
+                # ⛔⛔ A CHORD IS SWALLOWED WHOLE (0.16.25): while Ctrl or Super is held, NO non-modifier key
                 # event reaches a client — not the press of a claimed key, not its release, and
-                # not an unclaimed Ctrl+X either. The wire carries no modifier state, so a
-                # forwarded `r` under Ctrl would be a bare `r` to the client: RENAME, in crab.
-                # The one exception is Ctrl with C, X, V and A for a window that uses the clipboard,
-                # and `route_key` has made that a key of the window's (win_takes_chord).
+                # not an unclaimed Ctrl+X either. A client that did not ask is not told that Ctrl is
+                # held, so a forwarded `r` under it would be a bare `r` to the client: RENAME, in crab.
+                # The exception is Ctrl, and Ctrl alone, for a window that asked: for the chords, or for
+                # C, X, V and A with the clipboard. `route_key` has made those keys of the window's.
                 # The modifier keys' OWN edges still go through (`input_is_modifier`), which is
                 # how a client can learn Shift. `route_key` drew that line: RA_CHORD is exactly a
-                # non-modifier key under the chrome modifier.
+                # non-modifier key under a chrome modifier.
                 if (kroute == RouteAct.RA_CHORD) {
                     if (kdone == 0) {
                         if (bhumi_key_pressed(ev) == 1) {
                             if (ae_inp_chord == 0) {
                                 ae_inp_chord = 1;
-                                println("aethersafha: a Ctrl chord claimed nothing and was swallowed, usage:");
+                                println("aethersafha: a chord claimed nothing and was swallowed, usage:");
                                 println_int(bhumi_key_usage(ev));
                             }
                         }
@@ -1260,7 +1275,9 @@ fn main(): i64 {
                     kdone = 1;
                 }
                 if (kdone == 0) {
-                    var fk = setu_srv_forward_key_ctrl(comp, ev, ctrl);   # key-DOWN -> focused client
+                    # key -> focused client. ⛔ The eight modifier keys, and not `held`, whose 2 is Super and there
+                    # LShift.
+                    var fk = setu_srv_forward_key_held(comp, ev, route_mods());
                     if (ae_inp_fwd == 0) {
                         if (fk > 0) {
                             ae_inp_fwd = 1;
@@ -1311,6 +1328,9 @@ fn main(): i64 {
                         }
                     }
                 }
+                # ⭐ A TAP OF SUPER OPENS THE LAUNCHER, and only now, so that the window has had its release: it got the
+                # press. `by` is 0: the key that did it is up already.
+                if (tap == RouteTap.RT_OPEN) { ae_do_act(comp, Act.ACT_LAUNCHER, 0); }
                 i = i + 1;
             }
         }
@@ -1424,6 +1444,8 @@ fn main(): i64 {
         # ⭐ WHAT WAS CHOSEN IN THE LEAVE PANEL. After the serve, which is what learns that a client has gone, and before the
         # plan, because a window whose program has closed goes here.
         if (ae_clients_leave(comp, hc_now) == 1) { running = 0; }
+        # ⭐ THE POINTER'S SHAPE, when it is known whose window lies under it and what that one's program asked for.
+        cursor_set(route_cursor(comp));
         ae_gpu_frame_plan(comp, fb);
         # ⭐ RECORD WHICH PATH THIS FRAME TOOK. A plan that demotes on some frames alternates
         # what the screen is built from — a flicker with nothing in the log to name it. This
@@ -1435,10 +1457,10 @@ fn main(): i64 {
         var t_rend0 = ae_now_us();
         render_desktop(desk, fb);
         ft_add_render(t_rend0, ae_now_us());
-        # Focus-change detector: if focus moved this frame — a click or Ctrl+Tab in the input loop
-        # above, or a client's window taking focus at its first present in the serve loop — notify the
-        # affected setu clients (SETU_INPUT_FOCUS) so they re-render their focus indicator. One detector
-        # covers every focus source. ⛔ By window id since 0.16.30 (see setu_srv_focus_sync).
+        # Focus-change detector: if focus moved since it was asked last — by the last event of the input loop
+        # above, which asks ahead of each one, or a client's window taking focus at its first present in the
+        # serve loop — notify the affected setu clients (SETU_INPUT_FOCUS) so they re-render their focus
+        # indicator. One detector covers every focus source. ⛔ By window id since 0.16.30 (see setu_srv_focus_sync).
         # Opening the launcher or the Leave panel and closing it are among them.
         prev_focus = setu_srv_keys_sync(comp, prev_focus, desk_has_keys());
         # Hardware compositing first: gpu.cyr blits the chrome layer with no flip, composites each

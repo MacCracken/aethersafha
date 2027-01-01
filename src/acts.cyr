@@ -3,7 +3,8 @@
 # ⭐ ONE TABLE. The keys are read out of it (`input_map`, `input_chrome_key`), the launcher lists it, and the tests walk it, so a
 # key and the launcher's row for it cannot come to do two different things.
 #
-# The keys are Ctrl with one of these. ⚠ Included by input.cyr, whose enums it uses.
+# The keys are Ctrl or Super with one of these. Super alone has two more (`act_of_super`), and a tap of it is the
+# launcher's (route.cyr). ⚠ Included by input.cyr, whose enums it uses.
 
 enum Act {
     ACT_PREVIOUS = 0;
@@ -91,7 +92,7 @@ fn act_input(a): i64 {
     return InputAction.IA_NONE;
 }
 
-# The act that Ctrl with `usage` does, or -1.
+# The act that `usage` does with Ctrl or Super, or -1.
 fn act_of_key(usage): i64 {
     var a = 0;
     while (a < ACT_COUNT) {
@@ -101,7 +102,26 @@ fn act_of_key(usage): i64 {
     return 0 - 1;
 }
 
-# Its key as a person reads it, "Ctrl+F4", into `dst` (16 bytes), or "".
+# ⭐ THE KEYS THAT DO IT WITH SUPER ALONE AS WELL, because other desktops have them there. -> an Act, or -1.
+# ⚠ Not with Ctrl: Ctrl+Up and Ctrl+H mean something in programs. ⚠ And no Super+Left, Right or Down: elsewhere they put
+# a window on one half of the screen, or take it back from its full size, and this desktop does neither.
+fn act_of_super(usage): i64 {
+    switch (usage) {
+        case HidUsage.HID_UP: return ACT_WIDE;
+        case HidUsage.HID_H:  return ACT_AWAY;
+    }
+    return 0 - 1;
+}
+
+# The act of `usage` while `held` is held (`input_mod_chrome`), or -1.
+fn act_of_chord(usage, held): i64 {
+    if (held == 0) { return 0 - 1; }
+    var a = act_of_key(usage);
+    if ((a < 0) && (held == ChromeMod.CM_SUPER)) { a = act_of_super(usage); }
+    return a;
+}
+
+# Its key as a person reads it, "Ctrl+F4", into `dst` (16 bytes), or "". ⚠ Always with Ctrl, which every keyboard has.
 fn act_key_into(dst, a): i64 {
     var u = act_usage(a);
     store8(dst, 0);

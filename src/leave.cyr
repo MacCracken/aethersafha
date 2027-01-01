@@ -1,8 +1,8 @@
 # aethersafha — the Leave panel: what is still running, and quit, restart or power off (SH2).
 #
 # ⛔ IT ASKS. Until 0.19.3 Ctrl+Q ended the desktop at once and every program with it, and there was no way from here to
-# restart the machine or to turn it off. Ctrl+Q, and a click on "Leave" at the end of the panel, open this now. What
-# somebody chooses is done; the programs that it closes are named under it.
+# restart the machine or to turn it off. Ctrl+Q or Super+Q, and a click on "Leave" at the end of the panel, open this
+# now. What somebody chooses is done; the programs that it closes are named under it.
 #
 #   shut   nothing is drawn, and the keys are the window's
 #   open   the choices; Up, Down and Enter, Ctrl+Q once more to quit, a click on one of them; Esc or a click beside it: back
@@ -99,9 +99,9 @@ fn lv_choose(act): i64 {
     return 1;
 }
 
-# A key while it is up, all of them: `ctrl` = the chrome modifier is held. -> 1 when it chose something.
+# A key while it is up, all of them: `held` = which of the chrome modifiers are held. -> 1 when it chose something.
 # ⛔ PRESSES AND RELEASES BOTH COME HERE, and neither goes on to a window.
-fn lv_key(usage, pressed, ctrl): i64 {
+fn lv_key(usage, pressed, held): i64 {
     if (pressed == 0) {
         if (usage == lv_held) { lv_held = 0; }
         return 0;
@@ -114,7 +114,7 @@ fn lv_key(usage, pressed, ctrl): i64 {
         return 1;
     }
     if (lv_state != LvState.LV_OPEN) { return 0; }
-    if ((usage == HidUsage.HID_Q) && (ctrl == 1)) { lv_held = usage; return lv_choose(LvAct.LV_QUIT); }
+    if ((usage == HidUsage.HID_Q) && (held != 0)) { lv_held = usage; return lv_choose(LvAct.LV_QUIT); }
     if (usage == HidUsage.HID_ENTER) { lv_held = usage; return lv_choose(lv_sel); }
     # ⚠ Round at both ends, as in the launcher.
     if (usage == HidUsage.HID_DOWN) { lv_sel = (lv_sel + 1) % lv_rows(); }

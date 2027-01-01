@@ -49,6 +49,111 @@ fn t_is(w, x, y, wid, h, state, what): i64 {
     return assert_eq(win_state(w), state, "    state");
 }
 
+# One key as the frame loop takes it: routed, and then the desktop's own keys applied. -> where the router sent it.
+fn t_k(comp, usage, down): i64 {
+    var ev = bhumi_key_event(down, usage);
+    var r = route_key(comp, ev);
+    input_handle(comp, ev, T_SW, T_SH - TITLEBAR_H, route_chrome_mod());
+    return r;
+}
+# `usage` pressed and let go with nothing between. -> what that was as a tap.
+fn t_tap(comp, usage): i64 {
+    t_k(comp, usage, 1);
+    t_k(comp, usage, 0);
+    return route_tap(0, 0, 0);
+}
+
+# Every usage that is no modifier goes down and up with `mkey` held. -> how many of them were the focused window's, both
+# edges. A key that is the window's in one edge alone counts 1,000. `t_swept_acts`: how many of the others the act table
+# has with Ctrl.
+var t_swept_acts = 0;
+fn t_sweep(comp, mkey): i64 {
+    route_key(comp, bhumi_key_event(1, mkey));
+    var n = 0;
+    t_swept_acts = 0;
+    var u = 0;
+    while (u < 0xE0) {
+        var down = route_key(comp, bhumi_key_event(1, u)) == RouteAct.RA_KEY_TO_FOCUSED;
+        var up = route_key(comp, bhumi_key_event(0, u)) == RouteAct.RA_KEY_TO_FOCUSED;
+        if (down != up) { n = n + 1000; }
+        if (down == 1) { n = n + 1; }
+        elif (act_of_key(u) >= 0) { t_swept_acts = t_swept_acts + 1; }
+        u = u + 1;
+    }
+    route_key(comp, bhumi_key_event(0, mkey));
+    return n;
+}
+
+# The shape with the pointer at (x, y).
+fn t_cur_at(comp, x, y): i64 { input_ptr_set(x, y); return route_cursor(comp); }
+
+fn t_pointers(): i64 {
+    test_group("route — the pointer's shape: a program's own, over its own content and nowhere else");
+    var c = comp_new();
+    var b = comp_create_window(c, 300, 60, 200, 100, "behind");
+    var a = comp_create_window(c, 50, 60, 200, 100, "asks");
+    var top = 60 + TITLEBAR_H;
+    assert_eq(t_cur_at(c, 100, top + 20), CursorShape.CUR_ARROW, "a window that asks for none has the arrow");
+    win_set_cursor(a, CursorShape.CUR_HAND);
+    assert_eq(t_cur_at(c, 100, top + 20), CursorShape.CUR_HAND, "one that does has its own over its content");
+    assert_eq(t_cur_at(c, 100, 70), CursorShape.CUR_ARROW, "  and the arrow over its title bar");
+    assert_eq(t_cur_at(c, 50, top + 20), CursorShape.CUR_ARROW, "  its left grip");
+    assert_eq(t_cur_at(c, 249, top + 20), CursorShape.CUR_ARROW, "  its right one");
+    assert_eq(t_cur_at(c, 100, top + 99), CursorShape.CUR_ARROW, "  and the one below");
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_ARROW, "  over another window");
+    assert_eq(t_cur_at(c, 700, 500), CursorShape.CUR_ARROW, "  over none");
+    win_set_cursor(b, CursorShape.CUR_TEXT);
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_TEXT, "the other one has its own, though it has no focus");
+    # ⛔ The panel lies over every window, and a window can be under it.
+    win_maximize(a, T_SW, T_SH - TITLEBAR_H);
+    win_move(a, 0, 0 - TITLEBAR_H);
+    assert_eq(t_cur_at(c, 100, 10), CursorShape.CUR_ARROW, "over the panel it is the arrow, whatever lies under it");
+    assert_eq(t_cur_at(c, 100, 40), CursorShape.CUR_HAND, "  (and below the panel that window's)");
+    win_unmaximize(a);
+
+    test_group("route — the pointer's shape while the desktop has the keys, in a gesture, and with a button down");
+    input_ptr_set(100, top + 20);
+    lnch_openp();
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "the launcher is up: the arrow");
+    lnch_close();
+    lv_open(0);
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "the Leave panel is up: the arrow");
+    lv_close();
+    assert_eq(route_cursor(c), CursorShape.CUR_HAND, "neither: the program's again");
+    t_press_at(c, 100, 70);
+    assert_neq(route_drag_id(), 0, "a drag");
+    input_ptr_set(100, top + 20);
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  has the arrow, wherever the pointer is");
+    t_release(c);
+    # A press on the content, and then out of the window with the button held: a text that is marked past the edge.
+    win_set_cursor(a, CursorShape.CUR_TEXT);
+    win_set_cursor(b, CursorShape.CUR_HAND);
+    t_press_at(c, 100, top + 20);
+    assert_eq(route_cursor(c), CursorShape.CUR_TEXT, "the button is down on its content");
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_TEXT, "  over another window it is still that one's");
+    assert_eq(t_cur_at(c, 700, 500), CursorShape.CUR_TEXT, "  and over none");
+    win_set_cursor(a, CursorShape.CUR_NONE);
+    assert_eq(t_cur_at(c, 100, top + 20), CursorShape.CUR_NONE, "one that hides it hides it over its content");
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_ARROW, "  ⛔ and with the button held nowhere else either");
+    assert_eq(t_cur_at(c, 100, 10), CursorShape.CUR_ARROW, "  not over the panel");
+    assert_eq(t_cur_at(c, 100, 70), CursorShape.CUR_ARROW, "  nor over its own title bar");
+    t_release(c);
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_HAND, "let go, it is the window's that lies there");
+    # Its window goes while the button is down.
+    t_press_at(c, 100, top + 20);
+    comp_close_window(c, win_id(a));
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "the window with the press closes: the arrow");
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_ARROW, "  until the button is up");
+    t_release(c);
+
+    # ⛔ A program that hid the pointer and crashed must not keep it.
+    win_set_cursor(b, CursorShape.CUR_NONE);
+    assert_eq(t_cur_at(c, 400, top + 20), CursorShape.CUR_NONE, "a program that is there hides it");
+    win_mark_gone(b);
+    assert_eq(route_cursor(c), CursorShape.CUR_ARROW, "  and when it has gone it is back");
+    return input_ptr_set(0, 0);
+}
+
 fn main(): i64 {
     alloc_init();
 
@@ -155,9 +260,10 @@ fn main(): i64 {
     assert_eq(route_chrome_mod(), 0, "  ...and holds no modifier");
     route_key(ck, bhumi_key_event(1, 0xE3));
     assert_eq(route_mods(), 8, "the latch folds Super (LGui, 0xE3) too");
-    assert_eq(route_chrome_mod(), 0, "  ...which is not a chrome modifier until SK1 says so, here");
+    assert_eq(route_chrome_mod(), ChromeMod.CM_SUPER, "  ...which is the other chrome modifier");
     route_key(ck, bhumi_key_event(0, 0xE3));
     assert_eq(route_mods(), 0, "  ...and lets it go");
+    assert_eq(route_chrome_mod(), 0, "  ...as a chrome modifier too");
 
     # -----------------------------------------------------------------------
     test_group("route — the keys of the clipboard, in a window that asked for it and in no other");
@@ -181,29 +287,141 @@ fn main(): i64 {
     assert_eq(route_key(ck, bhumi_key_event(0, 0x19)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and the release as well");
     assert_eq(route_key(ck, bhumi_key_event(1, 0x14)), RouteAct.RA_CHORD, "Ctrl+Q stays the compositor's");
     route_key(ck, bhumi_key_event(0, 0xE0));
+    # ⛔ The wire can only say Ctrl, so Super+C would arrive as Ctrl+C: a copy nobody asked for.
+    test_group("route — no key that goes down with Super is a window's, the clipboard's four neither");
+    # Everything that went down above is let go of first: those releases are the window's.
+    u = 0;
+    while (u < 0xE0) { route_key(ck, bhumi_key_event(0, u)); u = u + 1; }
+    var side = 0xE3;
+    while (side <= 0xE7) {
+        assert_eq(route_key(ck, bhumi_key_event(1, side)), RouteAct.RA_KEY_TO_FOCUSED, "Super's own press is its");
+        u = 0;
+        passed = 0;
+        while (u < 0xE0) {
+            if (route_key(ck, bhumi_key_event(1, u)) != RouteAct.RA_CHORD) { passed = passed + 1; }
+            if (route_key(ck, bhumi_key_event(0, u)) != RouteAct.RA_CHORD) { passed = passed + 1; }
+            u = u + 1;
+        }
+        assert_eq(passed, 0, "  ...and no other key, press or release");
+        route_key(ck, bhumi_key_event(1, 0xE0));
+        assert_eq(route_chrome_mod(), 3, "  ...Ctrl as well: both are held");
+        u = 0;
+        while (u < 0xE0) {
+            if (route_key(ck, bhumi_key_event(1, u)) != RouteAct.RA_CHORD) { passed = passed + 1; }
+            u = u + 1;
+        }
+        assert_eq(passed, 0, "  ...and Ctrl+Super+C is no copy");
+        assert_eq(route_key(ck, bhumi_key_event(0, side)), RouteAct.RA_KEY_TO_FOCUSED, "its release is the window's");
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and Ctrl+C is one again");
+        route_key(ck, bhumi_key_event(0, 0x06));
+        route_key(ck, bhumi_key_event(0, 0xE0));
+        side = side + 4;
+    }
     # Another window in front: the asking is a window's own.
-    comp_create_window(ck, 10, 10, 200, 100, "plain");
+    var wch = comp_create_window(ck, 10, 10, 200, 100, "plain");
     route_key(ck, bhumi_key_event(1, 0xE0));
     assert_eq(route_key(ck, bhumi_key_event(1, 0x06)), RouteAct.RA_CHORD, "in front of it one that did not ask");
     route_key(ck, bhumi_key_event(0, 0xE0));
 
     # -----------------------------------------------------------------------
+    # ⭐ EVERY KEY, AND THE ORACLE IS THE ACT TABLE READ THE OTHER WAY ROUND: its eleven keys stay the desktop's.
+    test_group("route — a window that asked for the chords gets every key with Ctrl that the desktop has no act for");
+    assert_eq(win_chords(wch), 0, "a window has not asked until its client does");
+    win_set_chords(wch, 1);
+    assert_eq(t_sweep(ck, 0xE0), 224 - 11, "with Ctrl 213 of 224 keys are the window's, press and release");
+    assert_eq(t_swept_acts, 11, "  and the eleven others are the keys of the act table");
+    assert_eq(t_sweep(ck, 0xE4), 224 - 11, "  the same with the right one");
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x0F)), RouteAct.RA_KEY_TO_FOCUSED, "Ctrl+L goes to it");
+    assert_eq(route_out_win(0), win_id(wch), "  ...by its id");
+    assert_eq(route_out_y(0), 0x01, "  ...with what is held");
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x0F)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and its release");
+    assert_eq(route_key(ck, bhumi_key_event(1, HidUsage.HID_UP)), RouteAct.RA_KEY_TO_FOCUSED,
+      "Ctrl+Up is the window's: the desktop has it with Super alone");
+    assert_eq(route_key(ck, bhumi_key_event(1, HidUsage.HID_H)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and so is Ctrl+H");
+    assert_eq(input_map(bhumi_key_event(1, HidUsage.HID_H), route_chrome_mod()), InputAction.IA_NONE,
+      "  ...and neither does anything here");
+    route_key(ck, bhumi_key_event(0, HidUsage.HID_UP));
+    route_key(ck, bhumi_key_event(0, HidUsage.HID_H));
+    assert_eq(route_key(ck, bhumi_key_event(1, HidUsage.HID_F4)), RouteAct.RA_CHORD, "Ctrl+F4 stays the desktop's");
+    assert_eq(route_key(ck, bhumi_key_event(0, HidUsage.HID_F4)), RouteAct.RA_CHORD,
+      "  ...and its release as well: the press went to nobody");
+    # Shift and Alt beside Ctrl change nothing about whose key it is.
+    route_key(ck, bhumi_key_event(1, 0xE1));
+    route_key(ck, bhumi_key_event(1, 0xE2));
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x17)), RouteAct.RA_KEY_TO_FOCUSED, "Ctrl+Shift+Alt+T is the window's");
+    route_key(ck, bhumi_key_event(0, 0x17));
+    route_key(ck, bhumi_key_event(0, 0xE2));
+    route_key(ck, bhumi_key_event(0, 0xE1));
+    route_key(ck, bhumi_key_event(0, 0xE0));
+
+    test_group("route — no key that goes down with Super is such a window's either");
+    assert_eq(t_sweep(ck, 0xE3), 0, "with Super none of 224");
+    assert_eq(t_sweep(ck, 0xE7), 0, "  ...nor with the right one");
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(t_sweep(ck, 0xE3), 0, "with Ctrl and Super none");
+    route_key(ck, bhumi_key_event(0, 0xE0));
+    route_key(ck, bhumi_key_event(1, 0xE3));
+    assert_eq(t_sweep(ck, 0xE0), 0, "  ...in whichever order they went down");
+    route_key(ck, bhumi_key_event(0, 0xE3));
+    assert_eq(route_chrome_mod(), 0, "  (and nothing is held any more)");
+
+    # ⛔ A client repeats a key until it hears that it is up.
+    test_group("route — such a window gets a release when it got the press, and no other");
+    route_key(ck, bhumi_key_event(1, 0x07));
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_KEY_TO_FOCUSED,
+      "down bare, up with Ctrl: the window's");
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD,
+      "a release that nothing was pressed for is not");
+    route_key(ck, bhumi_key_event(0, 0xE0));
+    route_key(ck, bhumi_key_event(1, 0xE3));
+    route_key(ck, bhumi_key_event(1, 0x07));
+    route_key(ck, bhumi_key_event(1, 0xE0));
+    route_key(ck, bhumi_key_event(0, 0xE3));
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD,
+      "⛔ down with Super, up when only Ctrl is held: it never heard of the press");
+    assert_eq(route_key(ck, bhumi_key_event(1, 0x0F)), RouteAct.RA_KEY_TO_FOCUSED, "down with Ctrl");
+    route_key(ck, bhumi_key_event(1, 0xE3));
+    assert_eq(route_key(ck, bhumi_key_event(0, 0x0F)), RouteAct.RA_KEY_TO_FOCUSED,
+      "  ...up when Super is held too: it is told, or the key would repeat for good");
+    route_key(ck, bhumi_key_event(0, 0xE3));
+    route_key(ck, bhumi_key_event(0, 0xE0));
+
+    test_group("route — whose the keys with Ctrl are, asked directly");
+    assert_eq(route_chord_is_windows(0, 0x0F), 0, "without a window nobody's");
+    assert_eq(route_chord_is_windows(wch, 0x0F), 1, "L, of one with the chords");
+    assert_eq(route_chord_is_windows(wch, HidUsage.HID_TAB), 0, "  ...Tab is not");
+    win_set_chords(wch, 0);
+    assert_eq(route_chord_is_windows(wch, 0x0F), 0, "  ...nor L when it did not ask");
+    assert_eq(route_chord_is_windows(wch, 0x06), 0, "  ...nor C");
+    win_set_clipboard(wch, 1);
+    assert_eq(route_chord_is_windows(wch, 0x0F), 0, "of one with the clipboard alone L is not");
+    assert_eq(route_chord_is_windows(wch, 0x06), 1, "  ...but C is");
+    win_set_chords(wch, 1);
+    assert_eq(t_sweep(ck, 0xE0), 224 - 11, "with both it has what the chords give");
+    win_set_clipboard(wch, 0);
+    win_set_chords(wch, 0);
+
+    # -----------------------------------------------------------------------
     # ⛔ A client repeats a key until it hears that it is up. Typing fast and going on to a chord left the last letter
     # running.
-    test_group("route — a release is a window's when its press was, also while Ctrl is held");
+    test_group("route — a release is a window's when its press was, also while Ctrl or Super is held");
     var kl = 0xE0;
-    while (kl <= 0xE4) {
+    while (kl <= 0xE7) {
         assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_KEY_TO_FOCUSED, "d goes down");
         route_key(ck, bhumi_key_event(1, kl));
-        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "  it repeats under Ctrl: swallowed");
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "  it repeats under it: swallowed");
         assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_KEY_TO_FOCUSED, "  ...and its release is not");
         assert_eq(route_out_x(0), 0x07, "  ...that key's");
         assert_eq(route_out_val(0), 0, "  ...going up");
         assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "  ...once");
-        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "pressed under Ctrl it is a chord");
+        assert_eq(route_key(ck, bhumi_key_event(1, 0x07)), RouteAct.RA_CHORD, "pressed under it, it is a chord");
         assert_eq(route_key(ck, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "  ...and so is that release");
         route_key(ck, bhumi_key_event(0, kl));
-        kl = kl + 4;
+        # 0xE0, 0xE3, 0xE4, 0xE7: each Ctrl and each Super.
+        if ((kl == 0xE0) || (kl == 0xE4)) { kl = kl + 3; }
+        else { kl = kl + 1; }
     }
     # Every usage has a bit of its own: 0x3F and 0x40 are the last of one word and the first of the next.
     route_key(ck, bhumi_key_event(1, 0x3F));
@@ -226,6 +444,122 @@ fn main(): i64 {
     route_key(cn, bhumi_key_event(1, 0xE0));
     assert_eq(route_key(cn, bhumi_key_event(0, 0x07)), RouteAct.RA_CHORD, "a letter typed into the launcher: the same");
     route_key(cn, bhumi_key_event(0, 0xE0));
+
+    # -----------------------------------------------------------------------
+    test_group("route — a tap of Super opens the launcher");
+    var ctap = comp_new();
+    var wtap = comp_create_window(ctap, 10, 40, 200, 100, "S");
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_OPEN, "the left one");
+    assert_eq(route_out_kind(0), RouteAct.RA_KEY_TO_FOCUSED, "  ...its release is the window's, which had the press");
+    assert_eq(route_out_win(0), win_id(wtap), "  ...that window");
+    assert_eq(t_tap(ctap, 0xE7), RouteTap.RT_OPEN, "the right one");
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_OPEN, "asked twice it says the same");
+    t_k(ctap, 0x04, 1);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "⛔ the key after it is no tap: it would open it again");
+    t_k(ctap, 0x04, 0);
+    assert_eq(t_tap(ctap, 0xE0), RouteTap.RT_NONE, "Ctrl by itself does nothing");
+    assert_eq(t_tap(ctap, 0xE1), RouteTap.RT_NONE, "  ...nor Shift");
+    assert_eq(t_tap(ctap, 0xE2), RouteTap.RT_NONE, "  ...nor Alt");
+    assert_eq(t_tap(ctap, 0x29), RouteTap.RT_NONE, "  ...nor Esc");
+
+    test_group("route — what is done with Super held is no tap");
+    t_k(ctap, 0xE3, 1);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "while it is down nothing has happened yet");
+    t_k(ctap, 0x42, 1);
+    t_k(ctap, 0x42, 0);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "⛔ Super+F9: it would move a window and open the launcher on it");
+    t_k(ctap, 0xE3, 1);
+    t_tap(ctap, 0xE1);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "Shift between");
+    t_k(ctap, 0xE1, 1);
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_NONE, "Shift held around it");
+    t_k(ctap, 0xE1, 0);
+    t_k(ctap, 0xE3, 1);
+    t_k(ctap, 0xE7, 1);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "both of them, and the first let go of");
+    t_k(ctap, 0xE7, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "  ...and the second");
+    t_k(ctap, 0xE3, 1);
+    route_pointer(ctap, bhumi_scroll_event(1), T_SW, T_SH);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "the wheel between");
+    input_ptr_set(700, 500);
+    t_k(ctap, 0xE3, 1);
+    route_pointer(ctap, bhumi_button_event(1, 1), T_SW, T_SH);
+    route_pointer(ctap, bhumi_button_event(0, 1), T_SW, T_SH);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "a click between");
+    # ⚠ The press of the button is an event of an EARLIER batch, and the keys of this one come ahead of its pointer.
+    route_pointer(ctap, bhumi_button_event(1, 1), T_SW, T_SH);
+    assert_eq(route_buttons_down(), 1, "a button goes down");
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_NONE, "⛔ in the middle of a drag: none");
+    t_k(ctap, 0xE3, 1);
+    route_pointer(ctap, bhumi_button_event(0, 1), T_SW, T_SH);
+    assert_eq(route_buttons_down(), 0, "  ...it comes up while Super is down");
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "  ...and that is none either");
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_OPEN, "the next one is");
+    # What happens by accident.
+    t_k(ctap, 0xE3, 1);
+    t_move(ctap, 5, 5);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_OPEN, "the pointer moved: still a tap");
+    t_k(ctap, 0x04, 1);
+    t_k(ctap, 0xE3, 1);
+    assert_eq(t_k(ctap, 0x04, 0), RouteAct.RA_KEY_TO_FOCUSED, "the last letter typed is let go of after Super is down");
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_OPEN, "  ...still a tap");
+
+    # ⛔ At 7 to 15 frames a second a quick Super+click is one batch, and its keys come first. The launcher would open
+    # and take the click that is meant for the window.
+    test_group("route — a click in the same batch, behind the release of Super");
+    var batch: i64[4];
+    var bt = &batch;
+    store64(bt, bhumi_key_event(1, 0xE3));
+    store64(bt + 8, bhumi_key_event(0, 0xE3));
+    store64(bt + 16, bhumi_motion_event(2, 2));
+    store64(bt + 24, bhumi_button_event(0, 1));
+    route_key(ctap, load64(bt));
+    assert_eq(route_tap(bt, 1, 4), RouteTap.RT_NONE, "Super goes down");
+    route_key(ctap, load64(bt + 8));
+    assert_eq(route_tap(bt, 2, 4), RouteTap.RT_NONE, "⛔ Super up, and then the click: no tap");
+    assert_eq(route_tap(bt, 2, 3), RouteTap.RT_OPEN, "  ...and with no click in it, one");
+    store64(bt + 24, bhumi_scroll_event(1));
+    assert_eq(route_tap(bt, 2, 4), RouteTap.RT_NONE, "the wheel is the same");
+    store64(bt + 24, bhumi_key_event(1, 0x13));
+    assert_eq(route_tap(bt, 2, 4), RouteTap.RT_OPEN, "a letter is not: it is typed into the launcher");
+
+    test_group("route — a tap while the desktop itself has the keys");
+    lnch_openp();
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_SHUT, "the launcher is up: it shuts it");
+    store64(bt + 24, bhumi_button_event(0, 1));
+    assert_eq(route_tap(bt, 2, 4), RouteTap.RT_NONE, "  ...and a click behind it is the launcher's, as it was");
+    t_k(ctap, 0xE3, 1);
+    t_k(ctap, 0x3B, 1);
+    t_k(ctap, 0xE3, 0);
+    assert_eq(route_tap(0, 0, 0), RouteTap.RT_NONE, "Super+F2 in it does not shut it");
+    t_k(ctap, 0x3B, 0);
+    lnch_close();
+    lv_open(0);
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_NONE, "in the Leave panel it does nothing");
+    lv_close();
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_OPEN, "  ...and after it, it does");
+
+    # ⛔ A release that was lost below here leaves the modifier believed held, and every key is swallowed.
+    test_group("route — a release of Super that never came");
+    t_k(ctap, 0xE3, 1);
+    t_k(ctap, 0x43, 1);
+    t_k(ctap, 0x43, 0);
+    assert_eq(route_key(ctap, bhumi_key_event(1, 0x04)), RouteAct.RA_CHORD, "every key is a chord");
+    assert_eq(t_tap(ctap, 0xE3), RouteTap.RT_OPEN, "one tap of that key");
+    assert_eq(route_chrome_mod(), 0, "  ...and it is held no more");
+    assert_eq(t_k(ctap, 0x04, 1), RouteAct.RA_KEY_TO_FOCUSED, "  ...and a letter is the window's");
+    t_k(ctap, 0x04, 0);
+
+    t_pointers();
 
     # -----------------------------------------------------------------------
     test_group("route — Rust's drag_workflow: the window follows the pointer, then stops");

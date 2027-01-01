@@ -4,6 +4,8 @@
 # A Window is a heap object (arena-allocated); fields via named-offset enum +
 # load64/store64 — the same layout convention lib/bhumi.cyr and the stdlib use.
 
+include "src/utf8.cyr"     # a title is read by scalars (win_said_clean); include-once, as render.cyr includes it too
+
 enum WinState {
     WS_NORMAL     = 0;
     WS_MINIMIZED  = 1;
@@ -19,7 +21,8 @@ enum WinOff {
     W_W     = 24;
     W_H     = 32;
     W_STATE = 40;   # WinState
-    W_TITLE = 48;   # cstr pointer
+    W_TITLE = 48;   # cstr pointer: the DESKTOP'S name for the program. ⛔ Nothing that a client says is written here
+    # (that is W_SAID).
     W_AGENT = 56;   # 1 = agent-owned window
     W_PIX   = 64;   # cached BGRA surface pixels (a setu client's presented frame), or 0.
     # Dims = W_W x W_H. render_window re-composites it EVERY frame so the
@@ -109,7 +112,14 @@ enum WinOff {
     W_NTH   = 256;
     W_KEPT_X = 264;     # where it was when `plc_watch` looked last (places.cyr); -1 = it never has
     W_KEPT_Y = 272;
-    W_SZ    = 280;
+    W_CHORDS = 280;     # 1 = the client has a use for the keys with Ctrl (SETU_SURF_CHORDS, setu_dispatch.cyr): it gets
+    # every one that the desktop has no act for, and every key says which modifiers are held.
+    W_TALKS = 288;      # 1 = it has said something of itself once. From then on its entry on the panel has one width,
+    # whatever it says, so that no title moves the entries beside it (`wl_label_cells`).
+    W_CURSOR = 296;     # the pointer's shape over its content, a CursorShape its program asked for (`route_cursor`)
+    W_SAID  = 304;      # what its program says of it, a title: WIN_SAID_MOST bytes and a 0, cleaned (`win_say`). "" is
+    # nothing.
+    W_SZ    = 440;
 }
 
 enum WinPool { WIN_POOLED = -1; }
@@ -150,6 +160,10 @@ fn win_new(id, x, y, w, h, title): i64 {
     store64(p + W_NTH, 1);
     store64(p + W_KEPT_X, 0 - 1);
     store64(p + W_KEPT_Y, 0 - 1);
+    store64(p + W_CHORDS, 0);
+    store64(p + W_TALKS, 0);
+    store64(p + W_CURSOR, 0);
+    store8(p + W_SAID, 0);
     # ⛔ W_PREMUL WAS MISSING HERE while every other slot was zeroed, and the allocator does not
     # cover for it: lib/alloc.cyr is a bump pointer with no memset, so an uninitialised field reads
     # whatever the previous tenant of that address left behind. A garbage premul flag routes an
@@ -451,8 +465,20 @@ fn win_set_theme(p, t): i64 { store64(p + W_THEME, t); return 0; }
 # @public — SETU_SURF_CLIPBOARD opt-in (see W_CLIPBOARD).
 fn win_clipboard(p): i64 { return load64(p + W_CLIPBOARD); }
 fn win_set_clipboard(p, v): i64 { store64(p + W_CLIPBOARD, v); return 0; }
-# @public — is Ctrl with this key the client's? 1 for a key of the clipboard (takhti says which) in a window that asked for
-# it. ⚠ The one exception to "a chord with Ctrl is the compositor's"; roadmap SK3 turns that rule round.
+# @public — SETU_SURF_CHORDS opt-in (see W_CHORDS).
+fn win_chords(p): i64 { return load64(p + W_CHORDS); }
+fn win_set_chords(p, v): i64 { store64(p + W_CHORDS, v); return 0; }
+# @public — the pointer's shape over its content (see W_CURSOR). ⚠ A number that is no shape is the arrow.
+fn win_cursor(p): i64 { return load64(p + W_CURSOR); }
+fn win_set_cursor(p, v): i64 {
+    if ((v < 0) || (v > 3)) { v = 0; }
+    store64(p + W_CURSOR, v);
+    return 0;
+}
+# @public — is Ctrl with this key the client's, of a window that did not ask for all of them (W_CHORDS)? 1 for a key of
+# the clipboard (takhti says which) in a window that asked for that. ⛔ Ctrl ALONE: with Super in it no key is a
+# client's, or Super+C would be a copy that nobody asked for. `route_chord_is_windows` asks this, and is itself asked
+# only then.
 fn win_takes_chord(p, usage): i64 {
     if (win_clipboard(p) == 0) { return 0; }
     if (takhti_key(usage) == 0) { return 0; }
@@ -637,3 +663,114 @@ fn win_unmaximize(p): i64 {
 fn win_set_title(p, t) { store64(p + W_TITLE, t); return 0; }
 fn win_nth(p) { return load64(p + W_NTH); }
 fn win_set_nth(p, n) { store64(p + W_NTH, n); return 0; }
+
+# ============================================================================================
+# WHAT A PROGRAM SAYS OF ITS WINDOW — a title, which is text from any program
+# ============================================================================================
+# ⛔ NO PROGRAM CAN MAKE ITS WINDOW LOOK LIKE ANOTHER ONE'S, OR LIKE SOMETHING OF THE DESKTOP'S, AND THAT IS DONE BY
+# PLACE. What is shown is always `<name>[ <number>]: <what it says>`: W_TITLE, which is the desktop's own, comes first
+# and is never cut for the other. So "puka (gone)" from voyager reads "voyager: puka (gone)". Looking for words that may
+# not be said would be a race. What it says goes when its client goes (`win_says`), and then the title bar is the
+# desktop's alone.
+# ⚠ NOTHING ELSE SHOWS IT, and nothing prints it: the launcher, the Leave panel, the remembered places, the
+# accessibility tree and the log go by the name.
+enum WinSaid { WIN_SAID_MOST = 128; }     # bytes of a title: setu's SETU_TITLE_MOST
+
+# What a scalar is to a title: 0 = it is shown, 1 = a blank, 2 = left out.
+# ⛔ BLANKS ARE EVERY CONTROL CHARACTER, EVERY END OF A LINE AND EVERY SPACE, whatever its width: a title is one line,
+# and a long gap would put other words where nobody takes them for its own.
+# Left out is what nobody can see: the marks of direction, which would turn the words round, the joiners and the
+# fillers, and the accents that stand as a scalar of their own behind their letter, which no glyph here can take up.
+# (Unicode's Default_Ignorable_Code_Point, its format characters and U+0300 to U+036F.) ⚠ A scalar that is in neither
+# list and has no glyph is seen all the same: `rend_said_into` draws the mark for that.
+fn win__said_kind(cp): i64 {
+    if (cp <= 0x20) { return 1; }
+    if (cp < 0x7F) { return 0; }
+    if (cp <= 0xA0) { return 1; }
+    if (cp == 0xAD) { return 2; }
+    if (cp < 0x300) { return 0; }
+    if ((cp <= 0x36F) || (cp == 0x61C)) { return 2; }
+    if ((cp == 0x115F) || (cp == 0x1160)) { return 2; }
+    if (cp == 0x1680) { return 1; }
+    if ((cp == 0x17B4) || (cp == 0x17B5)) { return 2; }
+    if ((cp >= 0x180B) && (cp <= 0x180F)) { return 2; }
+    if (cp < 0x2000) { return 0; }
+    if (cp <= 0x200A) { return 1; }
+    if (cp <= 0x200F) { return 2; }
+    if ((cp == 0x2028) || (cp == 0x2029)) { return 1; }
+    if ((cp >= 0x202A) && (cp <= 0x202E)) { return 2; }
+    if ((cp == 0x202F) || (cp == 0x205F)) { return 1; }
+    if ((cp >= 0x2060) && (cp <= 0x206F)) { return 2; }
+    if ((cp == 0x2800) || (cp == 0x3000)) { return 1; }
+    if (cp == 0x3164) { return 2; }
+    if ((cp >= 0xFE00) && (cp <= 0xFE0F)) { return 2; }
+    if ((cp == 0xFEFF) || (cp == 0xFFA0)) { return 2; }
+    if ((cp >= 0xFFF0) && (cp <= 0xFFFB)) { return 2; }
+    if ((cp >= 0x13430) && (cp <= 0x1345F)) { return 2; }
+    if ((cp >= 0x1BCA0) && (cp <= 0x1BCA3)) { return 2; }
+    if ((cp >= 0x1D173) && (cp <= 0x1D17A)) { return 2; }
+    if ((cp >= 0xE0000) && (cp <= 0xE0FFF)) { return 2; }
+    return 0;
+}
+
+fn win__low(c): i64 {
+    if ((c >= 65) && (c <= 90)) { return c + 32; }
+    return c;
+}
+# Are `a` and `b` the same but for the capitals of ASCII? ⚠ `b` may be 0, a window without a name.
+fn win__same_name(a, b): i64 {
+    if (b == 0) { return 0; }
+    var i = 0;
+    while (win__low(load8(a + i)) == win__low(load8(b + i))) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# @public — the `n` bytes at `text`, which may be anything and have no 0 behind them, as one line that can be shown,
+# into `dst` (WIN_SAID_MOST + 1 bytes). -> its bytes, 0 for nothing.
+# It ends at the first 0. What is no UTF-8 is U+FFFD. A run of blanks is one space, and there is none at either end.
+# What is left is cut between two characters. ⚠ The length is asked for each of them: U+FFFD has three bytes and can
+# stand for one, so 128 bad bytes would be 384.
+# ⭐ A title that is the window's own name says nothing. Many programs give that one, and "puka: puka" tells nobody more.
+fn win_said_clean(dst, text, n, name): i64 {
+    var src[136];
+    if (n < 0) { n = 0; }
+    if (n > WIN_SAID_MOST) { n = WIN_SAID_MOST; }
+    memcpy(&src, text, n);
+    store8(&src + n, 0);
+    var i = 0;
+    var at = 0;
+    var gap = 0;
+    loop {
+        var r = utf8_next(&src + i);
+        if (utf8_next_len(r) == 0) { break; }
+        i = i + utf8_next_len(r);
+        var cp = utf8_next_cp(r);
+        var kind = win__said_kind(cp);
+        if (kind == 2) { continue; }
+        if (kind == 1) { gap = at > 0; continue; }
+        if (at + gap + utf8_enc_len(cp) > WIN_SAID_MOST) { break; }
+        if (gap == 1) { store8(dst + at, 32); at = at + 1; gap = 0; }
+        at = at + utf8_encode(dst + at, cp);
+    }
+    store8(dst + at, 0);
+    if (win__same_name(dst, name) == 1) { store8(dst, 0); at = 0; }
+    return at;
+}
+
+# @public — what the program of `p` says of it from now on: `n` bytes at `text`, none to take it away. -> the bytes that
+# are kept. ⚠ The title bar needs no repaint for it: a window with a client's buffer is damaged in every frame, and the
+# panel compares what it shows (`panel_key`). ⛔ WHO STOPS REPAINTING A WINDOW WHOSE PICTURE IS THE SAME HAS TO COUNT A
+# CHANGED TITLE AS DAMAGE.
+fn win_say(p, text, n): i64 {
+    var kept = win_said_clean(p + W_SAID, text, n, win_title(p));
+    if (kept > 0) { store64(p + W_TALKS, 1); }
+    return kept;
+}
+fn win_said(p): i64 { return p + W_SAID; }
+fn win_talks(p): i64 { return load64(p + W_TALKS); }
+# @public — has its program something to say that is to be shown? Not once it has gone: what the title bar says then is
+# the desktop's alone.
+fn win_says(p): i64 { return (load8(p + W_SAID) != 0) & (win_gone(p) == 0); }

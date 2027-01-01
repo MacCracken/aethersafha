@@ -13,16 +13,16 @@
 ```
 aethersafha
 ├── geom.cyr             — geometry primitives (rectangles, hit-tests)
-├── window.cyr           — window model + state, the restore rect, the client buffer's extent
+├── window.cyr           — window model + state, the restore rect, the client buffer's extent, what a client may say of it
 ├── compositor.cyr       — window stack, focus (raise-on-focus), workspaces, CRUD, secure mode
-├── input.cyr            — bhumi HID → compositor actions: the Ctrl-chord window keys
+├── input.cyr            — bhumi HID → compositor actions: the window keys, with Ctrl or Super
 ├── route.cyr            — pointer routing and the drag / resize gesture (Rust's route_input),
-│                           and the chrome-modifier latch
+│                           the chrome-modifier latch, whose a key with Ctrl is, and which pointer shows
 ├── render.cyr           — CPU renderer over the bhumi framebuffer: blend, the damage band,
 │                           decorations, bitmap text (kashi), the GPU glyph queue
 ├── utf8.cyr             — UTF-8 decoding for text (Unicode §3.9 maximal subparts → U+FFFD)
 ├── gpu.cyr              — the agnos GPU path (#82–#94): surfaces, chrome and glyphs on the GPU
-├── cursor.cyr           — the pointer bitmap: shape, clipping, 1bpp packing
+├── cursor.cyr           — the pointer bitmaps: arrow, text cursor and hand; clipping, 1bpp packing
 ├── wallpaper.cyr        — the backdrop: a PNG/JPEG image (chitra), or a solid / gradient
 ├── theme.cyr            — rupa tokens packed for the framebuffer
 ├── frametime.cyr        — the frame-phase instrument
@@ -44,7 +44,7 @@ aethersafha
 ├── places.cyr           — ~/.aethersafha/places.cyml: where each program's window was
 ├── keepfile.cyr         — where those two are, and what the log says of them
 ├── setu_server.cyr      — setu transport (AF_UNIX on Linux, the #97 channel band on agnos)
-├── setu_dispatch.cyr    — setu → windows: the handshake, surface validation, keys, focus
+├── setu_dispatch.cyr    — setu → windows: the handshake, what this desktop can, surface validation, keys, focus, titles
 ├── selftest.cyr         — `--selftest`: the iron verdict
 ├── shell.cyr            — desktop shell: notifications, system status
 ├── shell_render.cyr     — the panel: mark, window list, gauges, clock; and the notification cards

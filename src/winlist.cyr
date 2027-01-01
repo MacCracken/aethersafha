@@ -16,6 +16,7 @@ enum WinListK {
     WL_PAD    = 10;   # px left and right of a label
     WL_PAD_S  = 4;    # the same where the panel is crowded
     WL_LINE   = 1;    # the hairline after each entry
+    WL_SAID_CELLS = 24;   # the cells of an entry whose program says something of its window, or has once
 }
 
 var ae_wl_n = 0;
@@ -60,10 +61,41 @@ fn wl_label(dst, win, cells): i64 {
     return all;
 }
 
-# The cells of a label that nothing cuts.
+# The same with what its program says of it behind that, where there is room: "voyager 2: Example Dom…", "[puka: make]".
+# ⛔ THE PROGRAM'S WORDS GIVE WAY FIRST, AND ALL OF THEM, before a letter of the name does. They come after the name and
+# a colon, as in the title bar, so that no program can name itself something else here.
+fn wl_label_said(dst, win, cells): i64 {
+    if (cells > AE_TEXT_CHARS) { cells = AE_TEXT_CHARS; }
+    var bare = wl_label(dst, win, cells);
+    var room = cells - bare - 2;
+    if ((win_says(win) == 0) || (room < AE_SAID_LEAST)) { return bare; }
+    var said[AE_SAID_CAP_B];
+    rend_said_into(&said, win);
+    var have = utf8_count(&said);
+    var keep = have;
+    if (have > room) { keep = room - 1; }
+    var away = win_state(win) == WinState.WS_MINIMIZED;
+    var at = strlen(dst) - away;                         # ahead of the bracket
+    memcpy(dst + at, ": ", 2);
+    at = at + 2;
+    var n = utf8_offset(&said, keep);
+    memcpy(dst + at, &said, n);
+    at = at + n;
+    if (have > keep) { at = at + utf8_encode(dst + at, AE_TEXT_ELLIPSIS); }
+    if (away == 1) { store8(dst + at, 93); at = at + 1; }
+    store8(dst + at, 0);
+    return utf8_count(dst);
+}
+
+# The cells that the entry of `win` is to have: those of a label that nothing cuts.
+# ⭐ AND WL_SAID_CELLS AT LEAST FOR ONE WHOSE PROGRAM HAS SAID SOMETHING, WHATEVER IT SAYS NOW. With a width that
+# followed the words, every page a browser loads would move the entries beside it, under the pointer of somebody who is
+# about to click one. So it grows once, with the first title.
 fn wl_label_cells(win): i64 {
     var l[AE_NAME_CAP_B];
-    return wl_label(&l, win, AE_TEXT_CHARS);
+    var n = wl_label(&l, win, AE_TEXT_CHARS);
+    if ((win_talks(win) == 1) && (n < WL_SAID_CELLS)) { return WL_SAID_CELLS; }
+    return n;
 }
 
 # The px left and right of a label in an entry `w` px wide, and the cells that are left for it.

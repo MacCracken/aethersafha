@@ -98,7 +98,21 @@ fn t_back(): i64 {
     comp_close_window(c, win_id(a));
     comp_close_window(c, win_id(b));
     t_is_at(t_open(c, "puka", 200, 100, 2), 330, 250, "closed and opened again: there");
-    t_is_at(t_open(c, "puka", 200, 100, 0), 343, 183, "  the second one too");
+    var p2 = t_open(c, "puka", 200, 100, 0);
+    t_is_at(p2, 343, 183, "  the second one too");
+    # ⛔ A place belongs to the name, whatever the program says of its window: else the file had a line for every web
+    # page.
+    var had = plc_n;
+    win_say(p2, "Example Domain", 14);
+    input_move(p2, 7, 0, T_W, T_BH);
+    plc_watch(c, 1000);
+    win_say(p2, "Another page", 12);
+    input_move(p2, 7, 0, T_W, T_BH);
+    plc_watch(c, 1000);
+    assert_eq(plc_n, had, "a title makes no place of its own");
+    t_has("puka 2", 357, 183, "  and the window keeps the one of its name");
+    input_move(p2, 0 - 14, 0, T_W, T_BH);
+    plc_watch(c, 1000);
     # What was not touched is not written.
     plc_dirty = 0;
     var d = comp_new();

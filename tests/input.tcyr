@@ -70,6 +70,52 @@ fn main() {
     assert_eq(input_chrome_key(bhumi_key_event(1, 0x3C), input_mod_ctrl(cs)), ChromeKey.CHROME_THEME,
       "RCtrl + F3: the theme — either Ctrl");
 
+    # Super does what Ctrl does, and two things more.
+    test_group("input — every key of the table answers Super too, and both together");
+    var a = 0;
+    var keyed = 0;
+    while (a < ACT_COUNT) {
+        var k = act_usage(a);
+        if (k != 0) {
+            keyed = keyed + 1;
+            var kd = bhumi_key_event(1, k);
+            assert_eq(input_map(kd, ChromeMod.CM_SUPER), act_input(a), act_name(a));
+            assert_eq(input_map(kd, 3), act_input(a), "  ...and with Ctrl and Super");
+            assert_eq(input_chrome_key(kd, ChromeMod.CM_SUPER), input_chrome_key(kd, 1), "  ...as chrome too");
+            assert_eq(input_chrome_key(kd, 3), input_chrome_key(kd, 1), "  ...with both as well");
+            assert_eq(input_map(bhumi_key_event(0, k), 2), InputAction.IA_NONE, "  ...and letting it go does nothing");
+        }
+        a = a + 1;
+    }
+    assert_eq(keyed, 11, "eleven keys were asked");
+    test_group("input — Super+Up and Super+H, with Super alone");
+    var up = bhumi_key_event(1, 0x52);
+    var aitch = bhumi_key_event(1, 0x0B);
+    assert_eq(input_map(up, 2), InputAction.IA_MAXIMIZE_FOCUSED, "Super+Up → maximize, and again: restore");
+    assert_eq(input_map(aitch, 2), InputAction.IA_MINIMIZE_FOCUSED, "Super+H → put away");
+    assert_eq(input_map(up, 1), InputAction.IA_NONE, "⛔ Ctrl+Up is a program's word, and does nothing here");
+    assert_eq(input_map(aitch, 1), InputAction.IA_NONE, "⛔ nor does Ctrl+H");
+    assert_eq(input_map(up, 3), InputAction.IA_NONE, "Ctrl+Super+Up does nothing");
+    assert_eq(input_map(aitch, 3), InputAction.IA_NONE, "  ...nor does Ctrl+Super+H");
+    assert_eq(input_map(up, 0), InputAction.IA_NONE, "Up by itself is the client's");
+    assert_eq(input_map(aitch, 0), InputAction.IA_NONE, "  ...and so is h");
+    assert_eq(input_map(bhumi_key_event(1, 0x4F), 2), InputAction.IA_NONE, "Super+Right is not bound");
+    assert_eq(input_map(bhumi_key_event(1, 0x50), 2), InputAction.IA_NONE, "  ...nor Super+Left");
+    assert_eq(input_map(bhumi_key_event(1, 0x51), 2), InputAction.IA_NONE, "  ...nor Super+Down");
+    var u = 0;
+    var alone = 0;
+    var twice = 0;
+    while (u < 256) {
+        if (act_of_super(u) >= 0) {
+            alone = alone + 1;
+            if (act_of_key(u) >= 0) { twice = twice + 1; }
+        }
+        if (act_of_chord(u, 0) >= 0) { twice = twice + 1; }
+        u = u + 1;
+    }
+    assert_eq(alone, 2, "of all keys those two and no other");
+    assert_eq(twice, 0, "  ...neither stands in the table, and no key does anything by itself");
+
     # ⭐⭐ THE WINDOW MOVER'S MAPPING. This group exists because the first mover was written as an
     # inline block in main.cyr's frame loop, where nothing could reach it — it was nested inside the
     # TAB branch, so its `usage >= 0x3A` guard sat inside `usage == 0x2B` and was unsatisfiable. It
@@ -639,6 +685,67 @@ fn main() {
     sq = input_mod_track(0, bhumi_key_event(1, 0xE0));
     sq = input_mod_track(sq, bhumi_key_event(0, 0xE0));
     assert_eq(input_mod_ctrl(sq), 0, "Ctrl released first: the key's release will be forwarded as a bare release");
+
+    test_group("input — which chrome modifier the bitmap has");
+    assert_eq(input_mod_chrome(0), 0, "none");
+    assert_eq(input_mod_chrome(0x01), ChromeMod.CM_CTRL, "LCtrl");
+    assert_eq(input_mod_chrome(0x10), ChromeMod.CM_CTRL, "RCtrl");
+    assert_eq(input_mod_chrome(0x11), ChromeMod.CM_CTRL, "both of them are still one");
+    assert_eq(input_mod_chrome(0x08), ChromeMod.CM_SUPER, "the left Super");
+    assert_eq(input_mod_chrome(0x80), ChromeMod.CM_SUPER, "the right one");
+    assert_eq(input_mod_chrome(0x88), ChromeMod.CM_SUPER, "both of them");
+    assert_eq(input_mod_chrome(0x09), 3, "Ctrl and Super");
+    assert_eq(input_mod_chrome(0x66), 0, "Shift and Alt are neither");
+    assert_eq(input_mod_super(0x77), 0, "every other modifier is no Super");
+
+    # -----------------------------------------------------------------------
+    test_group("input — a tap of Super: pressed by itself and let go of");
+    var sd = bhumi_key_event(1, 0xE3);
+    var su = bhumi_key_event(0, 0xE3);
+    var rd = bhumi_key_event(1, 0xE7);
+    assert_eq(input_tap_track(0, 0x08, sd), 0xE3, "the left Super goes down by itself: on its way");
+    assert_eq(input_tap_track(0, 0x80, rd), 0xE7, "  ...and the right one");
+    assert_eq(input_tapped(0xE3, su), 1, "its release is the tap");
+    assert_eq(input_tapped(0xE3, bhumi_key_event(0, 0xE7)), 0, "  ...and not that of the other one");
+    assert_eq(input_tapped(0xE3, sd), 0, "  ...nor a press");
+    assert_eq(input_tapped(0, su), 0, "  ...nor a release that no tap was on its way to");
+    assert_eq(input_tap_track(0xE3, 0, su), 0, "and after it nothing is on its way");
+    # ⚠ The modifiers come with it, so the bitmap is not its own bit alone.
+    assert_eq(input_tap_track(0, 0x0A, sd), 0, "with Shift held it is half of a chord");
+    assert_eq(input_tap_track(0, 0x09, sd), 0, "  ...with Ctrl");
+    assert_eq(input_tap_track(0, 0x88, sd), 0, "  ...with the other Super");
+    assert_eq(input_tap_track(0, 0x88, rd), 0, "  ...either way round");
+    assert_eq(input_tap_track(0, 0x01, bhumi_key_event(1, 0xE0)), 0, "Ctrl by itself is no tap");
+    assert_eq(input_tap_track(0xE3, 0x08, bhumi_key_event(1, 0x3D)), 0, "another key goes down: no tap");
+    assert_eq(input_tap_track(0xE3, 0x0A, bhumi_key_event(1, 0xE1)), 0, "  ...Shift too");
+    assert_eq(input_tap_track(0xE3, 0x08, bhumi_button_event(1, 1)), 0, "  ...a button");
+    assert_eq(input_tap_track(0xE3, 0x08, bhumi_scroll_event(1)), 0, "  ...the wheel");
+    assert_eq(input_tap_track(0xE3, 0x08, bhumi_key_event(0, 0x04)), 0xE3, "a letter that was down goes up: still one");
+    assert_eq(input_tap_track(0xE3, 0x08, bhumi_motion_event(5, 5)), 0xE3, "  ...and the pointer may move");
+    # ⛔ THE 297-px SHAPE: dx = 0xE3 has bit 8 clear and reads as the release of Super, and 256 + 0xE3 as its press.
+    assert_eq(input_tapped(0xE3, bhumi_motion_event(0xE3, 0)), 0, "dx=227 lets nothing go");
+    assert_eq(input_tap_track(0, 0x08, bhumi_motion_event(256 + 0xE3, 0)), 0, "  ...and dx=483 presses nothing");
+
+    # ⛔ bhumi puts every key of a batch ahead of the pointer: a Super+click between two frames is Super up and then the
+    # click.
+    test_group("input — a click or the wheel in the rest of the batch undoes it");
+    var ev6: i64[6];
+    var at = &ev6;
+    store64(at, su);
+    store64(at + 8, bhumi_key_event(1, 0x04));
+    store64(at + 16, bhumi_key_event(0, 0x04));
+    store64(at + 24, bhumi_motion_event(3, 0));
+    store64(at + 32, bhumi_button_event(1, 1));
+    store64(at + 40, su);
+    assert_eq(input_tap_undone(at, 1, 5), 1, "a press of a button, behind two keys and a motion");
+    assert_eq(input_tap_undone(at, 1, 4), 0, "  ...and without it nothing undoes it: the letters are for the launcher");
+    assert_eq(input_tap_undone(at, 5, 6), 0, "a click that came BEFORE is no matter of this");
+    assert_eq(input_tap_undone(at, 1, 1), 0, "nothing follows");
+    assert_eq(input_tap_undone(at, 6, 6), 0, "  ...at the end of the batch");
+    store64(at + 32, bhumi_button_event(0, 1));
+    assert_eq(input_tap_undone(at, 1, 5), 1, "a click that began and ended between two frames");
+    store64(at + 32, bhumi_scroll_event(0 - 1));
+    assert_eq(input_tap_undone(at, 1, 5), 1, "a step of the wheel");
 
     # -----------------------------------------------------------------------
     # ⛔⛔ 0.16.30 — MINIMIZE WAS ONE-WAY, AND THE MINIMIZED WINDOW KEPT FOCUS. Nothing wrote a window

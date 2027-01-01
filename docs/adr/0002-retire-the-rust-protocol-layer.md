@@ -38,7 +38,8 @@ the inventory:**
   - `wl_region`, buffer transform and scale, viewporter, output transform and subpixel;
   - the X11 display number and socket, `WM_HINTS`, the action queue and the feature stub.
 - **Owed a native design (setu), tracked as roadmap D9 and the Super-key steps:**
-  - window identity: title and app_id;
+  - window identity: title and app_id. The title is done since 0.20.0 (`SETU_TITLE`). An app_id has no use here: the desktop
+    started the program on agnos and has a name of its own for it, which stands in front of the title;
   - client state requests (fullscreen, for video and games);
   - min/max size hints, without which grips can shrink a window below its app's minimum;
   - parent/transient relationships, for dialogs;
@@ -48,9 +49,11 @@ the inventory:**
     signal);
   - output geometry, refresh and scale (1/120 fixed point);
   - pointer leave and the horizontal axis;
-  - modifier state on key events and a keymap — ADR 0001 promised the keymap, and it is not built;
+  - modifier state on key events and a keymap — ADR 0001 promised the keymap, and it is not built. The modifiers are there since
+    0.20.0, for a client that asks (`SETU_SURF_CHORDS`);
   - damage and frame pacing;
-  - a HELLO version handshake (defined in setu, never sent, and rejected by the compositor);
+  - a HELLO version handshake (defined in setu, never sent, and rejected by the compositor). Done another way in 0.20.0: a client
+    asks, and the desktop says what it can (`SETU_CAPS`). A version would have tied that to setu's release and not to what the compositor does;
   - disconnect cleanup. Done in 0.19.9: a client can close its own window, and on agnos a program that ends well takes it
     along (ADR 0003).
 - **mehman owes** (the compat lane that replaced XWayland): multi-window guests; guest-driven title,

@@ -189,6 +189,10 @@ fn t_lists(): i64 {
     t_finds(c, "", "puka/crab/abacus/jalwa/puka/Close this window/Maximize this window/Put this window away/Next theme/Quit the desktop/Restart the machine/Power off/");
     comp_create_window(c, 40, 80, 100, 60, "crab");
     comp_create_window(c, 40, 80, 100, 60, "puka");
+    # ⛔ What a program says of its window is not in the list, and finds no row in it: by name, or any page could call
+    # itself "Quit the desktop".
+    win_say(a, "zebra (gone)", 12);
+    t_finds(c, "zebra", "");
     # ⛔ Programs first with nothing typed: the harnesses open it and press Down and Enter, which is crab.
     t_finds(c, "", "puka/crab/abacus/jalwa/puka/crab/puka 2/Previous window/Close this window/Maximize this window/Put this window away/Next theme/Quit the desktop/Restart the machine/Power off/");
     # An open window stands ahead of the program it is of, where both are found as well.
@@ -298,6 +302,25 @@ fn t_keys(): i64 {
     lnch_openp();
     assert_eq(lnch_key(c, HidUsage.HID_Q, 1, 0, 1), LnchKey.LNCH_K_CONSUMED, "any other Ctrl key is swallowed");
     assert_eq(strlen(lnch_query()), 0, "  and types nothing");
+    # With Super, and with both of them.
+    var held = ChromeMod.CM_SUPER;
+    while (held <= 3) {
+        lnch_openp();
+        assert_eq(lnch_key(c, t_usage(97), 1, 0, held), LnchKey.LNCH_K_CONSUMED, "Super+A is swallowed in it");
+        assert_eq(strlen(lnch_query()), 0, "  and types nothing");
+        assert_eq(lnch_key(c, HidUsage.HID_H, 1, 0, held), LnchKey.LNCH_K_CONSUMED, "Super+H too");
+        assert_eq(lnch_key(c, HidUsage.HID_UP, 1, 0, held), LnchKey.LNCH_K_CONSUMED, "Super+Up");
+        assert_eq(strlen(lnch_query()) + lnch_selected(), 0, "  and none of them does a thing");
+        t_key(c, t_usage(112));
+        lnch_key(c, HidUsage.HID_F2, 1, 0, held);
+        assert_eq((lnch_is_open() == 1) & (strlen(lnch_query()) == 0), 1, "Super+F2 starts over, as Ctrl+F2 does");
+        lnch_key(c, HidUsage.HID_F2, 0, 0, held);
+        held = held + 1;
+    }
+    lnch_openp();
+    lnch_key(c, HidUsage.HID_LGUI, 1, 0, ChromeMod.CM_SUPER);
+    lnch_key(c, HidUsage.HID_LGUI, 0, 0, 0);
+    assert_eq((lnch_is_open() == 1) & (strlen(lnch_query()) == 0), 1, "Super by itself is no key of its list");
     assert_eq(t_key(c, HidUsage.HID_DOWN), LnchKey.LNCH_K_CONSUMED, "Down");
     assert_eq(lnch_selected(), 1, "  the second row");
     t_key(c, HidUsage.HID_UP);
@@ -375,7 +398,7 @@ fn t_acts(): i64 {
             var ev = bhumi_key_event(1, u);
             assert_eq(input_map(ev, 1), act_input(a), "  which does it");
             if (act_input(a) == InputAction.IA_NONE) { assert_neq(input_chrome_key(ev, 1), ChromeKey.CHROME_NONE, "  as chrome"); }
-            assert_eq(input_map(ev, 0), InputAction.IA_NONE, "  with Ctrl only");
+            assert_eq(input_map(ev, 0), InputAction.IA_NONE, "  with a modifier only");
         }
         a = a + 1;
     }

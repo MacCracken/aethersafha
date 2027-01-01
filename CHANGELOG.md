@@ -4,6 +4,56 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.20.0] - 2026-12-31 — Super, keys with Ctrl, titles and cursors
+
+### Added
+
+- **The Super key does what Ctrl does.** Every key of the desktop answers both: Super+Tab, Super+Q, Super+F2 to F10. The ones with Ctrl stay as they are.
+- **Super+Up maximizes the window, and once more puts it back. Super+H puts it away.** Other desktops have them on these keys. They are Super's alone: Ctrl+Up and Ctrl+H mean something in programs.
+  Super with Left, Right or Down does nothing, because elsewhere those put a window on one half of the screen, and this desktop does not.
+- **A tap of Super opens the launcher, and another one shuts it.** A tap is the key pressed and let go with nothing between: another key, a click or the wheel makes it none, also a click that arrives in the
+  same frame as the release. Moving the mouse does not, nor does the last letter of what somebody typed fast. There is no time limit.
+- **On AGNOS Super needs agnos 1.59.2 and bhumi 1.5.3.** Before those the kernel had no code for the key and bhumi did not know it. An older desktop on that kernel sees nothing new.
+- **A program that asks gets every key with Ctrl that the desktop does not claim** ([contract](docs/architecture/001-setu-client-contract.md) § 3): Ctrl+L in a browser, Ctrl+D or Ctrl+W in a terminal. Each key then
+  says which of Ctrl, Shift, Alt and Super are held, so that a Shift that went down before the window had the keyboard is known. Ctrl with Tab, Q and F2 to F10 stays the desktop's. A program asks with
+  `SETU_SURF_CHORDS`, or with `CYL_CHORDS` in cylander.
+  ⚠ The keys reach the program, and what it does with them is its own. Ctrl+C, D, Z and L still do nothing in puka on AGNOS, because there is no signal from a key there and no end of input.
+- **A window shows its program's title**, behind the desktop's own name for the program: "voyager: Example Domain". The entry on the panel has it too, where there is room, and keeps one width, so that no
+  title moves the entry beside it. ⛔ No title can make a window look like another program's or like something of the desktop's: the name comes first and is never cut for the title, which is left out where there are not
+  three cells for it. What stands behind the colon is the program's, in any wording, " (gone)" too; a window whose program has gone shows no title and so no colon. Control characters, marks that turn the direction of a line round and characters that nobody can see do not get in, and no log line has a title in it.
+- **A program can have another pointer over its own content**: the text cursor, the hand, or none. Over its title bar, the panel and every other window it is the arrow, and it is the arrow again when the program ends.
+- **The desktop says what it can** to a program that asks (`SETU_CAPS`), so that none has to guess by a version: the keys with Ctrl, a title, and the pointer.
+- All four need a program built on setu 0.13.0, or on cylander 0.4.0. ⭐ One that asks for none of them is told nothing of them, and a new program on an older desktop is told nothing and sends nothing.
+
+### Changed
+
+- ⛔ **A key that is pressed while Super is held reaches no program** ([contract](docs/architecture/001-setu-client-contract.md) § 3). It came as a bare key: Super+C typed a c. The four keys of the
+  clipboard are a program's with Ctrl alone, not with Super and not with both. A key that was down before Super is the window's still, and so is its release.
+- ⚠ **Programs on AGNOS now get the press and the release of Super itself** (usages `0xE3` and `0xE7`), as they always did on Linux and as they get Ctrl's. They had never had one there.
+- bhumi 1.5.2 → 1.5.3 and setu 0.12.0 → 0.13.0.
+- The log line for a chord that does nothing is now `aethersafha: a chord claimed nothing and was swallowed, usage:`. It said "a Ctrl chord".
+
+### Fixed
+
+- **A program hears that the keyboard was away also when it has it back within the same frame.** It was told once a frame. A launcher that opened and shut in between, by Ctrl+F2 and Esc or by two taps of Super, was not
+  told at all, and a key that was let go meanwhile stayed down for the program: a letter went on repeating, or Ctrl was held until it was pressed again. Now it is told between two keys, in the order in which it happened.
+- Quitting with Ctrl+Q wrote the line for it into the log twice, and then one that said Enter. It is there once.
+
+### Tests
+
+The suites are 50 with 8,185 assertions, 692 more than at 0.19.9. 35 faults put in on purpose for the Super key and 64 for what came after it each make a test fail. Two suites are new. `tests/said.tcyr` makes a
+title of every scalar that Unicode has and asks the font, pixel by pixel, whether what comes out can be seen, and takes the captions of 60,000 titles of random bytes apart again. `tests/setu_said.tcyr` has setu's
+own client on real sockets: what it is told and when, every set of the eight modifier keys, and clients that say what they should not.
+
+`scripts/qemu-linux-input.sh` has two scenarios more, and all fourteen pass. `super`: both Super keys, Super+C and V, Up, H, Tab and Q, judged by what two programs print and by what is on the screen. `chords`:
+Ctrl+L, D, W and Ctrl+Shift+T as a program hears them, and its title and its pointer read off the screen with the font; and a letter that is let go while the launcher opens and shuts within one frame. On 0.19.9
+ten of the thirteen checks of the first fail (the thirteenth, on the log line, was not tried there) and twelve of the eighteen of the second; the rest say that the desktop did not crash and did what it always did. A program built on cylander 0.4.0 passes `chords`
+as well. Programs of 0.19.9, built on setu 0.12.0, pass `focus`, `clipboard` and `gone` on this desktop, and the new one opens and is used on a desktop of 0.19.9. In `gone` the client that leaves without a word
+closes its descriptor now: setu 0.13.0 says goodbye, and then the window goes too.
+
+On AGNOS 1.59.2 in QEMU `super-key-test.py`, `launcher-panel-test.py` and `leave-panel-test.py` pass with this desktop. A program on cylander, started from the
+launcher by its file, was told and shown the same there as on Linux. ⚠ No real keyboard has been tried, and no GPU has drawn another pointer than the arrow.
+
 ## [0.19.9] - 2026-12-31 — a program that ends takes its window along
 
 ### Added

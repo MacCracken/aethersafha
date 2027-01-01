@@ -7,13 +7,10 @@
 # separate from setu_server.cyr so the pure transport carries no compositor refs.
 # All fns `setu_srv_*` (the dispatch half).
 #
-# ⛔ TRANSPORT NOTE (2026-08-03): the agnos arm of the underlying transport — TCP on loopback —
-# is RETIRED on architectural grounds and moves to the agnos socket `anu` (agnos
-# docs/development/planning/ipc.md §9; revert inventory §10). setu's LINUX arm is NOT retired.
-# ⭐ This file is deliberately transport-agnostic: everything below operates on an
-# already-accepted `cfd` through `setu_srv_read_*` / `setu_srv_write_frame`, so the anu
-# migration should not touch the dispatch logic at all. Where a comment below names TCP
-# specifically (e.g. the TCP_RX_RING deadlock note), read it as a property of the OLD wire.
+# ⭐ This file is deliberately transport-agnostic: everything below operates on a connection that is
+# there already, an accepted AF_UNIX socket on Linux and a `#97` channel end on agnos. Where a comment
+# below names TCP (e.g. the TCP_RX_RING deadlock note), read it as a property of the OLD wire, which was
+# retired on 2026-08-03 (setu_server.cyr).
 
 # ⛔⛔ SURFACE GEOMETRY IS CLIENT INPUT, AND UNTIL 0.16.30 IT WAS TRUSTED. Both handshake paths checked
 # only `0 < h * stride <= the cap`, while every CPU-path frame re-reads `w * h * 4` bytes into that
@@ -397,7 +394,8 @@ enum SetuHsSt {
     HS_ST_CH      = 72;
     HS_ST_CSTRIDE = 80;
     HS_ST_CBUF    = 88;
-    HS_ST_SZ      = 96;
+    HS_ST_TITLE   = 96;    # a title that is coming, piece by piece (setu_title_take): SETU_T_SZ = 144 bytes
+    HS_ST_SZ      = 240;
 }
 
 # Zero a handshake scratch for a new client. -> it.
@@ -433,7 +431,7 @@ enum SetuHsAct {
 # nobody checked, and this shipped to iron wrong.
 #
 # ⛔⛔ THE AGNOS CHANNEL RING DROPS THE **OLDEST** RECORD WHEN IT IS FULL (`chan_queue`,
-# agnos kernel/core/syscall.cyr:4586 — 64 slots, `store64(&chan_r ..., rv + 1)` on overflow). A client
+# agnos kernel/core/syscall.cyr — 64 slots, `store64(&chan_r ..., rv + 1)` on overflow). A client
 # that presents every frame emits ATTACH+COMMIT per frame; the compositor's frame is far slower
 # (full-screen composite), so the client wraps the ring between two compositor reads and the read
 # cursor is YANKED FORWARD to an arbitrary point in the …A,C,A,C,A,C… stream. A machine that demanded
@@ -591,6 +589,45 @@ fn setu_clip_gone(fd): i64 {
 }
 
 # ============================================================================================
+# WHAT THIS DESKTOP CAN, AND THE KEYS WITH Ctrl — both only for a client that asks
+# ============================================================================================
+# @public — what a client is told that asks (SetuCap bits). ⛔ ONLY WHAT THIS FILE REALLY DOES: a client that reads a bit
+# here sends what belongs to it, or counts on getting it. So setu has no constant for it, and a new bit comes with its
+# code.
+fn ae_can(): i64 { return SETU_CAP_CHORDS | SETU_CAP_TITLE | SETU_CAP_CURSOR; }
+
+# CREATE_SURFACE's flags: does this window want the keys with Ctrl, and does its client want to hear what there is? That
+# goes ahead of the answer, so that a client knows it before it draws. ⛔ TO NOBODY WHO DID NOT ASK: an older client
+# takes a record that it does not know for the answer, and its window never opens. ⚠ Not in
+# `setu_srv_commit_from_create`, which reads an ATTACH next and nothing else: a client that is told nothing sends
+# nothing of it.
+fn setu_caps_flag(win, flags, cfd): i64 {
+    win_set_chords(win, 0);
+    # ⚠ The releases come with it, also where SETU_SURF_FULL_KEYS is missing. The wire's text promises that.
+    if ((flags & SETU_SURF_CHORDS) != 0) { win_set_chords(win, 1); win_set_keymode(win, 1); }
+    if ((flags & SETU_SURF_CAPS) == 0) { return 0; }
+    var m[80];
+    return setu_send_now(cfd, setu_caps_into(&m, win_id(win), ae_can()));
+}
+
+# A record with which a client says something of its window, from the row `st`. -> 1 when it was one, also one that is
+# passed over, else 0.
+# ⛔ ITS OWN WINDOW AND NO OTHER: the id in the record is compared before anything in it is kept. ⚠ What is wrong here is
+# no reason to disconnect anybody. It comes at any time: before there is a window, where it says nothing of anything,
+# and after the window was closed by hand, which the row still names and nobody else has (`win_recycle`).
+fn setu_said_take(st, m): i64 {
+    var kind = setu_msg_kind(m);
+    if ((kind != SETU_TITLE) && (kind != SETU_CURSOR)) { return 0; }
+    var win = load64(st + HS_ST_WIN);
+    if (win == 0) { return 1; }
+    if (setu_msg_arg(m, 0) != win_id(win)) { return 1; }
+    if (kind == SETU_CURSOR) { win_set_cursor(win, setu_msg_arg(m, 1)); return 1; }
+    var n = setu_title_take(st + HS_ST_TITLE, m);
+    if (n >= 0) { win_say(win, st + HS_ST_TITLE + SETU_T_TEXT, n); }
+    return 1;
+}
+
+# ============================================================================================
 # THE THEME (setu 0.11.0) — a program that follows the desktop is told which theme that shows
 # ============================================================================================
 # CREATE_SURFACE's flags: does this window follow the theme? Then it is told at once, ahead of the answer, so that its first
@@ -644,8 +681,9 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
     if (p < 0) { return 0 - 6; }
     setu_hs_consumed = 1;
     # ⛔ BEFORE THE STATE IS ASKED. The clipboard's messages are no part of the handshake, come at any time, and in state 3
-    # would read as HS_BAD, for which an accepted client is disconnected.
+    # would read as HS_BAD, for which an accepted client is disconnected. So is what a client says of its window.
     if (setu_clip_take(cfd, m) == 1) { return 0; }
+    if (setu_said_take(st, m) == 1) { return 0; }
     var state = load64(st + HS_ST_STATE);
     var act = setu_hs_action(state, setu_msg_kind(m));
     # ⚠ Its own surface and no other: a close that names another one is a record that is wrong here.
@@ -693,6 +731,7 @@ fn setu__hs_take(st, cfd, comp, title): i64 {
         var pmul = 0;
         if ((setu_msg_arg(m, 2) & SETU_SURF_PREMULTIPLIED) != 0) { pmul = 1; }
         win_set_premul(win, pmul);
+        setu_caps_flag(win, setu_msg_arg(m, 2), cfd);
         setu_clip_flag(win, setu_msg_arg(m, 2));
         setu_theme_flag(win, setu_msg_arg(m, 2), cfd);
         # ⚠ RECORDED BEFORE THE REPLY (0.17.6). A reply that cannot be written (-7: the client hung up after
@@ -975,11 +1014,13 @@ fn setu_srv_serve_accepted_at(cfd, comp, fb, dstx, dsty): i64 {
 # byte-identical to the pre-0.5.0 behaviour. No-op if the focused window has no
 # client (win_cfd == 0) or nothing is focused. keysym = the bhumi HID
 # usage. Returns 1 if a key was forwarded, else 0. This is the S->C leg of setu input.
-fn setu_srv_forward_key(comp, ev): i64 { return setu_srv_forward_key_ctrl(comp, ev, 0); }
+fn setu_srv_forward_key(comp, ev): i64 { return setu_srv_forward_key_held(comp, ev, 0); }
 
-# The same with whether Ctrl is held, which a key of the clipboard says in a window that asked for that (SETU_KEY_CTRL
-# beside SETU_KEY_DOWN). For every other key and window the argument changes nothing.
-fn setu_srv_forward_key_ctrl(comp, ev, ctrl): i64 {
+# The same with what is held: `bits` is the bitmap of the eight modifier keys (`route_mods`), and after the edge where
+# the key is one of them. A window with the chords (W_CHORDS) is told all of it with every key, its releases and the
+# modifier keys' own included. One with the clipboard is told of Ctrl, with that one's keys. ⛔ NOBODY ELSE GETS ANY OF
+# IT: an older client may compare the word with 1.
+fn setu_srv_forward_key_held(comp, ev, bits): i64 {
     var win = comp_focused_window(comp);
     if (win == 0) { return 0; }
     var cfd = win_cfd(win);
@@ -990,7 +1031,9 @@ fn setu_srv_forward_key_ctrl(comp, ev, ctrl): i64 {
     var usage = bhumi_key_usage(ev);
     var val = 0;                                         # press-only surface: mods stays 0
     if (win_keymode(win) == 1) { val = pressed; }        # FULL_KEYS: mods = make/break (1/0)
-    if (ctrl == 1) { if (win_takes_chord(win, usage) == 1) { val = val | SETU_KEY_CTRL; } }
+    var held = setu_key_held(bits);
+    if (win_chords(win) == 1) { val = val | held; }
+    elif (win_takes_chord(win, usage) == 1) { val = val | (held & SETU_KEY_CTRL); }
     ae_send(cfd, SETU_INPUT_KEY, win_id(win), usage, val, 0);
     return 1;
 }
@@ -1020,8 +1063,8 @@ fn setu_srv_notify_focus(comp, old_id, new_id): i64 {
     return 0;
 }
 
-# Once per frame: if focus has moved since `prev_id`, tell both clients. Returns the id now focused
-# (0 = none), which the caller passes back next frame; pass -1 the first time to force a notification.
+# Ahead of every event, and once per frame: if focus has moved since `prev_id`, tell both clients. Returns the id now
+# focused (0 = none), which the caller passes back the next time; pass -1 the first time to force a notification.
 # ⛔⛔ KEYED BY WINDOW ID, NOT STACK INDEX (0.16.30). The detector compared `comp_focused` indices, and
 # `comp_focus` raises what it focuses to `count - 1` — so after the first client a click or Ctrl+Tab
 # left the index where it was, and NO client was told its focus changed. When it did fire, the old

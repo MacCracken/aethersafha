@@ -341,8 +341,8 @@ fn comp__raise(c, i): i64 {
     return 0;
 }
 
-# comp_walk_step(c): Ctrl+Tab. Focus the window you were in before this one; pressed again while Ctrl is still held, the
-# one before that, and so on round (roadmap SH1). -> 1, or 0 when there is no window.
+# comp_walk_step(c): Ctrl+Tab or Super+Tab. Focus the window you were in before this one; pressed again while it is
+# still held, the one before that, and so on round (roadmap SH1). -> 1, or 0 when there is no window.
 #
 # ⭐ THE STACK IS THE HISTORY. Focusing raises, so the windows from the top down are the ones you were in, the last first.
 # Until 0.19.3 the key took the BOTTOM one, raised longest ago, and with three windows open two presses did not
@@ -386,7 +386,7 @@ fn comp_walk_step(c): i64 {
     return 1;
 }
 
-# Ctrl is up, or something else moved the focus: the window that has it is where you are now.
+# Ctrl and Super are both up, or something else moved the focus: the window that has it is where you are now.
 fn comp_walk_end(c): i64 {
     vec_truncate(load64(c + C_WALK), 0);
     vec_truncate(load64(c + C_WALK_MIN), 0);

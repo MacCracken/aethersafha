@@ -366,7 +366,7 @@ fn render_window_list(fb, comp, x1): i64 {
         }
         var ink = ae_bhumi(rupa_theme_ink(th));
         if (win_state(win) == WinState.WS_MINIMIZED) { ink = ae_bhumi(rupa_theme_mute(th)); }
-        var cells = wl_label(&label, win, wl_cells(w));
+        var cells = wl_label_said(&label, win, wl_cells(w));
         draw_text(fb, &label, x + (w - cells * FONT_ADV) / 2, panel_text_y(), ink);
         fill_rect(fb, x + w, 6, WL_LINE, PANEL_H - 12, ae_bhumi(rupa_theme_line(th)));
         i = i + 1;
@@ -427,6 +427,11 @@ fn panel_key(fw, shell, comp): i64 {
         h = panel_mix(h, win_gone(win) > 0);
         var t = win_title(win);
         if (t != 0) { while (load8(t) != 0) { h = panel_mix(h, load8(t)); t = t + 1; } }
+        h = panel_mix(h, win_talks(win));                 # how wide the entry is
+        if (win_says(win) == 1) {
+            t = win_said(win);
+            while (load8(t) != 0) { h = panel_mix(h, load8(t)); t = t + 1; }
+        }
         i = i + 1;
     }
     return h;

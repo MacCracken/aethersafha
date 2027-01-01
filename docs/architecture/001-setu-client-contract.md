@@ -1,6 +1,6 @@
 # 001 — What a setu client can count on from aethersafha
 
-> **As of 0.19.9**, read against agnos 1.58.3 and run on 1.59.1, with cyrius 6.7.24 and setu 0.12.0. Written because a client could not find
+> **As of 0.20.0**, which is built on setu 0.13.0, read against agnos 1.58.3 and run on 1.59.2, with cyrius 6.7.24. Written because a client could not find
 > this out anywhere but the source: thoth asked for it while planning its AGNOS window ([`../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md`](../development/issues/archived/2026-09-17-a-setu-client-outside-the-registry-cannot-start.md)).
 > Every row names the code that makes it true. **Where this page and the code disagree, the code is right and this
 > page is the bug.** The wire itself is setu's (`setu/src/proto.cyr`); this page is what the compositor does with it.
@@ -13,7 +13,7 @@ it with `#43` in the line form. The child finds its end in `AGNOS_CHAN`; `setu_c
 
 | way | what it does | where |
 |---|---|---|
-| **The launcher** | **Ctrl+F2** or a click on the mark in the corner opens it; typing narrows it, Up / Down / the wheel move, Enter or a click does the row, Esc or a click beside it goes back. Its programs, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`), `doom` (`/bin/doom`) and `settle` (`/bin/settle`), each **only when its file in `/bin` exists** (`doom` needs `/DOOM1.WAD` as well), then every other program that has **a `.desktop` file in `/usr/share/applications`**, by that file's name | the `lnch_register` block in `main()`; `prg_scan`, `src/programs.cyr` |
+| **The launcher** | **Ctrl+F2**, **a tap of Super** or a click on the mark in the corner opens it; typing narrows it, Up / Down / the wheel move, Enter or a click does the row, Esc, another tap of Super or a click beside it goes back. Its programs, in order: `puka` (`/bin/puka`), `crab` (`/bin/crab`), then `thoth` (`/bin/thoth gui`), `abacus` (`/bin/abacus`), `jalwa` (`/bin/jalwa gui`), `doom` (`/bin/doom`) and `settle` (`/bin/settle`), each **only when its file in `/bin` exists** (`doom` needs `/DOOM1.WAD` as well), then every other program that has **a `.desktop` file in `/usr/share/applications`**, by that file's name | the `lnch_register` block in `main()`; `prg_scan`, `src/programs.cyr` |
 | **`--spawn NAME`** (repeatable) | starts a registered app at boot, by its launcher name. No exit verdict — the desktop runs normally. An unknown name is logged and nothing starts | same block; `lnch_find` |
 | **`--clients`** | pre-spawns puka and crab and runs a bounded probe with an exit verdict. For harnesses; its shape is fixed | same block |
 
@@ -43,42 +43,82 @@ passed.
 
 ## 3. Keys
 
-**Delivery.** `SETU_INPUT_KEY(id, usage, mods)`, to the **focused** window's client only. `usage` is a USB HID
-Keyboard/Keypad-page (0x07) usage. By default a surface gets **presses only**, with `mods = 0`; a surface created
-with `SETU_SURF_FULL_KEYS` (CREATE_SURFACE flag `1`) gets presses (`mods = 1`) **and** releases (`mods = 0`).
+**Delivery.** `SETU_INPUT_KEY(id, usage, state)`, to the **focused** window's client only. `usage` is a USB HID
+Keyboard/Keypad-page (0x07) usage. Which events a window gets, and what `state` says, is settled by the flags of its
+CREATE_SURFACE (`setu_srv_forward_key_held`, `src/setu_dispatch.cyr`):
+
+| flag | events | `state` |
+|---|---|---|
+| none of these | presses only | 0 |
+| `SETU_SURF_FULL_KEYS` (`1`) | presses and releases | `SETU_KEY_DOWN` (`1`) for a press, 0 for a release |
+| that and `SETU_SURF_CLIPBOARD` (`4`, §3a) | the same, and Ctrl with C, X, V and A | the same, and `SETU_KEY_CTRL` (`2`) beside it on those four keys |
+| `SETU_SURF_CHORDS` (`16`) | the same, and **every key with Ctrl that the desktop does not claim** | the same, and **with every event what is held**: `SETU_KEY_CTRL` (`2`), `SETU_KEY_SHIFT` (`4`), `SETU_KEY_ALT` (`8`), `SETU_KEY_SUPER` (`16`) |
+
+`SETU_SURF_CHORDS` brings the releases with it, whether `SETU_SURF_FULL_KEYS` is set or not. ⛔ Test the bits and never the word for `1`. A window gets
+nothing of a flag that it did not set.
+
 `SETU_INPUT_FOCUS(id, 1)` says that a window has the keys and `(id, 0)` that it has not, also when it is the launcher or the
-Leave panel that has them. Without them a program shows no caret and no accent, and lets go of every key it holds: the releases go elsewhere.
-(`setu_srv_forward_key`, `src/setu_dispatch.cyr`.)
+Leave panel that has them. Without them a program shows no caret and no accent, and lets go of every key it holds: the releases go elsewhere. It is told in the order in which it
+happened, between two keys: a launcher that opens and shuts within one frame is a `0` and a `1` (since 0.20.0; before it nobody was told).
 
-**Claimed by the compositor — never delivered.** Every chrome key is a **Ctrl chord**
-(the table is `src/acts.cyr`):
+**Claimed by the compositor — never delivered.** Every chrome key is a **chord with Ctrl or Super**, whichever is
+held, or both (the table is `src/acts.cyr`). Through 0.19.9 it was Ctrl alone:
 
-| keys | does |
+| Ctrl or Super with | does |
 |---|---|
-| Ctrl+Q | ask what to do: quit the desktop, and on agnos restart the machine or power off. Once more: quit |
-| Ctrl+Tab | focus the window used before this one; again with Ctrl held, the one before that |
-| Ctrl+F2 | open the launcher; once more, start it over |
-| Ctrl+F3 | cycle the desktop theme |
-| Ctrl+F4 · Ctrl+F5 · Ctrl+F6 | close · maximize · minimize the focused window |
-| Ctrl+F7 … Ctrl+F10 | move the focused window ← → ↑ ↓ |
-| **any other key while Ctrl is held** | **swallowed**, press and release: the wire carries no modifier state, so a forwarded Ctrl+R would reach the client as a bare R. A key that was down before Ctrl is the window's, and so is its release. ⭐ Except Ctrl+C, X, V and A in a window that asked for the clipboard (0.18.6, §3a) |
+| Q | ask what to do: quit the desktop, and on agnos restart the machine or power off. Once more: quit |
+| Tab | focus the window used before this one; again with Ctrl or Super held, the one before that |
+| F2 | open the launcher; once more, start it over |
+| F3 | cycle the desktop theme |
+| F4 · F5 · F6 | close · maximize · minimize the focused window |
+| F7 … F10 | move the focused window ← → ↑ ↓ |
+| Up, with Super alone | maximize the focused window; once more, back to what it was |
+| H, with Super alone | minimize the focused window |
+| **a tap of Super**, pressed and let go with nothing between | open the launcher; once more, shut it. In the Leave panel it does nothing |
+| **any other key pressed while Super is held**, with Ctrl or without | **nobody's**, press and release, whatever a window asked for |
+| **any other key pressed while Ctrl is held** | **the window's, if it asked** (below). Else nobody's: it is not told that Ctrl is held, so a forwarded Ctrl+R would be a bare R to it |
 | every key, press and release, while the launcher or the Leave panel is open | the panel's own. So is every button press and the wheel; the release of a button that was down before still reaches its client |
+
+**Keys with Ctrl, for a window that asks.** Ctrl, and neither Super key beside it. Shift and Alt may be held as well, and the word
+says so (`route_chord_is_windows`, `src/route.cyr`).
+
+- With `SETU_SURF_CHORDS` (`setu_client_request_chords`; `CYL_CHORDS` in cylander) it is every key but the eleven of the table's first six
+  rows: Q, Tab and F2 to F10. Ctrl+Up and Ctrl+H are the window's: the desktop has those with Super alone. A desktop that gives them says
+  `SETU_CAP_CHORDS` (§3b); an older one passes the flag over, and there no such key comes.
+- With `SETU_SURF_CLIPBOARD` alone it is C, X, V and A (§3a).
+- ⚠ They reach a program, and what it makes of them is its own. puka on agnos refuses Ctrl+C, D, Z and L still: agnos has no signal from a
+  key, and no end of file on a channel short of closing it.
 
 **Delivered bare: everything else** — Esc, Tab, F1–F12, arrows, Enter, letters, digits.
 
 **Modifiers.** The eight modifier usages `0xE0`–`0xE7` (LCtrl LShift LAlt LGui RCtrl RShift RAlt RGui) are
-delivered as ordinary key events, Ctrl's own included. A FULL_KEYS client can track Shift, Alt and Gui from those
-edges; a press-only client sees only their presses. **Alt is never claimed**: Alt+X arrives as an Alt press, then
-an X. On agnos RCtrl arrives as `0xE0`, like LCtrl.
+delivered as ordinary key events, Ctrl's and Super's (Gui) own included. A FULL_KEYS client can track Shift, Alt and
+Super from those edges; a press-only client sees only their presses. **Alt is never claimed**: Alt+X arrives as an Alt
+press, then an X. On agnos RCtrl arrives as `0xE0`, like LCtrl.
 
-⚠ **Two boundaries.** Release Ctrl *before* the chorded key and that key's **release** is forwarded bare, so a
-FULL_KEYS client sees a release with no press. And a release goes to the window that has the keyboard **then**: where the focus
-moved while a key was down, the new window gets a release with no press, and the old one was told by `SETU_INPUT_FOCUS(id, 0)`
+**With the chords every event says what is held, and that counts more than the edges.** It is the state after the event, also on a
+modifier key's own: Shift's press says Shift, its release does not, unless the other one is still down. A window that got the keyboard while
+Shift was held never saw it go down, and on agnos a full channel can lose an edge; the next key says how it is. Left and right are not told
+apart, and Caps Lock is not in it. `SETU_KEY_SUPER` is only ever seen on a modifier key's own event and on the release of a key that was down
+before: no key that goes down with Super is delivered.
+
+**Super on agnos is new.** The kernel has sent it since agnos 1.59.2, and bhumi 1.5.3 reads it. On an older kernel, or under a
+desktop built on an older bhumi, no client ever gets `0xE3` or `0xE7` and Super does nothing. ⚠ So a client can now get two
+usages there that it never had; pass over a key you have no use for.
+
+**What a tap of Super looks like from a window.** The one that opens the launcher: a press, a release, then
+`SETU_INPUT_FOCUS(id, 0)`. The one that shuts it: neither of the two, only `SETU_INPUT_FOCUS(id, 1)`.
+
+**Releases.** A release is a window's when the press was, also while Ctrl or Super is held by then (since 0.19.9). While one of them is held, a key whose press
+reached nobody has a release that reaches nobody. ⚠ **Two boundaries.** Release Ctrl or Super *before* the chorded key and that key's **release** is
+forwarded bare, so a client that gets releases sees one with no press. And a release goes to the window that has the keyboard **then**: where
+the focus moved while a key was down, the new window gets a release with no press, and the old one was told by `SETU_INPUT_FOCUS(id, 0)`
 to let go. Every client shipped treats a stray release as a no-op.
 
-**Stability.** The claimed set changed twice: 0.16.25 put the window keys on Ctrl, 0.16.26 moved F2 and F3.
-No further change is planned, and any change will be marked ⛔ in `CHANGELOG.md`. (0.18.6 gave four chords to the clients that
-ask for them. For every other client the set is as it was.)
+**Stability.** The claimed set changed three times: 0.16.25 put the window keys on Ctrl, 0.16.26 moved F2 and F3, and
+0.20.0 gave Super what Ctrl has. ⛔ **With that one a key pressed while Super is held reaches no client**; it had
+arrived as a bare key. Any further change will be marked ⛔ in `CHANGELOG.md`. What clients get because they asked is no change of it: four
+chords with the clipboard (0.18.6), and the rest with `SETU_SURF_CHORDS` (0.20.0).
 
 **Pointer, briefly.** `SETU_INPUT_PTR_BTN` numbers buttons **1 = left, 2 = right, 3 = middle** — the kernel's bit
 order plus one, **not X11**. The wheel is its own kind (`SETU_INPUT_PTR_SCROLL`, 12). Focus, decorations and drags
@@ -95,9 +135,9 @@ theme the desktop shows, by its name in rupa: once ahead of the `SURFACE_CREATED
 its surface with `setu_client_open`, before it draws, has its first frame in that theme. The name may be one it does not know, and
 then its own colours are the better choice than none.
 
-- **Its four keys.** Ctrl with C, X, V and A is delivered to it, press and release, with `SETU_KEY_CTRL` (`2`) beside
-  `SETU_KEY_DOWN` (`1`) in `mods`: `3` is pressed, `2` let go. Test the bit and not for `1`. Every other chord is the
-  compositor's as before (`win_takes_chord`, `src/window.cyr`).
+- **Its four keys.** Ctrl, and Ctrl alone, with C, X, V and A is delivered to it, press and release, with `SETU_KEY_CTRL` (`2`) beside
+  `SETU_KEY_DOWN` (`1`) in `state`: `3` is pressed, `2` let go. Every other chord is nobody's unless it asked for those too
+  (`win_takes_chord`, `src/window.cyr`; §3).
 - **It is told what there is** by a `SETU_CLIP_OFFER` whenever it gets the keyboard, and at every change while it has it. A
   client that never hears one is on an older desktop, and there is no clipboard.
 - **Only the window with the keyboard** may copy or ask. From any other the messages are passed over without an answer. ⚠ A
@@ -106,6 +146,43 @@ then its own colours are the better choice than none.
 - **The desktop keeps the text**, UTF-8 of at most 65,536 bytes, after its client has gone. A client that ends right after a
   copy calls `takhti_finish` first.
 - Without the flag nothing is sent, and the three messages are passed over. It is no reason to disconnect a client.
+
+## 3b. What this desktop can, a title, and the pointer (0.20.0)
+
+**Ask first.** A client that was created with `SETU_SURF_CAPS` (CREATE_SURFACE flag `32`; `setu_client_request_caps`) is sent one
+`SETU_CAPS(id, can)` ahead of the `SURFACE_CREATED` that answers it, beside a `SETU_THEME` if it asked for that, in either order.
+`can` is `SETU_CAP_CHORDS` (`1`) | `SETU_CAP_TITLE` (`2`) | `SETU_CAP_CURSOR` (`4`), all three here (`ae_can`, `src/setu_dispatch.cyr`).
+⛔ A desktop without them passes the flag over and says nothing, and that is the answer. Send it neither of the two records below: each costs a
+frame there. setu's client does this by itself. **No client that did not ask is ever sent `SETU_CAPS`.**
+
+**A title.** `SETU_TITLE`, in pieces of 32 bytes (`setu_client_set_title`; `cyl_set_title` in cylander), at any time from `SURFACE_CREATED` on. Sent
+ahead of the first ATTACH the window opens with it. It is on the screen in the frame that reads its last piece.
+
+- ⛔ **It never stands alone.** The title bar reads `<name>: <title>`: "voyager: Example Domain", "puka 2: make". The name is the desktop's, the
+  launcher's on agnos and `setu-surface` on Linux, with its number, and the name is never cut for a title: where there is not enough room the title is, and with fewer than three cells for it there is none. So leave your own
+  name out of it. A title that is only that name, in whatever capitals, says nothing.
+- **It is made into one line.** At most 128 bytes, up to the first 0. Control characters, line ends and spaces of every width become one blank, none
+  of them at an end. The marks of direction, whatever nobody can see (joiners, fillers, U+FE0F, U+00AD) and an accent that is a character of its own
+  are left out. Bytes that are no UTF-8, and characters that the desktop's font does not have, are drawn as `�` (`win_said_clean`,
+  `src/window.cyr`; `rend_said_into`, `src/render.cyr`).
+- **The panel's list has it too,** behind the same name, where there is room for three cells of it. From its first title on an entry keeps a width of 24 cells,
+  whatever it says then, so that no title moves another entry.
+- **Nothing else has it.** The launcher, the Leave panel, the places, the accessibility tree and the log go by the name.
+- **It goes with its client.** A window that stays reads `<name> (gone)`, as if nothing had been said.
+- ⚠ On agnos a full channel drops the oldest record, so a piece can be missing. Then the title before it stays; half of one is never shown. setu's
+  client sends title and pointer once more whenever its window gets the keyboard.
+
+**The pointer.** `SETU_CURSOR(id, shape)` (`setu_client_set_cursor`, `cyl_set_cursor`): the arrow `0`, the text cursor `1`, the hand `2`, none `3`; any other
+number is the arrow (`route_cursor`, `src/route.cyr`).
+
+- **It counts over the window's own content and nowhere else.** Over the title bar, the grips, the panel, another window, while the launcher or the
+  Leave panel is open, and while a window is dragged, it is the arrow.
+- With the left button held since a press on the content the shape goes along wherever the pointer goes, but for none: hidden it is over the
+  content alone.
+- It ends with its client, so one that crashed with the pointer hidden gives it back.
+
+**Only for its own window.** Either record with another window's id changes nothing, like one that comes before there is a window, after it was closed by hand, or with
+a length or a place that cannot be. None of that is an error (§5).
 
 ## Pointer
 
@@ -158,7 +235,7 @@ A client's pixels live in a kernel shared-memory slot the **client** creates. se
 ## 5. What ends a client
 
 - **Any error disconnects a client at once, on Linux** (`ae_client_serve`, `src/setu_clients.cyr`). The errors:
-  - a record that is wrong where it comes;
+  - a record that is wrong where it comes (but never a title, a pointer or one of the clipboard's: §3a, §3b);
   - a CREATE_SURFACE or an ATTACH the size check refuses, or an ATTACH that names no buffer;
   - a COMMIT whose buffer cannot be read, because it is gone, too short or not a regular file (but a COMMIT of the buffer
     the window already shows, at the same size and stride, reads nothing and is no error: the window keeps its pixels);
@@ -244,5 +321,5 @@ frame:
   record is queued or its other end has gone. The stdlib's `fd_wait_ready(fd, 0, timeout_ms)` waits that way from cyrius
   6.7.22, and on Linux it already waited on the socket: 1 ready, 0 the time passed. On an older agnos kernel it answers −38,
   and there a client polls and calls `sys_pause`.
-- setu has no protocol version on the wire, and three pieces of wire work are pending: modifier state on key events,
-  damage rectangles on present, and a per-surface opt-in for pointer motion.
+- setu has no protocol version on the wire. A client asks what the desktop can instead (§3b), and a kind that an older end does not know is never sent
+  to it. Two pieces of wire work are pending: damage rectangles on present, and a per-surface opt-in for pointer motion.

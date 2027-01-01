@@ -1,0 +1,326 @@
+# aethersafha — what a program says of its window: a title, made into one line that can be shown.
+#
+# ⭐ A TITLE IS TEXT FROM ANY PROGRAM, so this suite is mostly what a program would do that is up to no good: control
+# characters, marks that turn the direction of a line round, marks that nobody sees, long gaps, and bytes that are no
+# text.
+# ⛔ THE ORACLES ARE OUTSIDE THE CODE. What is invisible is asked of the font, pixel by pixel, for every scalar there is;
+# and a caption made of random bytes is taken apart again here. Neither reads the lists in window.cyr.
+#
+# How the title comes over the wire, and whose it is, is tests/setu_said.tcyr's. The title bar is drawn in
+# tests/render.tcyr, and the panel's entries in tests/winlist.tcyr.
+include "lib/bhumi.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+
+var t_dst[24];                  # 192 bytes: more than a title, to see what is written behind it
+
+# `text` of `n` bytes, in a window that is called `name`, is `want`.
+fn t_clean(text, n, name, want): i64 {
+    memset(&t_dst, 0x5A, 192);
+    var got = win_said_clean(&t_dst, text, n, name);
+    if (streq(&t_dst, want) == 0) { println(&t_dst); }
+    assert_eq(streq(&t_dst, want), 1, want);
+    return assert_eq(got, strlen(want), "  and that many bytes");
+}
+fn t_say(text, want): i64 { return t_clean(text, strlen(text), "w", want); }
+
+fn t_cleaning(): i64 {
+    test_group("a title — one line, without what is no text");
+    t_say("Example Domain", "Example Domain");
+    t_say("Grüße — ½ Ünïcödé ✓", "Grüße — ½ Ünïcödé ✓");
+    t_say("", "");
+    t_say("  a\n\t b\r\n", "a b");
+    t_say("\x1b]0;owned\x07 x\x1b[31m", "]0;owned x [31m");
+    t_say("a\x7f\xc2\x85\xc2\x9b31mb", "a 31mb");
+    t_say("a\xe2\x80\xa8b\xe2\x80\xa9c", "a b c");
+    t_clean("ab\0cd", 5, "w", "ab");
+    t_clean("\0cd", 3, "w", "");
+    # Nothing but what is left out, and nothing but blanks.
+    t_say("\xe2\x80\xae\xe2\x80\x8b\xef\xbb\xbf", "");
+    t_say(" \n\t\xc2\xa0 ", "");
+
+    test_group("a title — the marks of direction and what nobody sees are left out");
+    t_say("a\xe2\x80\xaeb\xe2\x80\x8bc", "abc");                    # U+202E, U+200B
+    t_say("\xe2\x80\x8e\xe2\x80\x8fx\xe2\x80\xaa\xe2\x80\xac", "x");   # U+200E, 200F, 202A, 202C
+    t_say("\xe2\x81\xa6x\xe2\x81\xa9y\xd8\x9cz", "xyz");             # U+2066, 2069, and U+061C, the Arabic one
+    t_say("so\xc2\xadft", "soft");                                   # U+00AD
+    t_say("\xe2\x9a\xa0\xef\xb8\x8f!", "⚠!");                         # U+FE0F, which picks a drawing
+    t_say("x\xf3\xa0\x81\xa1\xf3\xa0\x80\xa0y", "xy");               # U+E0061, U+E0020: letters that are no letters
+    t_say("a\xe1\x85\x9f\xe3\x85\xa4\xef\xbe\xa0b", "ab");           # the fillers of Hangul
+    t_say("cafe\xcc\x81", "cafe");                                   # an accent that stands behind its letter
+
+    test_group("a title — spaces of every width are one blank");
+    t_say("a\xe3\x80\x80b", "a b");                                  # U+3000
+    t_say("a\xe3\x80\x80\xe3\x80\x80\xe3\x80\x80 \xe2\x80\x83b", "a b");
+    t_say("a\xe2\x80\xaf\xe2\x81\x9f\xe1\x9a\x80\xe2\xa0\x80b", "a b");   # U+202F, 205F, 1680, 2800
+    t_say("a\xe2\x80\x80\xe2\x80\x8ab", "a b");                      # U+2000, 200A
+
+    test_group("a title — what is no UTF-8 is the mark for that");
+    t_say("\xff\xff", "��");
+    t_say("a\xc0\xafb", "a��b");                                     # an overlong '/'
+    t_say("\xed\xa0\x80", "���");                                    # a surrogate
+    t_say("ok\xe2\x80", "ok�");                                      # cut in the middle
+    # ⛔ A lead byte at the end of what came must not take what lies behind it.
+    t_clean("x\xe2\x80\xa6", 2, "w", "x�");
+
+    test_group("a title — it ends at 128 bytes, and between two characters");
+    var big = alloc(400);
+    memset(big, 97, 400);
+    memset(&t_dst, 0x5A, 192);
+    assert_eq(win_said_clean(&t_dst, big, 400, "w"), 128, "of 400 letters 128");
+    assert_eq(load8(&t_dst + 128), 0, "  and the 0");
+    assert_eq(load8(&t_dst + 129), 0x5A, "  and nothing behind that");
+    memset(big, 0xFF, 400);
+    memset(&t_dst, 0x5A, 192);
+    assert_eq(win_said_clean(&t_dst, big, 128, "w"), 126, "128 bytes that are no text are 42 marks of three");
+    assert_eq(load8(&t_dst + 129), 0x5A, "  and nothing behind them");
+    memset(big, 97, 400);
+    memcpy(big + 127, "é", 2);
+    assert_eq(win_said_clean(&t_dst, big, 129, "w"), 127, "a letter of two bytes across the end is left out");
+    memset(big, 32, 400);
+    memcpy(big + 128, "xyz", 3);
+    assert_eq(win_said_clean(&t_dst, big, 200, "w"), 0, "what stands behind the 128th byte is not looked at");
+    assert_eq(win_said_clean(&t_dst, big, 0, "w"), 0, "no bytes are no title");
+    assert_eq(win_said_clean(&t_dst, big, 0 - 5, "w"), 0, "  nor are less than none");
+
+    test_group("a title — the window's own name says nothing");
+    t_clean("Voyager", 7, "Voyager", "");
+    t_clean("VOYAGER", 7, "voyager", "");
+    t_clean("  puka \n", 8, "puka", "");
+    t_clean("pu\xe2\x80\x8bka", 7, "puka", "");
+    t_clean("puka 2", 6, "puka", "puka 2");
+    t_clean("puk", 3, "puka", "puk");
+    t_clean("anything", 8, 0, "anything");
+    return t_clean("", 0, "", "");
+}
+
+# ---- every scalar there is ----------------------------------------------------------------------------------------
+# Lit pixels of the cell that draws `cp`.
+fn t_ink(cp): i64 {
+    var cell = ae_text_cell(cp);
+    var n = 0;
+    var row = 0;
+    while (row < FONT_H) { if (kashi_glyph_row(KASHI_FONT_VGA_8X16, cell, row) != 0) { n = n + 1; } row = row + 1; }
+    return n;
+}
+
+# ⭐ WHAT COMES OUT IS SEEN. Every scalar stands between two letters as a title, and what is drawn for it is a cell with
+# ink, or one space, or nothing at all.
+fn t_every(): i64 {
+    test_group("a title — no scalar of 1,114,112 is drawn as a cell with nothing in it");
+    ae_font_ensure();
+    var w = win_new(1, 0, 0, 200, 100, "w");
+    var s[8];
+    var out[AE_SAID_CAP_B];
+    var dark = 0;
+    var odd = 0;
+    var marks = 0;
+    var blanks = 0;
+    var gone = 0;
+    var itself = 0;
+    var cp = 0;
+    while (cp < 0x110000) {
+        store8(&s, 97);
+        var n = 1 + utf8_encode(&s + 1, cp);
+        store8(&s + n, 98);
+        win_say(w, &s, n + 1);
+        rend_said_into(&out, w);
+        var r = utf8_next(&out + 1);
+        var got = utf8_next_cp(r);
+        if (load8(&out) != 97) { odd = odd + 1; }
+        if ((got == 98) && (load8(&out + 2) == 0)) {
+            if (cp == 98) { itself = itself + 1; } else { gone = gone + 1; }
+        } elif (got == 32) {
+            blanks = blanks + 1;
+            if (streq(&out + 1, " b") == 0) { odd = odd + 1; }
+        } elif (cp != 0) {
+            if (t_ink(got) == 0) { dark = dark + 1; }
+            if (streq(&out + 1 + utf8_next_len(r), "b") == 0) { odd = odd + 1; }
+            if (got == cp) { itself = itself + 1; }
+            elif (got == 0xFFFD) { marks = marks + 1; }
+            else { odd = odd + 1; }
+        }
+        cp = cp + 1;
+    }
+    assert_eq(dark, 0, "none is a dark cell");
+    assert_eq(odd, 0, "  and none comes out as something else than itself, the mark, one space or nothing");
+    # What the loop saw, so that it cannot have been empty.
+    assert_gt(itself, 94 + 128, "ASCII, the code page and what kashi has besides draw themselves");
+    assert_eq(blanks, 32 + 34 + 1 + 11 + 2 + 2 + 2, "the control characters and the spaces are blanks");
+    assert_gt(gone, 4000, "and some thousands are left out");
+    return assert_eq(itself + blanks + gone + marks + 1, 0x110000, "every one of them was looked at");
+}
+
+# ---- random bytes -------------------------------------------------------------------------------------------------
+var t_seed = 20261231;
+fn t_rand(n): i64 {
+    t_seed = (t_seed * 1103515245 + 12345) & 0x7FFFFFFF;
+    return (t_seed >> 8) % n;
+}
+# One byte of a title by somebody who knows what hurts.
+fn t_byte(): i64 {
+    switch (t_rand(6)) {
+        case 0: return t_rand(256);
+        case 1: return t_rand(33);
+        case 2: return 0x80 + t_rand(64);
+        case 3: return 0xE0 + t_rand(32);
+        case 4: return 0x20 + t_rand(4);
+    }
+    return 97 + t_rand(26);
+}
+
+# What is wrong with `s`, which is to be text that can be shown: 0 for nothing.
+fn t_wrong(s): i64 {
+    var i = 0;
+    var last = 32;
+    loop {
+        var r = utf8_next(s + i);
+        if (utf8_next_len(r) == 0) { break; }
+        var cp = utf8_next_cp(r);
+        if (cp < 32) { return 1; }
+        if ((cp >= 0x7F) && (cp < 0xA0)) { return 1; }
+        # An ill-formed unit decodes to U+FFFD and is not its three bytes.
+        if ((cp == 0xFFFD) && (memeq(s + i, "�", 3) == 0)) { return 2; }
+        if ((cp == 32) && (last == 32)) { return 3; }
+        if ((cp >= 0x200B) && (cp <= 0x200F)) { return 4; }
+        if ((cp >= 0x202A) && (cp <= 0x202E)) { return 4; }
+        if ((cp >= 0x2066) && (cp <= 0x2069)) { return 4; }
+        last = cp;
+        i = i + utf8_next_len(r);
+    }
+    if ((i > 0) && (last == 32)) { return 5; }
+    return 0;
+}
+
+fn t_random(): i64 {
+    test_group("a title — 60,000 of random bytes");
+    var names: i64[4];
+    names[0] = "voyager"; names[1] = "setu-surface"; names[2] = "a: b"; names[3] = "";
+    var w = win_new(1, 0, 0, 200, 100, "voyager");
+    var after = win_new(2, 0, 0, 200, 100, "behind it");
+    var text = alloc(300);
+    var head[AE_NAME_CAP_B];
+    var cap[AE_CAPTION_CAP_B];
+    var cut[AE_TEXT_CAP_B];
+    var bare[AE_TEXT_CAP_B];
+    var bad_text = 0;
+    var bad_front = 0;
+    var bad_len = 0;
+    var bad_cut = 0;
+    var both = 0;
+    var alone = 0;
+    var said = 0;
+    var round = 0;
+    while (round < 60000) {
+        var n = t_rand(200);
+        var i = 0;
+        while (i < n) { store8(text + i, t_byte()); i = i + 1; }
+        win_set_title(w, names[round & 3]);
+        win_set_nth(w, 1 + t_rand(12));
+        var kept = win_say(w, text, n);
+        if ((kept > WIN_SAID_MOST) || (kept != strlen(win_said(w)))) { bad_len = bad_len + 1; }
+        if (t_wrong(win_said(w)) != 0) { bad_text = bad_text + 1; }
+        rend_name_into(&head, w);
+        rend_caption_into(&cap, w, 5000);
+        # ⛔ The desktop's words first, whole, and a colon between.
+        var h = strlen(&head);
+        if (memeq(&cap, &head, h) == 0) { bad_front = bad_front + 1; }
+        if (kept > 0) {
+            said = said + 1;
+            if (memeq(&cap + h, ": ", 2) == 0) { bad_front = bad_front + 1; }
+            if (t_wrong(&cap + h + 2) != 0) { bad_text = bad_text + 1; }
+        } elif (load8(&cap + h) != 0) { bad_front = bad_front + 1; }
+        if (strlen(&cap) >= AE_CAPTION_CAP_B) { bad_len = bad_len + 1; }
+        # ⛔ And in a box of any width they are what they are without a title: as whole, or cut in the same place. Where
+        # something stands behind them it is the colon and three cells at least.
+        var box = t_rand(700);
+        rend_title_caption(&bare, &head, box);
+        rend_caption_into(&cap, w, box);
+        rend_title_caption(&cut, &cap, box);
+        if (utf8_count(&cut) > 64) { bad_cut = bad_cut + 1; }
+        if (streq(&cut, &bare) == 1) { if (kept > 0) { alone = alone + 1; } }
+        else {
+            both = both + 1;
+            if (memeq(&cut, &head, h) == 0) { bad_cut = bad_cut + 1; }
+            if (memeq(&cut + h, ": ", 2) == 0) { bad_cut = bad_cut + 1; }
+            if (utf8_count(&cut + h + 2) < 1) { bad_cut = bad_cut + 1; }
+            if ((box + 1) / FONT_ADV < utf8_count(&head) + 5) { bad_cut = bad_cut + 1; }
+        }
+        round = round + 1;
+    }
+    assert_eq(bad_len, 0, "none is longer than 128 bytes");
+    assert_eq(bad_text, 0,
+      "  none holds a control character, a mark of direction, two blanks in a row or broken UTF-8");
+    assert_eq(bad_front, 0, "  every caption is the name and its number first, then a colon");
+    assert_eq(bad_cut, 0, "  and in a box of any width the program's words give way, all of them, before one of those");
+    assert_gt(both, 20000, "(most boxes had room for both)");
+    assert_gt(alone, 5000, "(and some had not)");
+    assert_gt(said, 50000, "(and nearly all of them said something)");
+    # A record of a window is a run of fields, and another one lies behind it on the heap.
+    assert_eq(win_id(after), 2, "the window behind it on the heap is as it was");
+    assert_eq(win_w(after), 200, "  ...all of it");
+    return assert_streq(win_title(after), "behind it", "  ...its name too");
+}
+
+# ---- what a window keeps ------------------------------------------------------------------------------------------
+fn t_keeps(): i64 {
+    test_group("a title — what a window keeps of it, and for how long");
+    var w = win_new(1, 0, 0, 200, 100, "voyager");
+    assert_eq(win_says(w), 0, "a new window says nothing");
+    assert_eq(win_talks(w), 0, "  and never has");
+    assert_streq(win_said(w), "", "  (the text is empty)");
+    assert_eq(win_say(w, "Voyager", 7), 0, "its own name is nothing said");
+    assert_eq(win_says(w) + win_talks(w), 0, "  and does not count as the first time");
+    assert_eq(win_say(w, "Example", 7), 7, "a title");
+    assert_eq(win_says(w), 1, "  is said");
+    assert_eq(win_talks(w), 1, "  and it has said something");
+    assert_streq(win_title(w), "voyager", "⛔ and its name is the desktop's as before");
+    var cap[AE_CAPTION_CAP_B];
+    assert_streq(rend_caption_into(&cap, w, 500), "voyager: Example", "the title bar has both");
+    win_say(w, "", 0);
+    assert_eq(win_says(w), 0, "taken away");
+    assert_eq(win_talks(w), 1, "  it has said something all the same");
+    assert_streq(rend_caption_into(&cap, w, 500), "voyager", "  and the title bar has the name alone");
+    # ⛔ A window that outlives its client has nothing to say but what the desktop says of it.
+    win_say(w, "Example", 7);
+    win_mark_gone(w);
+    assert_eq(win_says(w), 0, "its client has gone: what it said is not shown");
+    assert_streq(rend_caption_into(&cap, w, 500), "voyager", "  in no caption");
+    # The next client gets the record.
+    win_set_chords(w, 1);
+    win_set_cursor(w, CursorShape.CUR_NONE);
+    win_recycle(w);
+    var again = win_new(3, 0, 0, 200, 100, "crab");
+    assert_eq(again, w, "the next window gets the same record");
+    assert_eq(win_says(again) + win_talks(again), 0, "  and says nothing");
+    assert_streq(win_said(again), "", "  (not one letter is left)");
+    assert_eq(win_chords(again), 0, "  nor does it ask for chords");
+    assert_eq(win_cursor(again), CursorShape.CUR_ARROW, "  nor for another pointer");
+    # A cursor outside of the four
+    win_set_cursor(again, CursorShape.CUR_HAND);
+    assert_eq(win_cursor(again), CursorShape.CUR_HAND, "a shape is kept");
+    win_set_cursor(again, 4);
+    assert_eq(win_cursor(again), CursorShape.CUR_ARROW, "  a number behind them is the arrow");
+    win_set_cursor(again, 0 - 1);
+    return assert_eq(win_cursor(again), CursorShape.CUR_ARROW, "  and so is one before them");
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_cleaning();
+    t_every();
+    t_random();
+    t_keeps();
+    return assert_summary();
+}
+
+var ec = main();
+syscall(60, ec);

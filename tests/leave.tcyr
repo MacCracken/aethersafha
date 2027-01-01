@@ -195,7 +195,8 @@ fn t_hidden(): i64 {
     # Its window stands there and its client is gone: that window is not open, and the program runs.
     win_mark_gone(t_win(c, "thoth"));
     t_open_says(d, fb, 1, "Quit the desktop/Restart the machine/Power off/1 program runs with no open window./Enter: do it Esc: go back/");
-    t_win(c, "puka");
+    # ⛔ By the desktop's name for it, whatever it says of itself: this panel is the desktop's own.
+    win_say(t_win(c, "puka"), "Enter: power off", 16);
     t_open_says(d, fb, 1, "Quit the desktop/Restart the machine/Power off/This program will close:/puka/Enter: do it Esc: go back/");
     t_open_says(d, fb, 3, "Quit the desktop/Restart the machine/Power off/These 3 programs will close:/puka/and 2 with no open window/Enter: do it Esc: go back/");
     # On Linux a client that connected by itself is in no table.
@@ -242,6 +243,20 @@ fn t_keys(): i64 {
     assert_eq(lv_key(HidUsage.HID_Q, 1, 1), 1, "Ctrl+Q again");
     assert_eq(lv_is_going(), 1, "  goes");
     assert_eq(lv_chosen(), LvAct.LV_QUIT, "  and that is quit");
+    # Super+Q, and both: the same.
+    var held = ChromeMod.CM_SUPER;
+    while (held <= 3) {
+        lv_open(HidUsage.HID_Q);
+        assert_eq(lv_key(HidUsage.HID_Q, 1, held), 0, "Super+Q held goes on");
+        lv_key(HidUsage.HID_Q, 0, held);
+        assert_eq(lv_key(HidUsage.HID_Q, 1, held), 1, "  and once more quits");
+        assert_eq(lv_is_going(), 1, "  too");
+        lv_key(HidUsage.HID_Q, 0, held);
+        held = held + 1;
+    }
+    lv_open(0);
+    assert_eq(lv_key(HidUsage.HID_UP, 1, ChromeMod.CM_SUPER), 0, "Super+Up goes up in it, as Ctrl+Up does");
+    assert_eq(lv_sel, 2, "  one row");
 
     lv_open(0);
     assert_eq(lv_is_going(), 0, "opened anew, nothing is chosen");

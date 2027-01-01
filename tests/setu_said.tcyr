@@ -1,0 +1,463 @@
+# aethersafha — what a desktop can, the keys with Ctrl, a title and another pointer, through the real dispatch.
+#
+# ⭐ THE CLIENTS ARE setu'S OWN END over real sockets. What each of them is sent, in its order, is the oracle for the
+# first half, and for the second what stands in the window that the record was about, and in the ones it was not.
+# ⛔ THE RECORDS COME FROM ANY PROGRAM. Half of this suite is clients that say what they should not: another one's
+# window, pieces that do not belong together, lengths that are none. Each must change nothing, and be no reason to
+# disconnect.
+#
+# Stdlib + [deps.*] auto-included via cyrius.cyml.
+include "lib/bhumi.cyr"
+include "src/frametime.cyr"
+include "src/geom.cyr"
+include "src/window.cyr"
+include "src/compositor.cyr"
+include "src/theme.cyr"
+include "src/cursor.cyr"
+include "src/render.cyr"
+include "src/gpu.cyr"
+include "src/wallpaper.cyr"
+include "src/input.cyr"
+include "src/route.cyr"
+include "src/setu_server.cyr"
+include "src/setu_dispatch.cyr"
+include "src/setu_clients.cyr"
+
+var sd_now = 1000;
+var sd_comp = 0;
+var sd_c: i64[6];              # the clients: connection, row in the compositor's table
+var sd_row: i64[6];
+var sd_key = 0;                # the last key a client got, and its state; -1 = none since the last look
+var sd_state = 0;
+
+fn sd_frame() {
+    sd_now = sd_now + 16;
+    setu_clip_frame(sd_comp, sd_now);
+    setu_theme_frame(sd_comp);
+    ae_clients_poll();
+    var i = 0;
+    while (i < chan_n) {
+        var id = ae_client_serve(sd_comp, i, 10, 40, sd_now);
+        if (id > 0) { ae_client_focus_new(sd_comp, id); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Client `i` connects and asks for a surface with `flags`. -> the kinds of what it is sent until its SURFACE_CREATED, in
+# their order, two digits each: 170216 is SETU_CAPS, SETU_SURFACE_CREATED and SETU_THEME.
+fn sd_ask(i, flags): i64 {
+    var fds[8];
+    if (sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds) != 0) { return 0 - 1; }
+    fd_set_nonblocking(load32(&fds));
+    sd_row[i] = ae_client_accept(load32(&fds), sd_now, 60000);
+    var c = alloc(SETU_C_SZ);
+    memset(c, 0, SETU_C_SZ);
+    var fd = load32(&fds + 4);
+    store64(c + SETU_C_FD, fd);
+    store64(c + SETU_C_FLAGS, flags);
+    sd_c[i] = c;
+    setu_send(fd, setu_create_surface(64, 32, flags));
+    sd_frame();
+    var m = setu_msg_new();
+    var seen = 0;
+    while (setu_poll_input(fd, m) == 1) {
+        seen = seen * 100 + setu_msg_kind(m);
+        if (setu_msg_kind(m) == SETU_CAPS) {
+            store64(c + SETU_C_CAN, setu_msg_arg(m, 1));
+            store64(c + SETU_C_TITLE_S, 0);
+        }
+        if (setu_msg_kind(m) == SETU_SURFACE_CREATED) { store64(c + SETU_C_SID, setu_msg_arg(m, 0)); }
+    }
+    return seen;
+}
+fn sd_draw(i): i64 {
+    var c = sd_c[i];
+    var id = setu_client_sid(c);
+    var buf = setu_buf_create(64 * 32 * 4);
+    store64(c + SETU_C_BUFID, buf);
+    setu_buf_write(buf, alloc(64 * 32 * 4), 64 * 32 * 4);
+    setu_send(setu_client_fd(c), setu_attach_buf(id, 64, 32, 256, 1, buf));
+    setu_send(setu_client_fd(c), setu_commit(id));
+    sd_frame();
+    return id;
+}
+fn sd_open(i, flags): i64 { sd_ask(i, flags); return sd_draw(i); }
+fn sd_win(i): i64 { return load64(load64(&chan_st + sd_row[i] * 8) + HS_ST_WIN); }
+fn sd_lives(i): i64 { return load64(&chan_dead + sd_row[i] * 8) == 0; }
+fn sd_fd(i): i64 { return setu_client_fd(sd_c[i]); }
+
+# A key as the frame loop takes it: routed, and sent on where the router says that it is a window's. -> what client `i`
+# was told of it, a SetuKeyState word, or -1 when it was told nothing.
+fn sd_press(i, usage, down): i64 {
+    var ev = bhumi_key_event(down, usage);
+    if (route_key(sd_comp, ev) != RouteAct.RA_CHORD) { setu_srv_forward_key_held(sd_comp, ev, route_mods()); }
+    var m[80];
+    var state = 0 - 1;
+    while (setu_poll_input(sd_fd(i), &m) == 1) {
+        if ((setu_msg_kind(&m) == SETU_INPUT_KEY) && (setu_msg_arg(&m, 1) == usage)) { state = setu_msg_arg(&m, 2); }
+    }
+    return state;
+}
+
+# One piece of a title, with every field as the caller likes it.
+fn sd_piece(i, id, serial, bytes, at, title): i64 {
+    var m[80];
+    setu_title_into(&m, id, serial, bytes, 0, title + at);
+    setu_msg_set_arg(&m, 1, (serial << 32) | (bytes << 16) | at);
+    return setu_send_now(sd_fd(i), &m);
+}
+# A whole one, without piece `lose`. -> nothing.
+fn sd_title(i, id, serial, title, lose): i64 {
+    var n = strlen(title);
+    var at = 0;
+    loop {
+        if (at != lose) { sd_piece(i, id, serial, n, at, title); }
+        at = at + 32;
+        if (at >= n) { break; }
+    }
+    return sd_frame();
+}
+
+# ---- what it can --------------------------------------------------------------------------------------------------
+fn t_caps(): i64 {
+    test_group("setu said — what the desktop can is told to who asks, ahead of the answer");
+    assert_eq(SETU_CAPS, 17, "(the numbers that are read here: CAPS is 17, THEME 16, SURFACE_CREATED 3)");
+    assert_eq(SETU_SURFACE_CREATED * 100 + SETU_THEME, 316, "  ...");
+    assert_eq(sd_ask(0, 0), 3, "a client that asks for nothing reads SURFACE_CREATED, and nothing ahead of it");
+    assert_eq(sd_ask(1, SETU_SURF_FULL_KEYS | SETU_SURF_CLIPBOARD), 3,
+      "  nor does one that asks for what there was before");
+    assert_eq(sd_ask(2, SETU_SURF_CAPS), 1703, "one that asks reads SETU_CAPS first");
+    assert_eq(load64(sd_c[2] + SETU_C_CAN), SETU_CAP_CHORDS | SETU_CAP_TITLE | SETU_CAP_CURSOR, "  with what there is");
+    assert_eq(load64(sd_c[2] + SETU_C_CAN), ae_can(), "  which is one word in one place");
+    assert_eq(setu_client_can(sd_c[2], SETU_CAP_TITLE), 1, "  and setu's client reads it so");
+    assert_eq(sd_ask(3, SETU_SURF_CAPS | SETU_SURF_THEME), 171603, "with the theme both come, and then the answer");
+    assert_eq(sd_ask(4, SETU_SURF_CHORDS), 3, "the chords alone ask for no word about them");
+    assert_eq(win_chords(sd_win(4)), 1, "  and are given");
+    assert_eq(win_keymode(sd_win(4)), 1, "  with the releases, which were not asked for in so many words");
+    assert_eq(win_chords(sd_win(0)) + win_chords(sd_win(1)) + win_chords(sd_win(2)), 0, "nobody else has them");
+    assert_eq(win_keymode(sd_win(2)), 0, "  nor the releases");
+    var i = 0;
+    while (i < 5) { sys_close(sd_fd(i)); i = i + 1; }
+    sd_frame();
+    sd_frame();
+
+    # ⛔ The probes' path reads an ATTACH next and nothing else, so it says nothing either.
+    var fds[8];
+    sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds);
+    var fd = load32(&fds + 4);
+    var buf = setu_buf_create(64 * 32 * 4);
+    setu_buf_write(buf, alloc(64 * 32 * 4), 64 * 32 * 4);
+    setu_send(fd, setu_create_surface(64, 32, SETU_SURF_CAPS | SETU_SURF_CHORDS));
+    setu_send(fd, setu_attach_buf(1, 64, 32, 256, 1, buf));
+    setu_send(fd, setu_commit(1));
+    var out4[32];
+    assert_eq(setu_srv_recv_committed(load32(&fds), sd_comp, &out4), 64 * 32 * 4,
+      "a client of the probes' path is served");
+    var m[80];
+    assert_eq(setu_poll_input(fd, &m), 1, "  and is sent one record");
+    assert_eq(setu_msg_kind(&m), SETU_SURFACE_CREATED, "  the answer");
+    assert_eq(setu_poll_input(fd, &m), 0, "  and no other");
+    comp_close_window(sd_comp, win_id(load64(&out4)));
+    sys_close(fd);
+    return sys_close(load32(&fds));
+}
+
+# ---- the keys -----------------------------------------------------------------------------------------------------
+fn t_keys(): i64 {
+    test_group("setu said — a window with the chords: every key says what is held");
+    sd_open(0, SETU_SURF_FULL_KEYS);
+    sd_open(1, SETU_SURF_CHORDS | SETU_SURF_CAPS);
+    assert_eq(comp_focused_id(sd_comp), setu_client_sid(sd_c[1]), "(it has the keyboard)");
+    assert_eq(sd_press(1, 0x17, 1), SETU_KEY_DOWN, "a bare key: down, and nothing held");
+    assert_eq(sd_press(1, 0x17, 0), 0, "  and up");
+    assert_eq(sd_press(1, 0xE1, 1), SETU_KEY_DOWN | SETU_KEY_SHIFT, "Shift's own press says Shift: the state after it");
+    assert_eq(sd_press(1, 0xE0, 1), SETU_KEY_DOWN | SETU_KEY_SHIFT | SETU_KEY_CTRL, "  then Ctrl's");
+    assert_eq(sd_press(1, 0x17, 1), SETU_KEY_DOWN | SETU_KEY_CTRL | SETU_KEY_SHIFT, "Ctrl+Shift+T");
+    assert_eq(sd_press(1, 0x17, 0), SETU_KEY_CTRL | SETU_KEY_SHIFT, "  its release says it as well");
+    assert_eq(sd_press(1, 0xE6, 1), SETU_KEY_DOWN | SETU_KEY_CTRL | SETU_KEY_SHIFT | SETU_KEY_ALT, "AltGr is Alt");
+    assert_eq(sd_press(1, 0xE6, 0), SETU_KEY_CTRL | SETU_KEY_SHIFT, "  and let go it is not held");
+    assert_eq(sd_press(1, HidUsage.HID_F5, 1), 0 - 1, "⛔ Ctrl+F5 is the desktop's: not a word of it");
+    assert_eq(sd_press(1, HidUsage.HID_F5, 0), 0 - 1, "  nor of its release");
+    assert_eq(sd_press(1, 0xE1, 0), SETU_KEY_CTRL, "Shift up");
+    assert_eq(sd_press(1, 0x0F, 1), SETU_KEY_DOWN | SETU_KEY_CTRL, "Ctrl+L");
+    assert_eq(sd_press(1, 0xE0, 0), 0, "  Ctrl up first");
+    assert_eq(sd_press(1, 0x0F, 0), 0, "  then L");
+    assert_eq(sd_press(1, 0xE3, 1), SETU_KEY_DOWN | SETU_KEY_SUPER, "Super's own press");
+    assert_eq(sd_press(1, 0x1B, 1), 0 - 1, "⛔ and no key with it");
+    assert_eq(sd_press(1, 0x1B, 0), 0 - 1, "  nor its release");
+    assert_eq(sd_press(1, 0xE3, 0), 0, "  Super up");
+
+    # ⭐ EVERY SET OF THE EIGHT KEYS, against a table of single ones that is written down here.
+    var each: i64[8];
+    each[0] = 2; each[1] = 4; each[2] = 8; each[3] = 16; each[4] = 2; each[5] = 4; each[6] = 8; each[7] = 16;
+    var bad = 0;
+    var bits = 0;
+    var m[80];
+    while (bits < 256) {
+        var want = 1;
+        var k = 0;
+        while (k < 8) { if (((bits >> k) & 1) == 1) { want = want | each[k]; } k = k + 1; }
+        setu_srv_forward_key_held(sd_comp, bhumi_key_event(1, 0x04), bits);
+        if (setu_poll_input(sd_fd(1), &m) != 1) { bad = bad + 1; }
+        if (setu_msg_arg(&m, 2) != want) { bad = bad + 1; }
+        bits = bits + 1;
+    }
+    assert_eq(bad, 0, "all 256 sets of the eight modifier keys");
+
+    # ⛔ Bits 4, 8 and 16 reach nobody who did not ask: an older client compares the word with 1.
+    test_group("setu said — a window without them gets what it always got");
+    comp_focus(sd_comp, comp_find_by_id(sd_comp, setu_client_sid(sd_c[0])));
+    assert_eq(sd_press(0, 0xE1, 1), 1, "Shift's own press is 1");
+    assert_eq(sd_press(0, 0x04, 1), 1, "a letter with Shift is 1");
+    assert_eq(sd_press(0, 0x04, 0), 0, "  and 0");
+    assert_eq(sd_press(0, 0xE0, 1), 1, "Ctrl's press is 1");
+    assert_eq(sd_press(0, 0x0F, 1), 0 - 1, "Ctrl+L is not for it");
+    assert_eq(sd_press(0, 0x06, 1), 0 - 1, "  nor is Ctrl+C: it did not ask for the clipboard");
+    sd_press(0, 0x0F, 0);
+    sd_press(0, 0x06, 0);
+    assert_eq(sd_press(0, 0xE0, 0), 0, "Ctrl's release is 0");
+
+    test_group("setu said — the keyboard comes to a window while Shift is held");
+    comp_focus(sd_comp, comp_find_by_id(sd_comp, setu_client_sid(sd_c[1])));
+    assert_eq(sd_press(1, 0x04, 1), SETU_KEY_DOWN | SETU_KEY_SHIFT,
+      "⛔ it never saw Shift go down, and the letter says it");
+    assert_eq(sd_press(1, 0x04, 0), SETU_KEY_SHIFT, "  going up too");
+    assert_eq(sd_press(1, 0xE1, 0), 0, "  and Shift's release says that it is over");
+    sys_close(sd_fd(0));
+    sys_close(sd_fd(1));
+    sd_frame();
+    sd_frame();
+    # Their windows stay, marked. Without them the next one of that name is the first again.
+    while (comp_count(sd_comp) > 0) { comp_close_window(sd_comp, win_id(comp_get(sd_comp, 0))); }
+    return 0;
+}
+
+# ---- a title ------------------------------------------------------------------------------------------------------
+fn t_says(i, want, what): i64 {
+    if (streq(win_said(sd_win(i)), want) == 0) { println(win_said(sd_win(i))); }
+    return assert_eq(streq(win_said(sd_win(i)), want), 1, what);
+}
+
+fn t_titles(): i64 {
+    var long = "GitHub - MacCracken/cyrius: a sovereign systems language, and some more words behind it";
+    test_group("setu said — a title that was set before the window is there opens with it");
+    sd_ask(0, SETU_SURF_CAPS);
+    setu_client_set_title(sd_c[0], "Example Domain", 14);
+    setu_client_set_cursor(sd_c[0], SETU_CURSOR_HAND);
+    assert_eq(load64(sd_c[0] + SETU_C_OWED), 0, "setu's client has sent both");
+    assert_eq(win_says(sd_win(0)), 0, "  (nothing has been read yet)");
+    var id = sd_draw(0);
+    assert_eq(comp_focused_id(sd_comp), id, "the window is there");
+    t_says(0, "Example Domain", "  with its title");
+    assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_HAND, "  and its pointer");
+    assert_streq(win_title(sd_win(0)), "setu-surface", "⛔ and its name is the desktop's");
+    var cap = alloc(AE_CAPTION_CAP_B);
+    assert_streq(rend_caption_into(cap, sd_win(0), 500), "setu-surface: Example Domain", "  so it reads");
+    setu_client_set_title(sd_c[0], long, strlen(long));
+    sd_frame();
+    t_says(0, long, "another one of 88 bytes, in three pieces");
+    setu_client_set_title(sd_c[0], "", 0);
+    sd_frame();
+    t_says(0, "", "and none");
+    assert_eq(win_talks(sd_win(0)), 1, "  it has said something all the same");
+
+    test_group("setu said — a title of which a piece is missing is none, and never one made of two");
+    sd_open(1, SETU_SURF_CAPS);
+    var id1 = setu_client_sid(sd_c[1]);
+    sd_title(1, id1, 1, "the one before", 0 - 1);
+    t_says(1, "the one before", "one of a single piece");
+    sd_title(1, id1, 2, long, 0);
+    t_says(1, "the one before", "the first piece lost: nothing");
+    sd_title(1, id1, 3, long, 32);
+    t_says(1, "the one before", "the second: nothing");
+    sd_title(1, id1, 4, long, 64);
+    t_says(1, "the one before", "the last: nothing");
+    sd_piece(1, id1, 5, strlen(long), 64, long);
+    sd_frame();
+    t_says(1, "the one before", "  nor does the end of another finish it");
+    sd_title(1, id1, 6, long, 0 - 1);
+    t_says(1, long, "the next one that is whole is there");
+
+    test_group("setu said — lengths and places that are none");
+    sd_piece(1, id1, 7, 60000, 0, long);
+    sd_piece(1, id1, 7, 129, 0, long);
+    sd_piece(1, id1, 8, 128, 7, long);
+    sd_piece(1, id1, 9, 128, 96, long);
+    sd_piece(1, id1, 9, 128, 65504, long);
+    var m[80];
+    setu_title_into(&m, id1, 1, 32, 0, long);
+    setu_msg_set_arg(&m, 1, 0 - 1);
+    setu_send_now(sd_fd(1), &m);
+    sd_frame();
+    t_says(1, long, "60,000 bytes, 129, a place in the middle of a piece, one behind the end, all bits set: nothing");
+    assert_eq(sd_lives(1), 1, "  and no reason to disconnect anybody");
+    # Every place and length of a small grid, by somebody who tries them all. What lies behind the scratch is its guard.
+    var st = setu_hs_st_new();
+    var guard = alloc(64);
+    memset(guard, 0x5A, 64);
+    store64(st + HS_ST_WIN, sd_win(1));
+    var key = 1;
+    var bytes = 0;
+    while (bytes <= 200) {
+        var at = 0;
+        while (at <= 224) {
+            setu_title_into(&m, id1, key, 32, 0, long);
+            setu_msg_set_arg(&m, 1, (key << 32) | (bytes << 16) | at);
+            setu_said_take(st, &m);
+            setu_msg_set_arg(&m, 1, (key << 32) | (bytes << 16) | (at + 32));
+            setu_said_take(st, &m);
+            key = key + 1;
+            at = at + 16;
+        }
+        bytes = bytes + 1;
+    }
+    # And one that is as long as a title may be, which fills the record to its last byte.
+    assert_eq(HS_ST_TITLE + SETU_T_SZ, HS_ST_SZ, "  the record of a title is the last thing in a row's scratch");
+    var full = alloc(130);
+    memset(full, 120, 128);
+    var part = 0;
+    while (part < 128) {
+        setu_title_into(&m, id1, key, 128, part, full);
+        setu_said_take(st, &m);
+        part = part + 32;
+    }
+    assert_eq(strlen(win_said(sd_win(1))), 128, "  one of 128 bytes is whole");
+    win_say(sd_win(1), long, strlen(long));
+    var hit = 0;
+    var g = 0;
+    while (g < 64) { if (load8(guard + g) != 0x5A) { hit = hit + 1; } g = g + 1; }
+    assert_eq(hit, 0, "  201 lengths at 15 places: not a byte behind the record");
+    assert_eq(load64(st + HS_ST_WIN), sd_win(1), "  nor one ahead of it");
+
+    # ⛔ ONE PROGRAM CANNOT SPEAK FOR ANOTHER ONE'S WINDOW.
+    test_group("setu said — only its own window");
+    sd_title(1, id1, 1, "mine", 0 - 1);
+    sd_title(1, id, 2, "not mine", 0 - 1);
+    setu_send_now(sd_fd(1), setu_cursor_into(&m, id, SETU_CURSOR_NONE));
+    sd_frame();
+    t_says(0, "", "another one's id in a title changes nothing there");
+    t_says(1, "mine", "  nor here");
+    assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_HAND, "  and another one's pointer stays as it was");
+    assert_eq(win_cursor(sd_win(1)), CursorShape.CUR_ARROW, "  and so does its own");
+    assert_eq(sd_lives(0) + sd_lives(1), 2, "  and both clients are there");
+    # A piece for another window in the middle of a title for this one is not a part of it.
+    sd_piece(1, id1, 3, strlen(long), 0, long);
+    sd_piece(1, id, 3, strlen(long), 32, long);
+    sd_piece(1, id1, 3, strlen(long), 64, long);
+    sd_frame();
+    t_says(1, "mine", "  nor does a piece that names another window fill a gap");
+
+    test_group("setu said — at a time when there is no window");
+    var fds[8];
+    sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds);
+    fd_set_nonblocking(load32(&fds));
+    sd_row[2] = ae_client_accept(load32(&fds), sd_now, 60000);
+    var c = alloc(SETU_C_SZ);
+    memset(c, 0, SETU_C_SZ);
+    store64(c + SETU_C_FD, load32(&fds + 4));
+    sd_c[2] = c;
+    sd_title(2, 0, 1, "too early", 0 - 1);
+    setu_send_now(sd_fd(2), setu_cursor_into(&m, 0, SETU_CURSOR_NONE));
+    sd_frame();
+    assert_eq(sd_lives(2), 1, "a title ahead of CREATE_SURFACE is passed over");
+    setu_send(sd_fd(2), setu_create_surface(64, 32, 0));
+    sd_frame();
+    assert_eq(setu_poll_input(sd_fd(2), &m), 1, "  and the surface is made");
+    store64(c + SETU_C_SID, setu_msg_arg(&m, 0));
+    t_says(2, "", "  without it");
+    assert_eq(win_cursor(sd_win(2)), CursorShape.CUR_ARROW, "  and with the arrow");
+    var id2 = sd_draw(2);
+    sd_title(2, id2, 1, "here", 0 - 1);
+    var was = sd_win(2);
+    comp_close_window(sd_comp, id2);
+    sd_title(2, id2, 2, "closed by hand", 0 - 1);
+    assert_eq(sd_lives(2), 1, "a title for a window that was closed by hand is passed over as well");
+    assert_eq(comp_find_by_id(sd_comp, id2), 0 - 1, "  and brings nothing back");
+    assert_eq(sd_win(2), was, "  (its row names the record still, so nobody else has it)");
+    sys_close(sd_fd(2));
+    sd_frame();
+    sd_frame();
+    assert_eq(win_gone(was), WinPool.WIN_POOLED, "  until the client is gone");
+
+    test_group("setu said — a program that says it over and over");
+    var h0 = alloc_used();
+    var k = 0;
+    while (k < 2000) {
+        sd_piece(1, id1, k + 1, 5, 0, "one a");
+        sd_piece(1, id1, k + 1, 5, 0, "one b");
+        sd_frame();
+        k = k + 1;
+    }
+    assert_eq(alloc_used() - h0, 0, "4,000 titles in 2,000 frames: 0 B");
+    t_says(1, "one b", "  and the last one stands");
+    # A frame takes 64 records from a client, and the rest wait for the next one. Nobody else waits with them.
+    k = 0;
+    while (k < 150) { sd_piece(1, id1, k + 1, 5, 0, "x y z"); k = k + 1; }
+    setu_client_set_title(sd_c[0], "the other one", 13);
+    sd_frame();
+    t_says(0, "the other one", "a flood of 150 holds up nobody");
+    sd_frame();
+    sd_frame();
+    t_says(1, "x y z", "  and is through after three frames");
+    assert_eq(sd_lives(1), 1, "  which is no error");
+
+    # What goes from the desktop to a client only is wrong the other way round, as any such record is.
+    test_group("setu said — SETU_CAPS from a client");
+    setu_send_now(sd_fd(1), setu_caps_into(&m, id1, 7));
+    sd_frame();
+    assert_eq(sd_lives(1), 0, "it is disconnected for that");
+
+    test_group("setu said — what it said goes with it");
+    assert_eq(win_says(sd_win(0)), 1, "a client that says something");
+    was = sd_win(0);
+    sys_close(sd_fd(0));
+    sd_frame();
+    sd_frame();
+    assert_eq(win_gone(was) > 0, 1, "  ends without a word");
+    assert_eq(win_says(was), 0, "  and its window says nothing any more");
+    return assert_neq(comp_find_by_id(sd_comp, win_id(was)), 0 - 1, "  (it is there, with its mark)");
+}
+
+# ---- the pointer --------------------------------------------------------------------------------------------------
+fn t_cursor(): i64 {
+    test_group("setu said — the pointer");
+    assert_eq(CursorShape.CUR_ARROW, SETU_CURSOR_ARROW, "the numbers are setu's: the arrow");
+    assert_eq(CursorShape.CUR_TEXT, SETU_CURSOR_TEXT, "  the text cursor");
+    assert_eq(CursorShape.CUR_HAND, SETU_CURSOR_HAND, "  the hand");
+    assert_eq(CursorShape.CUR_NONE, SETU_CURSOR_NONE, "  none");
+    assert_eq(WinSaid.WIN_SAID_MOST, SETU_TITLE_MOST, "  and so is the length of a title");
+    var id = sd_open(0, SETU_SURF_CAPS);
+    assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_ARROW, "a window that says nothing has the arrow");
+    var s = 3;
+    while (s >= 0) {
+        setu_client_set_cursor(sd_c[0], s);
+        sd_frame();
+        assert_eq(win_cursor(sd_win(0)), s, "  it gets the one it asks for");
+        s = s - 1;
+    }
+    setu_client_set_cursor(sd_c[0], SETU_CURSOR_NONE);
+    sd_frame();
+    var m[80];
+    setu_send_now(sd_fd(0), setu_cursor_into(&m, id, 1 << 40));
+    sd_frame();
+    assert_eq(win_cursor(sd_win(0)), CursorShape.CUR_ARROW, "  and for a number that is none the arrow");
+    assert_eq(sd_lives(0), 1, "  which is no error");
+    sys_close(sd_fd(0));
+    sd_frame();
+    return sd_frame();
+}
+
+fn main() {
+    alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    sd_comp = comp_new();
+    t_caps();
+    t_keys();
+    t_titles();
+    t_cursor();
+    #endif
+    return assert_summary();
+}
+var exit_code = main();
+sys_exit_group(exit_code);

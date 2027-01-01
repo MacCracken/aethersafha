@@ -16,6 +16,7 @@ include "src/input.cyr"
 include "src/route.cyr"
 include "src/shell.cyr"
 include "src/shell_render.cyr"
+include "tests/read_text.cyr"
 
 var T_W = 1280;
 var T_H = 600;
@@ -133,6 +134,123 @@ fn t_labels(): i64 {
     bhumi_fb_clear(fb, 0);
     render_title(fb, w1, ink);
     return assert_eq(memeq(bhumi_fb_pixels(fb), bhumi_fb_pixels(pb), bhumi_fb_size(fb)), 0, "and the first one's is not");
+}
+
+# ---- what a program says of its window ----------------------------------------------------------------------------
+fn t_said_is(win, cells, want): i64 {
+    var l[AE_NAME_CAP_B];
+    var n = wl_label_said(&l, win, cells);
+    assert_streq(&l, want, want);
+    return assert_eq(n, utf8_count(want), want);
+}
+fn t_say(win, s): i64 { return win_say(win, s, strlen(s)); }
+
+fn t_said(): i64 {
+    test_group("the list — what a program says of its window stands behind the desktop's name for it");
+    var c = comp_new();
+    var a = comp_create_window(c, 10, 40, 200, 100, "voyager");
+    t_said_is(a, 64, "voyager");
+    t_say(a, "Example Domain");
+    t_said_is(a, 64, "voyager: Example Domain");
+    t_said_is(a, 23, "voyager: Example Domain");
+    t_said_is(a, 22, "voyager: Example Doma…");
+    # ⛔ The program's words give way first, and all of them, before one letter of the name.
+    t_said_is(a, 12, "voyager: Ex…");
+    t_said_is(a, 11, "voyager");
+    t_said_is(a, 7, "voyager");
+    t_said_is(a, 6, "voyag…");
+    win_set_nth(a, 2);
+    t_said_is(a, 24, "voyager 2: Example Doma…");
+    win_minimize(a);
+    t_said_is(a, 24, "[voyager 2: Example Do…]");
+    t_said_is(a, 64, "[voyager 2: Example Domain]");
+    t_said_is(a, 14, "[voyager 2]");
+    win_unminimize(a);
+    t_say(a, "puka (gone)");
+    t_said_is(a, 64, "voyager 2: puka (gone)");
+    t_say(a, "ab");
+    t_said_is(a, 13, "voyager 2");
+    t_said_is(a, 14, "voyager 2: ab");
+    var g[AE_NAME_CAP_B];
+    win_mark_gone(a);
+    t_said_is(a, 64, "voyager 2 (gone)");
+    # The launcher, the Leave panel and the places go by the name.
+    var b = comp_create_window(c, 10, 40, 200, 100, "crab");
+    t_say(b, "Documents");
+    t_label_is(b, 64, "crab");
+    assert_streq(rend_name_into(&g, b), "crab", "its name is its name");
+    # No label is longer than a run of text may be, whatever is said.
+    var long[129];
+    memset(&long, 98, 128);
+    store8(&long + 128, 0);
+    t_say(b, &long);
+    assert_eq(wl_label_said(&g, b, 1000), AE_TEXT_CHARS, "128 letters are cut to a run's length");
+    assert_streq(&g + utf8_offset(&g, AE_TEXT_CHARS - 2), "b…", "  and say so");
+    t_say(b, "日本語");
+    t_said_is(b, 24, "crab: ���");
+
+    # ⛔ AN ENTRY IS AS WIDE WHATEVER ITS PROGRAM SAYS. A page that loads must not move the entry somebody is about to
+    # click.
+    test_group("the list — no title moves an entry");
+    var d = comp_new();
+    var w1 = comp_create_window(d, 10, 40, 200, 100, "crab");
+    var w2 = comp_create_window(d, 10, 40, 200, 100, "voyager");
+    comp_create_window(d, 10, 40, 200, 100, "puka");
+    wl_layout(d, 46, 1200);
+    var x2 = wl_x(2);
+    assert_eq(wl_w(1), 7 * FONT_ADV + 2 * WL_PAD, "before it says anything an entry is as wide as its name");
+    t_say(w2, "voyager");
+    wl_layout(d, 46, 1200);
+    assert_eq(wl_x(2), x2, "its own name is nothing said");
+    t_say(w2, "A");
+    wl_layout(d, 46, 1200);
+    x2 = wl_x(2);
+    assert_eq(wl_w(1), WL_SAID_CELLS * FONT_ADV + 2 * WL_PAD, "the first title makes room for one");
+    var moved = 0;
+    var say: i64[6];
+    say[0] = "A title of some letters"; say[1] = &long; say[2] = ""; say[3] = "voyager"; say[4] = " \n "; say[5] = "x";
+    var i = 0;
+    while (i < 6) {
+        t_say(w2, say[i]);
+        wl_layout(d, 46, 1200);
+        if (wl_x(2) != x2) { moved = moved + 1; }
+        i = i + 1;
+    }
+    assert_eq(moved, 0, "⛔ after that none does: a long one, none, its own name, blanks");
+    t_say(w2, "");
+    win_mark_gone(w2);
+    wl_layout(d, 46, 1200);
+    assert_eq(wl_x(2), x2, "  nor its client's end");
+    # ⭐ AND IT IS ON THE PANEL: read back off its pixels, entry by entry.
+    var e = comp_new();
+    var v1 = comp_create_window(e, 10, 40, 200, 100, "crab");
+    var v2 = comp_create_window(e, 10, 40, 200, 100, "voyager");
+    t_say(v2, "A page (gone)");
+    var pfb = bhumi_fb_new(T_W, 40);
+    render_shell_panel(pfb, shell_new(), e);
+    var line[200];
+    rt_line(&line, pfb, wl_x(0), wl_x(0) + wl_w(0), panel_text_y());
+    assert_streq(&line, "crab", "the panel reads");
+    rt_line(&line, pfb, wl_x(1), wl_x(1) + wl_w(1), panel_text_y());
+    assert_streq(&line, "voyager: A page (gone)", "  what the program says behind its name");
+    assert_eq(win_says(v1), 0, "  (and nothing of one that says nothing)");
+    # A name that is longer keeps its own width, and a crowded panel shares as it always did.
+    var w4 = comp_create_window(d, 10, 40, 200, 100, "a very long name indeed, longer");
+    t_say(w4, "B");
+    wl_layout(d, 46, 2000);
+    assert_eq(wl_w(3), 31 * FONT_ADV + 2 * WL_PAD, "a longer name is whole, and has no room for more");
+    t_say(w1, "C");
+    wl_layout(d, 46, 400);
+    assert_eq(wl_x(3) + wl_w(3) <= 400, 1, "four of them on a narrow panel are on it");
+    var k = 0;
+    var cut = 0;
+    while (k < wl_count()) {
+        var l[AE_NAME_CAP_B];
+        var n = wl_label_said(&l, vec_get(comp_order(d), k), wl_cells(wl_w(k)));
+        if (wl_pad(wl_w(k)) + n * FONT_ADV > wl_w(k)) { cut = cut + 1; }
+        k = k + 1;
+    }
+    return assert_eq(cut, 0, "  and each label ends inside its entry");
 }
 
 # ---- where the entries are ----------------------------------------------------------------------------------------
@@ -371,6 +489,23 @@ fn t_walk(): i64 {
     t_tab(c);
     assert_eq(comp_focused_id(c), d, "round to the start");
     t_key(c, 0xE4, 0);
+    # Super+Tab is the same walk.
+    t_key(c, 0xE3, 1);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "Super+Tab: the one before this");
+    t_tab(c);
+    assert_eq(comp_focused_id(c), b, "  held and pressed again, the one before that");
+    t_key(c, 0xE0, 1);
+    t_key(c, 0xE3, 0);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), d, "⛔ Ctrl took over and Super is up: it goes on, round to the start");
+    t_tab(c);
+    assert_eq(comp_focused_id(c), a, "  and on");
+    t_key(c, 0xE0, 0);
+    t_key(c, 0xE7, 1);
+    t_tab(c);
+    assert_eq(comp_focused_id(c), d, "both up, the next one starts anew: back to where you were");
+    t_key(c, 0xE7, 0);
 
     # A window that was put away is passed and stays put away; stopping there brings it back.
     comp_focus(c, comp_find_by_id(c, a));
@@ -549,6 +684,24 @@ fn t_picture(): i64 {
     t_pic(sh, c, "it has a number");
     win_set_title(b, "crub");
     t_pic(sh, c, "it has another title");
+    # What a program says: the picture follows it, and only a change of it.
+    t_say(a, "Example");
+    t_pic(sh, c, "its program says something");
+    t_say(a, "Exbmple");
+    t_pic(sh, c, "  one letter of it is another");
+    t_say(a, " Exbmple ");
+    assert_eq(panel_refresh(T_W, sh, c), 0, "  the same again draws nothing");
+    t_say(a, "");
+    t_pic(sh, c, "  it says nothing");
+    t_say(a, "Example");
+    panel_refresh(T_W, sh, c);
+    win_mark_gone(a);
+    t_pic(sh, c, "  its client goes, and that with it");
+    store64(a + W_GONE, 0);
+    t_say(a, "");
+    panel_refresh(T_W, sh, c);
+    store64(a + W_TALKS, 0);
+    t_pic(sh, c, "  the entry of one that never said anything is narrower");
     comp_close_window(c, win_id(b));
     t_pic(sh, c, "it closes");
     # ⛔ The same to look at, and not the same window: the click has to find the one that is there.
@@ -694,6 +847,7 @@ fn main(): i64 {
     kashi_font_init();
     ae_theme_select(0);
     t_labels();
+    t_said();
     t_places();
     t_random();
     t_walk();

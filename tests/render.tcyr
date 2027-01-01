@@ -1310,6 +1310,158 @@ fn t_gone_is_r(title, bw, want): i64 {
     return streq(cap, want);
 }
 
+# A title bar with what a program says of its window. ⭐ The oracles are the run of cells that a GPU frame queues, and
+# the pixels of a CPU frame.
+fn t_say_r(w, s): i64 { return win_say(w, s, strlen(s)); }
+
+# ⛔ AT EVERY WIDTH A PROGRAM CAN ASK FOR: what stands in the title bar of a window without a title stands there with one
+# as well. With less, the first window of a program and its second one read the same.
+fn t_said_widths_r(fb): i64 {
+    var names: i64[3];
+    names[0] = "voyager"; names[1] = "setu-surface";
+    names[2] = "a name of sixty cells, which leaves no room for a title here";
+    var says: i64[3];
+    says[0] = "x"; says[1] = "abc"; says[2] = "Example Domain";
+    var bare = alloc(AE_TEXT_CHARS * 2);
+    var full = alloc(AE_NAME_CAP_B);
+    var lost = 0;
+    var odd = 0;
+    var whole = 0;
+    var titled = 0;
+    var round = 0;
+    while (round < 27) {
+        var w = win_new(93, 20, 10, 200, 60, names[round % 3]);
+        win_set_nth(w, 1 + (round / 9) * 6);                  # none, 7 and 13
+        rend_name_into(full, w);
+        var l = utf8_count(full);
+        var nw = 1;
+        while (nw <= 720) {
+            win_resize(w, nw, 60);
+            t_say_r(w, "");
+            t_title_q_r(fb, w);
+            var n = ae_text_run_len(0);
+            memcpy(bare, ae_text_run_ptr(0), n * 2);
+            var is_whole = t_run_is_str_r(0, full);
+            whole = whole + is_whole;
+            t_say_r(w, says[(round / 3) % 3]);
+            t_title_q_r(fb, w);
+            if ((ae_text_run_len(0) < n) || (memeq(ae_text_run_ptr(0), bare, n * 2) == 0)) { lost = lost + 1; }
+            elif (ae_text_run_len(0) > n) {
+                # Something stands behind it: then the name is whole, and a colon and a letter at least come next.
+                titled = titled + 1;
+                if ((is_whole == 0) || (ae_text_run_len(0) < l + 3)) { odd = odd + 1; }
+                if ((t_run_cell_r(0, l) != 58) || (t_run_cell_r(0, l + 1) != 32)) { odd = odd + 1; }
+                if (t_run_cell_r(0, l + 2) == t_ell_cell_r()) { odd = odd + 1; }
+            }
+            nw = nw + 1;
+        }
+        round = round + 1;
+    }
+    assert_eq(lost, 0, "27 windows at 720 widths: no title takes a letter of the name or its number");
+    assert_eq(odd, 0, "  and where one is shown, it is behind the whole name and begins with a letter of its own");
+    assert_gt(whole, 9000, "(the name was whole at many of them)");
+    return assert_gt(titled, 6000, "(and had a title behind it at many)");
+}
+
+fn t_grp_said_r(): i64 {
+    test_group("render — the title bar says what the desktop calls it, and then what its program says");
+    ae_gpu_frame_ok = 1;
+    ae_text_gpu_ok = 1;
+    ae_chrome_gpu_ok = 1;
+    var fb = bhumi_fb_new(900, 200);
+    var w = win_new(90, 20, 10, 600, 60, "voyager");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager"), 1, "a program that says nothing: its name");
+    t_say_r(w, "Example Domain");
+    assert_eq(t_title_q_r(fb, w), 1, "one that does: still ONE run");
+    assert_eq(t_run_is_str_r(0, "voyager: Example Domain"), 1, "  the name, a colon, and that");
+    win_set_nth(w, 2);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager 2: Example Domain"), 1, "  the number belongs to the name");
+    t_say_r(w, "");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager 2"), 1, "  and with the title taken away it is as it was");
+    win_set_nth(w, 1);
+
+    # ⛔ WHAT A PROGRAM MAY SAY, AND THAT IT HELPS IT NOTHING.
+    t_say_r(w, "puka (gone)");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager: puka (gone)"), 1, "a program that says it is a puka whose client has gone");
+    t_say_r(w, "\xe2\x80\xae\x08\x08\x08\x08\x08\x08\x08\x08\x08crab\n");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager: crab"), 1, "  one that turns the line round and goes back over the name");
+    t_say_r(w, "日本 Ж");
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager: �� �"), 1, "  letters that the font does not have are seen, not blanks");
+    assert_eq(ae_text_cell(0x65E5), 0, "  (it has none for this one)");
+
+    # Its client goes: byte for byte the caption of a window that never said anything.
+    var plain = win_new(91, 20, 10, 600, 60, "voyager");
+    var fa = bhumi_fb_new(900, 200);
+    var fc = bhumi_fb_new(900, 200);
+    win_mark_gone(w);
+    win_mark_gone(plain);
+    t_title_q_r(fb, w);
+    assert_eq(t_run_is_str_r(0, "voyager (gone)"), 1, "its client goes, and what it said goes too");
+    ae_gpu_frame_ok = 0;
+    render_window(fa, plain, 1);
+    render_window(fc, w, 1);
+    assert_eq(t_fb_diff_r(fa, fc), 0, "  pixel for pixel as if it had never said a word");
+    ae_gpu_frame_ok = 1;
+
+    # A title bar that is too narrow cuts what the program says, leaves it out, and cuts the name last.
+    var n = win_new(92, 20, 10, 240, 60, "voyager");         # box 160 px = 17 cells
+    t_say_r(n, "Example Domain");
+    t_title_q_r(fb, n);
+    assert_eq(t_run_is_str_r(0, "voyager: Example…"), 1, "17 cells");
+    win_resize(n, 188, 60);                                   # box 108 px = 12 cells
+    t_title_q_r(fb, n);
+    assert_eq(t_run_is_str_r(0, "voyager: Ex…"), 1, "12 cells: two letters of it and the '…'");
+    win_resize(n, 187, 60);
+    t_title_q_r(fb, n);
+    assert_eq(t_run_is_str_r(0, "voyager"), 1, "one pixel less: the name alone");
+    win_resize(n, 143, 60);                                   # box 63 px = 7 cells
+    t_title_q_r(fb, n);
+    assert_eq(t_run_is_str_r(0, "voyager"), 1, "⛔ 7 cells, which the name fills: not one letter of it is lost");
+    win_resize(n, WIN_MIN_W, 60);                             # box 40 px = 4 cells
+    t_title_q_r(fb, n);
+    assert_eq(t_run_is_str_r(0, "voy…"), 1, "4 cells: the name as far as it goes");
+    t_said_widths_r(fb);
+    # ⛔ No run is longer than the queue takes, or a GPU frame would show no caption at all.
+    var long = alloc(129);
+    memset(long, 98, 128);
+    store8(long + 128, 0);
+    win_resize(n, 880, 60);
+    t_say_r(n, long);
+    assert_eq(t_title_q_r(fb, n), 1, "128 letters in a wide window: one run");
+    assert_eq(ae_text_run_len(0), AE_TEXT_CHARS, "  of 64 cells");
+    assert_eq(t_run_prefix_r(0, "voyager: bbb", 12), 1, "  from the name on");
+    assert_eq(t_run_cell_r(0, AE_TEXT_CHARS - 1), t_ell_cell_r(), "  and '…' at the end");
+
+    # Both kinds of frame, pixel for pixel.
+    var cgc = bhumi_fb_new(900, 60);
+    var cgg = bhumi_fb_new(900, 60);
+    var lit = alloc(8);
+    win_resize(n, 400, 60);
+    t_say_r(n, "Grüße — ½ ✓ 日");
+    assert_eq(t_cap_cpu_gpu_diff_r(cgc, cgg, n, lit), 0, "a CPU frame and a GPU frame draw the same caption");
+    assert_eq(t_gt_r(load64(lit), 100), 1, "  (and it has ink)");
+    # Any title at any width leaves the buttons alone.
+    ae_gpu_frame_ok = 0;
+    win_move(n, 0, 10);
+    var under = 0;
+    var nw = 1;
+    while (nw <= 400) {
+        win_resize(n, nw, 60);
+        if (t_cap_in_buttons_r(cgc, n) != 0) { under = under + 1; }
+        nw = nw + 1;
+    }
+    assert_eq(under, 0, "at every width up to 400 px no ink of it is among the buttons");
+    ae_text_reset();
+    ae_rect_reset();
+    return 0;
+}
+
 # 1 when the UTF-8 string `s` ends in the bytes of `tail`.
 fn t_ends_r(s, tail): i64 {
     var d = strlen(s) - strlen(tail);
@@ -1450,6 +1602,108 @@ fn t_grp_gone_win_r(): i64 {
     ae_text_reset();
     ae_rect_reset();
     return 0;
+}
+
+# The rect of `d` is (x, y, w, h).
+fn t_dmg_is_r(d, x, y, w, h, what): i64 {
+    var ok = rend_dmg_valid(d) & (rend_dmg_x(d) == x) & (rend_dmg_y(d) == y);
+    ok = ok & (rend_dmg_w(d) == w) & (rend_dmg_h(d) == h);
+    if (ok == 0) {
+        println_int(rend_dmg_x(d));
+        println_int(rend_dmg_y(d));
+        println_int(rend_dmg_w(d));
+        println_int(rend_dmg_h(d));
+    }
+    return assert_eq(ok, 1, what);
+}
+# One frame of the cursor: its damage into `d`, and then it is drawn.
+fn t_cur_frame_r(fb, d): i64 {
+    rend_dmg_clear(d);
+    rend_cursor_damage(d);
+    return render_cursor(fb);
+}
+
+fn t_grp_cursor_shape_r(): i64 {
+    test_group("render — another pointer: its damage, and where it is drawn");
+    ae_gpu_frame_ok = 0;
+    var fb = bhumi_fb_new(64, 64);
+    var d = rend_dmg_new();
+    cursor_set(CursorShape.CUR_ARROW);
+    input_ptr_set(30, 30);
+    rend_cursor_unmark();
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 30, 30, 10, 20, "the first one drawn damages its own rect alone");
+    # ⛔ A CHANGE OF SHAPE WITHOUT MOTION. The old rect has the OLD size.
+    cursor_set(CursorShape.CUR_HAND);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 26, 29, 14, 21, "a hand in the arrow's place: both rects, each at its own size");
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  and the next frame nothing");
+    cursor_set(CursorShape.CUR_TEXT);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 26, 22, 12, 24, "a text cursor in the hand's");
+    input_ptr_set(0, 0);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 0 - 3, 0 - 8, 37, 46, "in the corner its bitmap begins off the screen, at a negative place");
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "  ⛔ which is known for a place that was drawn: nothing the next frame");
+    # Hidden
+    cursor_set(CursorShape.CUR_NONE);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 0 - 3, 0 - 8, 7, 16, "hidden: what stood there, and no new rect");
+    input_ptr_set(40, 40);
+    t_cur_frame_r(fb, d);
+    assert_eq(rend_dmg_valid(d), 0, "hidden and moving: nothing");
+    cursor_set(CursorShape.CUR_ARROW);
+    t_cur_frame_r(fb, d);
+    t_dmg_is_r(d, 40, 40, 10, 20, "back again: its own rect, and not where it was last seen");
+
+    # ⭐ THE PIXEL UNDER THE POINTER IS THE HOTSPOT'S, whatever the shape. ⚠ The background is a colour of its own: an
+    # untouched framebuffer is black, and so is the outline.
+    var ground = bhumi_xrgb(9, 9, 9);
+    var shape = 0;
+    while (shape <= 3) {
+        cursor_set(shape);
+        bhumi_fb_clear(fb, ground);
+        render_cursor(fb);
+        var off = 0;
+        var y = 0;
+        while (y < 64) {
+            var x = 0;
+            while (x < 64) {
+                var want = ground;
+                var bx = x - 40 + cursor_hot_x();
+                var by = y - 40 + cursor_hot_y();
+                if (cursor_outline_at(bx, by) == 1) { want = bhumi_xrgb(0, 0, 0); }
+                if (cursor_fill_at(bx, by) == 1) { want = bhumi_xrgb(255, 255, 255); }
+                if (bhumi_fb_get(fb, x, y) != want) { off = off + 1; }
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        assert_eq(off, 0, "the shape stands with its hotspot on the pointer");
+        assert_eq(bhumi_fb_get(fb, 40, 40) != ground, shape != CursorShape.CUR_NONE,
+          "  and the pixel there is drawn, or none is");
+        shape = shape + 1;
+    }
+
+    # A GPU frame queues the bitmap's corner, and nothing for none.
+    ae_gpu_frame_ok = 1;
+    ae_text_gpu_ok = 1;
+    ae_cursor_gpu_ok = 1;
+    cursor_set(CursorShape.CUR_HAND);
+    render_cursor(fb);
+    assert_eq(ae_cursor_q_pending(), 1, "a GPU frame queues it");
+    assert_eq(ae_cursor_q_x(), 36, "  at the pointer less the hotspot");
+    assert_eq(ae_cursor_q_y(), 39, "  in both directions");
+    cursor_set(CursorShape.CUR_NONE);
+    render_cursor(fb);
+    assert_eq(ae_cursor_q_pending(), 0, "none is not queued, nor is the one of the frame before left there");
+    ae_cursor_q_clear();
+    ae_gpu_frame_ok = 0;
+    cursor_set(CursorShape.CUR_ARROW);
+    input_ptr_set(0, 0);
+    return rend_cursor_mark_drawn(0, 0);
 }
 
 fn t_grp_gone_cap_r(): i64 {
@@ -3098,6 +3352,8 @@ fn main() {
     ae_rect_reset();
     t_grp_gone_win_r();
     t_grp_gone_cap_r();
+    t_grp_said_r();
+    t_grp_cursor_shape_r();
 
     # ⛔⛔ AND IF TEXT DOES RETIRE, CHROME MUST RETIRE WITH IT. `AE-8`'s fallback comment promised the
     # desktop keeps its titles; `AE-9` then deleted the `#39` blit, so CPU-drawn glyphs land in a

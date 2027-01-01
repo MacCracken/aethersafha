@@ -1,11 +1,11 @@
-commit	964b4c5ccb358c4eab91870374027cd38896b606	bhumi	https://github.com/MacCracken/bhumi.git	1.5.2
+commit	34588c2a49e9cfa90de52b15c3993fb7f30b2599	bhumi	https://github.com/MacCracken/bhumi.git	1.5.3
 commit	a74dbdf78048ddc53f75337f67fde7157a0b15d5	chitra	https://github.com/MacCracken/chitra.git	1.4.2
 commit	e175547e2b8ceb80739cb3ac4ad7c7236a669213	kashi	https://github.com/MacCracken/kashi.git	1.5.0
 commit	f9f17e327f7bb5963aa7e17e78c33a14b6adf7a5	kavach	https://github.com/MacCracken/kavach.git	3.14.10
 commit	2fd7422a21fd7c51f42fb4903979c98f1f6f8dd3	mehman	https://github.com/MacCracken/mehman.git	1.2.0
 commit	c3d0a87ef766216f3b7c5eb33abbcfa6a9433e9a	rupa	https://github.com/MacCracken/rupa.git	0.2.3
 commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCracken/sankoch.git	2.10.2
-commit	59f29c76fda6b1e3c23e9ce48341c2662db50eb5	setu	https://github.com/MacCracken/setu.git	0.12.0
+commit	c50021f9f82154bd46bae66e6c7b682eab825520	setu	https://github.com/MacCracken/setu.git	0.13.0
 commit	c8a1901f442ae644760c9d3e404bbda568902ebd	sigil	https://github.com/MacCracken/sigil.git	3.14.10
 commit	46b5874d074a90678dd19c9643f73496a4c15b82	takhti	https://github.com/MacCracken/takhti.git	0.1.0
 commit	2445dffde480470c78ad62e13f8de90deae5bae6	vinyasa	https://github.com/MacCracken/vinyasa.git	0.1.0
@@ -27,7 +27,7 @@ a595ce019c0003a95c271574ec3332d6992ed838b86115eb159777e952627723  lib/async_win.
 41b08d4cf09e3622ce57e9d4b89c884d92c7845edf79b7d58053cc3bfb02013c  lib/atomic.cyr
 23370d016875106218809a89e8115ba5079137bcebe8ba07ffa54f33bbe90cf9  lib/bayan.cyr
 61c67b1412ccde920c02ecc3112c0dd27ce1b749201b2e7f6e0a03c23b1b7446  lib/bench.cyr
-9ed92d8a03b8a3847cdee36a45ff067f350e71f5793ea2429317cf1e39260251  lib/bhumi.cyr
+89162d7182c83ab4298f6b95476cd2e3337b747b0858a1c2059ac0ddde583063  lib/bhumi.cyr
 b99081e633d572569ee63c6a915fe4aa39b3ac4ff5665c08cc4c9416ed2f6928  lib/boxed.cyr
 715e1039f5327c307ac263b360b94f022d19032bbc28c1c3b4e064d86bb4a304  lib/chitra.cyr
 ca93499db0defde616415b0d954a7b3e61bf90fa354f1388fd18836712c06e76  lib/chrono.cyr
@@ -62,7 +62,7 @@ e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
 55e87116852324fb2d01db9d3b557f6576225959b3762a8d19f1a6e20c108ca5  lib/sakshi.cyr
 7f6f5cdc8041047ae451b2a4f8f3baf6b678fd2966ae2e250fdd8dde2d4269b2  lib/sandhi.cyr
 532c80abafb76c71b11dd8f2e8b35f1d801566d563f8d9f6720f44b36a514476  lib/sankoch.cyr
-54a90f9ca1aa9b18eb3c74292df7a85d87d2040f20d40178744602eb07d82c64  lib/setu.cyr
+ee26ae01900b959cd86e00a7fe9ced0d2021cbe3d185388d84f3eb14b023c6cb  lib/setu.cyr
 073f397495b614c2661be1d92ab490bb1805ad57d2bcd1b827d21459dae7e27f  lib/sha1.cyr
 41bdb1f8e19d3d11134116166ac23cab9eb5710af4b0fab6cce91d5149d7bfbd  lib/sigil.cyr
 e544c6dbc67c9a23b2bb1848a7faaa4fc63c90154e3f10b9982f7431357da522  lib/slice.cyr

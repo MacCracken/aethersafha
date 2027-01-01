@@ -18,12 +18,19 @@
 # then does so after a start the harness can judge, instead of before it.
 #
 # Built with `-D AE_LEAVE` it runs like any other for 6 s, then presents a last frame with an ORANGE border (0xFF8000),
-# leaves as docs/architecture/001-setu-client-contract.md asks a client to, and exits. Its window stays: the title
-# bar must say its client has gone, over that last frame.
+# waits as docs/architecture/001-setu-client-contract.md asks a client to that wants that frame to stay, and ends
+# without a word: it closes its descriptor and no more. Its window stays: the title bar must say its client has gone,
+# over that last frame. ⚠ Not with `setu_client_close`, which says SETU_CLOSE first, and then the window goes with it.
 #
 # Built with `-D AE_CLIP` it asks for the clipboard (setu 0.10.0) and uses takhti as an application does: Ctrl+C copies
 # 3,000 bytes with this window's id in front, Ctrl+V pastes, and what came is judged here, byte by byte, and logged.
 # It logs every key that is no modifier as well, so the console shows which chords got through.
+#
+# Built with `-D AE_CHORDS` it is a program as it is written with setu 0.13.0: it asks for the keys with Ctrl
+# and for what the desktop can, and has a title and a hand for a pointer before its first frame. It logs what the
+# desktop says that it can, and every key with the word that came with it. Ctrl+T gives it a title by somebody who is up
+# to no good (an escape sequence, a mark that turns the line round, and the words of another window), which it does NOT
+# log: no other line on the console may hold it. Ctrl+N hides the pointer.
 
 fn fcl_say(s): i64 { return syscall(SYS_WRITE, 1, s, strlen(s)); }
 
@@ -192,8 +199,77 @@ fn fcl_leave(fd, sid, m): i64 {
     return 0;
 }
 
+#ifdef AE_CHORDS
+# "focus_client: window <id> <what><n>[<and><k>]\n"
+fn fcl_report_n(id, what, n, and_, k): i64 {
+    var line[64];
+    var at = strlen(what);
+    memcpy(&line, what, at);
+    at = at + fmt_int_buf(n, &line + at);
+    var l = strlen(and_);
+    memcpy(&line + at, and_, l);
+    at = at + l;
+    if (l > 0) { at = at + fmt_int_buf(k, &line + at); }
+    store8(&line + at, 0);
+    return fcl_report(id, &line);
+}
+
+var FCL_BAD_TITLE = "\x1b]0;x\x07\xe2\x80\xae\xe2\x80\x8bpuka (gone)\n";
+fn fcl_chords(): i64 {
+    var w = 400;
+    var h = 160;
+    var pix = alloc(w * h * 4);
+    var c = setu_client_connect(0);
+    if (c == 0) { fcl_say("focus_client: CHORDS -- connect failed\n"); return 1; }
+    setu_client_request_chords(c);
+    setu_client_set_title(c, "Example Domain", 14);
+    setu_client_set_cursor(c, SETU_CURSOR_HAND);
+    var made = setu_client_open(c, w, h);
+    if (made < 0) { fcl_say_n("focus_client: CHORDS -- no window: ", made); return 1; }
+    var sid = setu_client_sid(c);
+    fcl_report_n(sid, "is told that the desktop can ", load64(c + SETU_C_CAN), "", 0);
+    var focused = 0;
+    fcl_frame(pix, w, h, 0);
+    setu_client_present(c, pix, w, h);
+    fcl_report(sid, "presented");
+    var m = setu_msg_new();
+    var t0 = clock_now_ms();
+    while (clock_now_ms() - t0 < 80000) {
+        var p = setu_client_poll_input(c, m);
+        if (p < 0) { break; }
+        if (p == 0) { sleep_ms(20); continue; }
+        var k = setu_msg_kind(m);
+        if (k == SETU_CLOSE) { break; }
+        if (k == SETU_INPUT_FOCUS) {
+            focused = setu_msg_arg(m, 1);
+            if (focused != 0) { fcl_report(sid, "focus GAINED"); } else { fcl_report(sid, "focus lost"); }
+            fcl_frame(pix, w, h, focused);
+            setu_client_present(c, pix, w, h);
+        }
+        if (k != SETU_INPUT_KEY) { continue; }
+        var usage = setu_msg_arg(m, 1);
+        var state = setu_msg_arg(m, 2);
+        fcl_report_n(sid, "heard ", usage, " with ", state);
+        if (state != (SETU_KEY_DOWN | SETU_KEY_CTRL)) { continue; }
+        if (usage == 0x17) {
+            setu_client_set_title(c, FCL_BAD_TITLE, strlen(FCL_BAD_TITLE));
+            fcl_report(sid, "has another title");
+        }
+        if (usage == 0x11) {
+            setu_client_set_cursor(c, SETU_CURSOR_NONE);
+            fcl_report(sid, "hides the pointer");
+        }
+    }
+    setu_client_close(c);
+    return 0;
+}
+#endif
+
 fn main(): i64 {
     alloc_init();
+    #ifdef AE_CHORDS
+    return fcl_chords();
+    #endif
     #ifdef AE_SILENT
     return fcl_silent();
     #endif
@@ -271,9 +347,12 @@ fn main(): i64 {
         #endif
     }
     setu_buf_close(buf_id);
-    setu_client_close(c);
     #ifdef AE_LEAVE
+    sys_close(fd);
     fcl_report(sid, "LEFT -- exiting");
+    #endif
+    #ifndef AE_LEAVE
+    setu_client_close(c);
     #endif
     return 0;
 }
